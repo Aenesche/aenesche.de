@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from './three.js';
 
 // Alles, was über dem 3D-Bild liegt
 export function createHud() {

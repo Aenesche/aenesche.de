@@ -1,5 +1,5 @@
-import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import * as THREE from './three.js';
+import { mergeGeometries } from './three.js';
 import { MAP, APPLES } from './data.js';
 
 // ---------- Rauschen & Zufall ----------
@@ -368,8 +368,9 @@ export function createWorld(scene) {
     return true;
   }
 
+  const nodes = [...allTrees, ...allRocks, ...allOres, ...allSulfur].map(o => o.node);
   return {
-    terrain, colliders, mineables, ground, update, sinkWall, pickApple,
+    terrain, colliders, mineables, nodes, ground, update, sinkWall, pickApple,
     get wallUp() { return wallState !== 'down'; },
     wallMeshes: [wallCore, merlons],
   };

@@ -1,0 +1,104 @@
+import * as THREE from './three.js';
+
+// 3D-Modelle der Spielbauten. Bewegliche Teile landen in group.userData (turret, arm, drill, press, rotor, wheel, lamp).
+// Ursprung unten in der Mitte, Vorderseite/Ausgang = -z.
+const COL = { wood: 0xa8743f, dark: 0x6b4a2e, iron: 0x8d97a2, stone: 0xb8b2a6, black: 0x51555c, amber: 0xffb347 };
+
+export function buildMachineVisual(def, ghostMat) {
+  const g = new THREE.Group(), meshes = [], ud = g.userData;
+  const mats = {};
+  const mat = c => ghostMat || (mats[c] ??= new THREE.MeshStandardMaterial({ color: COL[c], roughness: c === 'iron' ? 0.45 : 0.9, metalness: c === 'iron' ? 0.25 : 0, flatShading: true }));
+  const add = (geo, c, x = 0, y = 0, z = 0, parent = g, rx = 0, ry = 0, rz = 0) => {
+    const m = new THREE.Mesh(geo, typeof c === 'string' ? mat(c) : c);
+    m.position.set(x, y, z); m.rotation.set(rx, ry, rz);
+    parent.add(m); meshes.push(m); return m;
+  };
+  const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+  const cyl = (r1, r2, h, s = 8) => new THREE.CylinderGeometry(r1, r2, h, s);
+  const lamp = (x, y, z) => {
+    const m = ghostMat || new THREE.MeshStandardMaterial({ color: 0x2a2a2a, emissive: 0x000000, roughness: 0.3 });
+    ud.lamp = add(new THREE.SphereGeometry(0.09, 10, 8), m, x, y, z);
+  };
+  const sub = (x, y, z, parent = g) => { const o = new THREE.Group(); o.position.set(x, y, z); parent.add(o); return o; };
+
+  switch (def.shape) {
+    case 'belt': {
+      for (const sx of [-1, 1]) add(box(0.08, 0.3, 1), 'iron', sx * 0.46, 0.15, 0);
+      add(box(0.84, 0.05, 1), 'black', 0, 0.27, 0);
+      for (const z of [-0.35, 0, 0.35]) add(cyl(0.07, 0.07, 0.84, 8), 'iron', 0, 0.17, z, g, 0, 0, Math.PI / 2);
+      const arrow = new THREE.ConeGeometry(0.13, 0.26, 3); arrow.rotateX(-Math.PI / 2); arrow.scale(1, 0.2, 1);
+      add(arrow, ghostMat || new THREE.MeshStandardMaterial({ color: COL.amber, roughness: 0.6 }), 0, 0.305, 0.05);
+      break;
+    }
+    case 'miner': {
+      add(box(1.6, 0.3, 1.6), 'stone', 0, 0.15, 0);
+      add(box(1.2, 1.0, 1.2), 'iron', 0, 0.8, 0.05);
+      add(box(1.3, 0.12, 1.3), 'black', 0, 1.36, 0.05);
+      add(cyl(0.11, 0.13, 0.8, 8), 'iron', 0.38, 1.8, 0.38);
+      add(box(0.3, 0.3, 0.55), 'iron', 0, 1.0, -0.72);
+      const drill = sub(0, 0.75, -0.75);
+      const bit = new THREE.ConeGeometry(0.17, 0.6, 8); bit.rotateX(Math.PI);
+      add(bit, 'black', 0, -0.2, 0, drill);
+      ud.drill = drill;
+      add(box(0.4, 0.08, 0.35), 'black', 0.45, 0.34, -0.7);
+      lamp(-0.45, 1.5, -0.4);
+      break;
+    }
+    case 'compactor': {
+      add(box(1.6, 0.3, 1.6), 'stone', 0, 0.15, 0);
+      for (const sx of [-0.62, 0.62]) for (const sz of [-0.62, 0.62]) add(box(0.18, 1.55, 0.18), 'iron', sx, 1.05, sz);
+      add(box(1.5, 0.25, 1.5), 'iron', 0, 1.78, 0);
+      add(box(0.95, 0.3, 0.95), 'stone', 0, 0.45, 0);
+      ud.press = add(box(0.9, 0.35, 0.9), 'black', 0, 1.35, 0);
+      add(cyl(0.5, 0.18, 0.45, 4), 'iron', 0, 1.15, 0.55, g, 0, Math.PI / 4, 0);
+      add(box(0.45, 0.08, 0.45), 'black', 0, 0.34, -0.72);
+      lamp(0.6, 1.98, -0.6);
+      break;
+    }
+    case 'catapult': {
+      for (const sx of [-0.95, 0.95]) add(box(0.2, 0.25, 2.3), 'dark', sx, 0.38, 0);
+      for (const sz of [-1.0, 1.0]) add(box(2.1, 0.2, 0.2), 'dark', 0, 0.38, sz);
+      for (const sx of [-1.1, 1.1]) for (const sz of [-0.8, 0.8]) add(cyl(0.32, 0.32, 0.14, 12), 'dark', sx, 0.32, sz, g, 0, 0, Math.PI / 2);
+      add(cyl(0.95, 1.0, 0.14, 14), 'iron', 0, 0.57, 0);
+      const turret = sub(0, 0.64, 0); ud.turret = turret;
+      for (const sx of [-0.45, 0.45]) add(box(0.16, 1.45, 0.16), 'wood', sx, 0.72, -0.35, turret);
+      add(box(1.06, 0.16, 0.2), 'wood', 0, 1.42, -0.35, turret);
+      add(box(1.06, 0.14, 0.14), 'wood', 0, 0.12, 0.1, turret);
+      add(cyl(0.07, 0.07, 0.95, 8), 'iron', 0, 0.38, -0.2, turret, 0, 0, Math.PI / 2);
+      add(cyl(0.16, 0.16, 0.5, 10), 'dark', 0, 0.38, -0.2, turret, 0, 0, Math.PI / 2);
+      const arm = sub(0, 0.38, -0.2, turret); ud.arm = arm;
+      add(box(0.14, 0.14, 1.6), 'wood', 0, 0, 0.8, arm);
+      add(box(0.42, 0.12, 0.42), 'dark', 0, 0.08, 1.55, arm);
+      for (const sx of [-0.16, 0.16]) add(box(0.06, 0.16, 0.42), 'dark', sx, 0.16, 1.55, arm);
+      ud.tip = sub(0, 0.3, 1.55, arm);
+      break;
+    }
+    case 'windmill': {
+      add(box(1.4, 0.3, 1.4), 'stone', 0, 0.15, 0);
+      add(cyl(0.32, 0.6, 5.1, 6), 'wood', 0, 2.8, 0);
+      add(box(0.75, 0.6, 1.0), 'dark', 0, 5.55, 0);
+      const rotor = sub(0, 5.55, -0.62); ud.rotor = rotor;
+      add(cyl(0.16, 0.16, 0.3, 8), 'iron', 0, 0, 0, rotor, Math.PI / 2, 0, 0);
+      for (let k = 0; k < 4; k++) {
+        const arm = sub(0, 0, -0.1, rotor); arm.rotation.z = k * Math.PI / 2;
+        add(box(0.07, 2.1, 0.07), 'dark', 0, 1.1, 0, arm);
+        add(box(0.42, 1.6, 0.03), 'stone', 0.22, 1.3, 0, arm);
+      }
+      break;
+    }
+    case 'waterwheel': {
+      for (const sx of [-1.08, 1.08]) add(box(0.16, 2.5, 0.16), 'dark', sx, 1.25, 0);
+      add(cyl(0.07, 0.07, 2.3, 8), 'iron', 0, 1.55, 0, g, 0, 0, Math.PI / 2);
+      const wheel = sub(0, 1.55, 0); ud.wheel = wheel;
+      for (const sx of [-0.38, 0.38]) add(new THREE.TorusGeometry(1.12, 0.05, 5, 22), 'dark', sx, 0, 0, wheel, 0, Math.PI / 2, 0);
+      for (let k = 0; k < 10; k++) {
+        const a = k / 10 * Math.PI * 2;
+        add(box(0.82, 0.07, 0.42), 'wood', 0, Math.cos(a) * 1.0, Math.sin(a) * 1.0, wheel, a, 0, 0);
+        add(box(0.05, 0.05, 1.0), 'dark', 0, Math.cos(a) * 0.5, Math.sin(a) * 0.5, wheel, a + Math.PI / 2, 0, 0);
+      }
+      break;
+    }
+  }
+  for (const m of meshes) { m.castShadow = !ghostMat; m.receiveShadow = !ghostMat; }
+  return { group: g, meshes };
+}

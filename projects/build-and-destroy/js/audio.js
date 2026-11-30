@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from './three.js';
 
 // Alle Geräusche werden im Browser erzeugt (Web Audio), keine Audiodateien.
 export function createAudio() {
@@ -112,8 +112,9 @@ export function createAudio() {
     step(surface, sprint) {
       const k = sprint ? 1.15 : 0.9;
       if (surface === 'ground') {
-        noise({ type: 'bandpass', freq: rnd(900, 1400), q: 0.7, dur: 0.09, gain: 0.22 * k });
-        noise({ type: 'lowpass', freq: 220, dur: 0.07, gain: 0.25 * k });
+        // weich: dumpfes Rascheln mit langsamem Einsatz
+        noise({ type: 'lowpass', freq: rnd(420, 620), q: 0.5, dur: 0.16, gain: 0.07 * k, attack: 0.03 });
+        noise({ type: 'lowpass', freq: 160, dur: 0.1, gain: 0.08 * k, attack: 0.015 });
       } else if (surface === 'wood') {
         noise({ type: 'lowpass', freq: rnd(350, 500), dur: 0.08, gain: 0.35 * k });
         tone({ type: 'triangle', freq: rnd(110, 140), freqEnd: 70, dur: 0.09, gain: 0.25 * k });
@@ -178,6 +179,27 @@ export function createAudio() {
       tone({ type: 'sine', freq: 55, freqEnd: 38, dur: seconds, gain: 0.25, attack: 0.3 });
       rumble = src;
     },
+    crossbow() {
+      tone({ type: 'triangle', freq: 240, freqEnd: 110, dur: 0.16, gain: 0.3 });
+      noise({ type: 'highpass', freq: 2500, dur: 0.04, gain: 0.35 });
+      noise({ type: 'bandpass', freq: 900, freqEnd: 2400, q: 2, dur: 0.12, gain: 0.15, delay: 0.02 });
+    },
+    heavyHit(pos) {
+      noise({ type: 'lowpass', freq: 700, freqEnd: 90, dur: 0.5, gain: 0.8, pos });
+      tone({ type: 'sine', freq: 70, freqEnd: 32, dur: 0.4, gain: 0.5, pos });
+    },
+    catapultFire(pos) {
+      noise({ type: 'bandpass', freq: 220, freqEnd: 120, q: 3, dur: 0.35, gain: 0.5, pos });   // Knarzen
+      tone({ type: 'sawtooth', freq: 95, freqEnd: 60, dur: 0.25, gain: 0.08, pos });
+      noise({ type: 'lowpass', freq: 300, dur: 0.18, gain: 0.7, pos, delay: 0.22 });           // Schlag auf den Balken
+      tone({ type: 'sine', freq: 110, freqEnd: 50, dur: 0.2, gain: 0.4, pos, delay: 0.22 });
+      noise({ type: 'bandpass', freq: 400, freqEnd: 1400, q: 1.2, dur: 0.4, gain: 0.25, pos, delay: 0.2 });
+    },
+    minerTick(pos) { tone({ type: 'square', freq: rnd(160, 190), freqEnd: 120, dur: 0.06, gain: 0.05, pos }); noise({ type: 'bandpass', freq: 2600, q: 2, dur: 0.05, gain: 0.2, pos }); },
+    press(pos) { noise({ type: 'lowpass', freq: 260, dur: 0.15, gain: 0.6, pos }); tone({ type: 'sine', freq: 75, freqEnd: 45, dur: 0.15, gain: 0.35, pos }); },
+    buy() { [880, 1320].forEach((f, i) => tone({ type: 'triangle', freq: f, dur: 0.12, gain: 0.14, delay: i * 0.07 })); },
+    craft() { MAT.wood(null, 0.6); MAT.iron(null, 0.4); tone({ type: 'triangle', freq: 700, freqEnd: 1100, dur: 0.1, gain: 0.1, delay: 0.12 }); },
+    load() { MAT.stone(null, 0.7); MAT.wood(null, 0.4); },
     victory() {
       [523, 659, 784, 1047].forEach((f, i) => tone({ type: 'triangle', freq: f, dur: 0.5, gain: 0.18, delay: i * 0.13 }));
       tone({ type: 'sine', freq: 262, dur: 1.2, gain: 0.15, delay: 0.4 });

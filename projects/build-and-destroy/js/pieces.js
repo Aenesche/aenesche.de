@@ -1,8 +1,9 @@
-import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import * as THREE from './three.js';
+import { mergeGeometries } from './three.js';
+import { RoundedBoxGeometry } from './three.js';
 import { MATERIALS, pieceHp } from './data.js';
 import { rng } from './world.js';
+import { buildMachineVisual } from './machinevis.js';
 
 // ---------- Geometrie der Bauteile (Ursprung unten in der Mitte) ----------
 const R = rng(42);
@@ -163,6 +164,7 @@ function baseMaterial(matId) {
 
 // Sichtbares Objekt für ein Bauteil. ghostMat = Vorschau-Material.
 export function createVisual(def, ghostMat = null) {
+  if (def.machine) return buildMachineVisual(def, ghostMat);
   const g = new THREE.Group(), meshes = [];
   const add = (geo, mat) => { const m = new THREE.Mesh(geo, mat); meshes.push(m); g.add(m); return m; };
   add(pieceGeometry(def), ghostMat || baseMaterial(def.material));
@@ -251,7 +253,7 @@ export function createPieces(scene) {
     }
   }
 
-  const totalHp = owner => list.reduce((s, p) => s + (p.owner === owner ? p.hp : 0), 0);
+  const totalHp = owner => list.reduce((s, p) => s + (p.owner === owner && !p.def.machine ? p.hp : 0), 0);
   const core = owner => list.find(p => p.owner === owner && p.def.shape === 'core');
 
   return { list, add, remove, damage, update, totalHp, core };

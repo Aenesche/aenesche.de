@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from './three.js';
 import { MAP, BUILD, PIECES } from './data.js';
 import { createVisual, pieceBox } from './pieces.js';
 
@@ -7,7 +7,7 @@ export function createBuilder(scene, pieces, world) {
   const ghostOk = new THREE.MeshBasicMaterial({ color: 0x6ee7a0, transparent: true, opacity: 0.42, depthWrite: false });
   const ghostBad = new THREE.MeshBasicMaterial({ color: 0xff6b5b, transparent: true, opacity: 0.42, depthWrite: false });
   const ghosts = new Map();
-  const st = { index: 0, rot: 0, valid: false, reason: '', target: null, place: null, lookPiece: null };
+  const st = { index: 0, rot: 0, valid: false, reason: '', target: null, place: null, lookPiece: null, palette: PIECES };
   const ray = new THREE.Ray(), hit = new THREE.Vector3(), tmpBox = new THREE.Box3(), shrink = new THREE.Box3(), probe = new THREE.Box3();
   const snap = v => Math.round(v / BUILD.grid) * BUILD.grid;
 
@@ -62,8 +62,9 @@ export function createBuilder(scene, pieces, world) {
     return best;
   }
 
-  function update(camera, coins, playerBox, active) {
-    const def = PIECES[st.index];
+  // afford(def) -> '' wenn bezahlbar, sonst der Grund
+  function update(camera, afford, playerBox, active) {
+    const def = st.palette[st.index];
     hideAll();
     st.place = null;
     if (!active) return;
@@ -74,7 +75,7 @@ export function createBuilder(scene, pieces, world) {
     const gd = rayGround(origin, dir, MAP.buildReach);
     st.lookPiece = ph?.piece || null;
 
-    let x, y, z, rot = st.rot;
+    let x, y, z, rot = def.machine ? (Math.round(st.rot / 90) * 90) % 360 : st.rot;
     const autoRot = n => (n.x > 0 ? 90 : n.x < 0 ? 270 : n.z > 0 ? 0 : 180);   // Treppe/Leiter zeigt zur Wand
     if (ph && ph.dist < gd) {
       const hp = ph.piece, b = hp.box, n = boxNormal(ph.box, ph.point);
@@ -131,10 +132,22 @@ export function createBuilder(scene, pieces, world) {
     const b = pieceBox(def, x, y, z, rot, tmpBox);
     let reason = '';
     const W2 = MAP.width / 2 - 0.3;
-    if (b.min.z < MAP.barrierZ || b.max.z > MAP.buildMaxZ || b.min.x < -W2 || b.max.x > W2) reason = 'Nur auf deiner Hälfte';
+    const maxZ = def.inRiver ? MAP.halfDepth : MAP.buildMaxZ;
+    let node = null;
+    if (def.nodeDist) {
+      let best = def.nodeDist;
+      for (const n of world.nodes) {
+        if (n.z <= 0 || (n.type !== 'stone' && n.type !== 'iron')) continue;
+        const d = Math.hypot(n.x - x, n.z - z);
+        if (d < best) { best = d; node = n; }
+      }
+    }
+    if (b.min.z < MAP.barrierZ || b.max.z > maxZ || b.min.x < -W2 || b.max.x > W2) reason = 'Nur auf deiner Hälfte';
     else if (b.max.y > 16) reason = 'Zu hoch';
     else if (def.unique && pieces.core('me')) reason = 'Kerngebäude steht schon';
-    else if (def.price > coins) reason = 'Zu wenig Start-Coins';
+    else if (def.inRiver && Math.abs(z - MAP.riverZ) > 1.4) reason = 'Nur im Fluss';
+    else if (def.nodeDist && !node) reason = 'Nur direkt neben Fels oder Erz';
+    else if (afford(def)) reason = afford(def);
     else {
       shrink.copy(b).expandByScalar(-0.03);
       if (pieces.list.some(p => p.box.intersectsBox(shrink))) reason = 'Blockiert';
@@ -142,7 +155,7 @@ export function createBuilder(scene, pieces, world) {
       else if (playerBox().intersectsBox(shrink)) reason = 'Du stehst im Weg';
     }
     st.valid = !reason; st.reason = reason;
-    st.place = { def, x, y, z, rot };
+    st.place = { def, x, y, z, rot, node };
     show(def, x, y, z, st.valid, rot);
   }
 
@@ -156,13 +169,15 @@ export function createBuilder(scene, pieces, world) {
 
   function place() {
     if (!st.valid || !st.place) return null;
-    const { def, x, y, z, rot } = st.place;
-    return pieces.add(def, x, y, z, rot, 'me');
+    const { def, x, y, z, rot, node } = st.place;
+    const p = pieces.add(def, x, y, z, rot, 'me');
+    if (node) p.node = node;
+    return p;
   }
 
-  function removeLooked(camera) {
+  function removeLooked(camera, filter = () => true) {
     const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
-    const ph = pickPiece(camera.position, dir, MAP.buildReach, p => p.owner === 'me');
+    const ph = pickPiece(camera.position, dir, MAP.buildReach, p => p.owner === 'me' && filter(p));
     if (!ph) return null;
     pieces.remove(ph.piece);
     return ph.piece;
@@ -170,7 +185,9 @@ export function createBuilder(scene, pieces, world) {
 
   return {
     state: st, update, place, removeLooked, pickPiece, hideAll,
-    select(i) { st.index = (i + PIECES.length) % PIECES.length; },
-    rotate(sign) { st.rot = (st.rot + sign * BUILD.rotStepDeg + 360) % 360; },
+    select(i) { st.index = (i + st.palette.length) % st.palette.length; },
+    setPalette(list) { if (st.palette !== list) { st.palette = list; st.index = 0; } },
+    get def() { return st.palette[st.index]; },
+    rotate(sign) { const step = st.palette[st.index]?.machine ? 90 : BUILD.rotStepDeg; st.rot = (Math.round(st.rot / step) * step + sign * step + 360) % 360; },
   };
 }
