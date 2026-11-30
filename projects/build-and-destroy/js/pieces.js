@@ -1,0 +1,211 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { MATERIALS, pieceHp } from './data.js';
+import { rng } from './world.js';
+
+// ---------- Geometrie der Bauteile (Ursprung unten in der Mitte) ----------
+const R = rng(42);
+const _c = new THREE.Color();
+
+function part(geo, x, y, z, tint = 1, ry = 0, rx = 0) {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  if (rx) g.rotateX(rx);
+  if (ry) g.rotateY(ry);
+  g.translate(x, y, z);
+  const n = g.attributes.position.count, col = new Float32Array(n * 3);
+  col.fill(tint);
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  return g;
+}
+const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+const vary = (a = 0.82, b = 1.08) => a + R() * (b - a);
+
+function wallGeo(def) {
+  const [w, h, t] = def.size, parts = [];
+  if (def.material === 'wood') {
+    const n = 5, pw = w / n;
+    for (let i = 0; i < n; i++) {
+      const ph = h - R() * 0.06;
+      parts.push(part(box(pw - 0.025, ph, t * 0.8), -w / 2 + pw * (i + 0.5), ph / 2, (R() - 0.5) * 0.02, vary()));
+    }
+    for (const y of [h * 0.22, h * 0.78]) for (const s of [1, -1]) parts.push(part(box(w * 0.94, 0.14, t * 0.22), 0, y, s * t * 0.45, vary(0.7, 0.85)));
+  } else if (def.material === 'stone') {
+    parts.push(part(box(w * 0.98, h * 0.99, t * 0.8), 0, h * 0.495, 0, 0.62));
+    const rows = 5, bh = h / rows, bl = 0.5;
+    for (let r = 0; r < rows; r++) {
+      const off = r % 2 ? bl / 2 : 0;
+      for (let x = -w / 2 - off; x < w / 2 - 0.01; x += bl) {
+        const x0 = Math.max(x, -w / 2), x1 = Math.min(x + bl, w / 2), len = x1 - x0;
+        if (len < 0.05) continue;
+        parts.push(part(box(len - 0.04, bh - 0.04, t), (x0 + x1) / 2, r * bh + bh / 2, (R() - 0.5) * 0.03, vary(0.85, 1.1)));
+      }
+    }
+  } else {
+    parts.push(part(box(w, h, t * 0.6), 0, h / 2, 0, 1));
+    for (const y of [0.12, h / 2, h - 0.12]) parts.push(part(box(w, 0.14, t), 0, y, 0, 0.8));
+    for (const y of [0.4, h - 0.4]) for (let i = 0; i < 5; i++) for (const s of [1, -1])
+      parts.push(part(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 6), -w / 2 + 0.2 + i * (w - 0.4) / 4, y, s * (t * 0.3 + 0.015), 0.65, 0, Math.PI / 2));
+  }
+  return mergeGeometries(parts);
+}
+
+function floorGeo(def) {
+  const [w, h, d] = def.size, parts = [];
+  if (def.material === 'wood') {
+    const n = 5, pd = d / n;
+    for (let i = 0; i < n; i++) parts.push(part(box(w - R() * 0.05, h, pd - 0.025), 0, h / 2, -d / 2 + pd * (i + 0.5), vary()));
+  } else {
+    parts.push(part(box(w * 0.99, h * 0.6, d * 0.99), 0, h * 0.3, 0, 0.6));
+    for (const tx of [-0.5, 0.5]) for (const tz of [-0.5, 0.5])
+      parts.push(part(box(w / 2 - 0.04, h, d / 2 - 0.04), tx * w / 2, h / 2, tz * d / 2, vary(0.85, 1.1)));
+  }
+  return mergeGeometries(parts);
+}
+
+function pillarGeo(def) {
+  const [w, h] = def.size, parts = [];
+  if (def.material === 'wood') {
+    parts.push(part(new THREE.CylinderGeometry(w * 0.42, w * 0.48, h, 8), 0, h / 2, 0, vary()));
+    for (const y of [0.08, h - 0.08]) parts.push(part(box(w, 0.16, w), 0, y, 0, 0.75));
+  } else {
+    const n = 4, sh = h / n;
+    for (let i = 0; i < n; i++) parts.push(part(new RoundedBoxGeometry(w, sh - 0.03, w, 1, 0.04), 0, i * sh + sh / 2, 0, vary(0.85, 1.1), (R() - 0.5) * 0.12));
+  }
+  return mergeGeometries(parts);
+}
+
+function roofGeo(def) {
+  const [w, h, d] = def.size, parts = [];
+  const s = new THREE.Shape();
+  s.moveTo(-d / 2, 0); s.lineTo(d / 2, 0); s.lineTo(d / 2, h); s.closePath();
+  const g = new THREE.ExtrudeGeometry(s, { depth: w, bevelEnabled: false });
+  g.translate(0, 0, -w / 2); g.rotateY(Math.PI / 2);
+  parts.push(part(g, 0, 0, 0, 0.75));
+  // Schindeln entlang der Schräge (hoch bei -z, runter bei +z)
+  const len = Math.hypot(d, h), ang = Math.atan2(h, d), rows = 5;
+  for (let i = 0; i < rows; i++) {
+    const t = (i + 0.5) / rows;
+    const z = -d / 2 + t * d, y = h * (1 - t);
+    const sg = box(w * 1.04, 0.05, len / rows * 1.15);
+    sg.rotateX(ang);
+    parts.push(part(sg, 0, y + 0.04, z, vary(0.8, 1.05)));
+  }
+  return mergeGeometries(parts);
+}
+
+function blockGeo(def) {
+  const [w, h, d] = def.size;
+  const g = new RoundedBoxGeometry(w, h, d, 2, 0.08);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) * (1 + (R() - 0.5) * 0.03), p.getY(i), p.getZ(i) * (1 + (R() - 0.5) * 0.03));
+  g.computeVertexNormals();
+  return part(g, 0, h / 2, 0, 1);
+}
+
+function coreBaseGeo() {
+  const parts = [];
+  parts.push(part(new THREE.CylinderGeometry(1.9, 2.0, 0.5, 10), 0, 0.25, 0, 0.9));
+  parts.push(part(new THREE.CylinderGeometry(1.5, 1.7, 0.4, 10), 0, 0.7, 0, 1.05));
+  for (const sx of [-1.55, 1.55]) for (const sz of [-1.55, 1.55]) {
+    parts.push(part(new THREE.CylinderGeometry(0.22, 0.28, 3.3, 7), sx, 0.5 + 1.65, sz, 0.95));
+    parts.push(part(new RoundedBoxGeometry(0.6, 0.3, 0.6, 1, 0.05), sx, 3.95, sz, 1.1));
+  }
+  return mergeGeometries(parts);
+}
+
+const geoCache = new Map();
+export function pieceGeometry(def) {
+  if (!geoCache.has(def.id)) {
+    const f = { wall: wallGeo, floor: floorGeo, pillar: pillarGeo, roof: roofGeo, block: blockGeo, core: coreBaseGeo }[def.shape];
+    geoCache.set(def.id, f(def));
+  }
+  return geoCache.get(def.id);
+}
+const crystalGeo = new THREE.OctahedronGeometry(0.85, 0).scale(1, 1.7, 1);
+const ringGeo = new THREE.TorusGeometry(1.25, 0.07, 6, 28);
+
+function baseMaterial(matId) {
+  const m = MATERIALS[matId];
+  return new THREE.MeshStandardMaterial({ color: m.color, roughness: m.roughness, metalness: m.metalness, vertexColors: true, flatShading: true });
+}
+
+// Sichtbares Objekt für ein Bauteil. ghostMat = Vorschau-Material.
+export function createVisual(def, ghostMat = null) {
+  const g = new THREE.Group(), meshes = [];
+  const add = (geo, mat) => { const m = new THREE.Mesh(geo, mat); meshes.push(m); g.add(m); return m; };
+  add(pieceGeometry(def), ghostMat || baseMaterial(def.material));
+  if (def.shape === 'core') {
+    const cr = add(crystalGeo, ghostMat || new THREE.MeshStandardMaterial({ color: 0xffb347, emissive: 0xff8a1f, emissiveIntensity: 0.9, roughness: 0.25, flatShading: true }));
+    cr.position.y = 2.25;
+    const ring = add(ringGeo, ghostMat || new THREE.MeshStandardMaterial({ color: 0xffd08a, emissive: 0x7a3c00, roughness: 0.3, metalness: 0.6 }));
+    ring.position.y = 2.25; ring.rotation.x = Math.PI / 2;
+    g.userData.crystal = cr; g.userData.ring = ring;
+  }
+  for (const m of meshes) { m.castShadow = !ghostMat; m.receiveShadow = !ghostMat; }
+  return { group: g, meshes };
+}
+
+// Achsenparallele Box eines gedrehten Teils
+export function pieceBox(def, x, y, z, rotDeg, out = new THREE.Box3()) {
+  const [w, h, d] = def.size, r = rotDeg * Math.PI / 180;
+  const c = Math.abs(Math.cos(r)), s = Math.abs(Math.sin(r));
+  const ex = c * w / 2 + s * d / 2, ez = s * w / 2 + c * d / 2;
+  out.min.set(x - ex, y, z - ez); out.max.set(x + ex, y + h, z + ez);
+  return out;
+}
+
+// ---------- Verwaltung aller Bauteile ----------
+export function createPieces(scene) {
+  const list = [];
+  const flash = new THREE.Color(0xff5533);
+
+  function add(def, x, y, z, rotDeg, owner) {
+    const { group, meshes } = createVisual(def);
+    group.position.set(x, y, z);
+    group.rotation.y = rotDeg * Math.PI / 180;
+    scene.add(group);
+    const hp = pieceHp(def);
+    const p = { def, owner, group, meshes, hp, maxHp: hp, rot: rotDeg, x, y, z, box: pieceBox(def, x, y, z, rotDeg), flashT: 0, tag: 'piece' };
+    p.min = p.box.min; p.max = p.box.max;    // damit Teile direkt als Collider taugen
+    p.baseColors = meshes.map(m => m.material.color.clone());
+    for (const m of meshes) m.userData.piece = p;
+    list.push(p);
+    return p;
+  }
+
+  function remove(p) {
+    const i = list.indexOf(p); if (i < 0) return;
+    list.splice(i, 1);
+    scene.remove(p.group);
+    for (const m of p.meshes) m.material.dispose();
+  }
+
+  function damage(p, amount) {
+    p.hp = Math.max(0, p.hp - amount);
+    p.flashT = 0.12;
+    const k = 0.5 + 0.5 * (p.hp / p.maxHp);
+    p.meshes.forEach((m, i) => m.material.color.copy(p.baseColors[i]).multiplyScalar(k));
+    return p.hp <= 0;
+  }
+
+  function update(dt, t) {
+    for (const p of list) {
+      if (p.group.userData.crystal) {
+        p.group.userData.crystal.rotation.y = t * 0.6;
+        p.group.userData.crystal.position.y = 2.25 + Math.sin(t * 1.4) * 0.12;
+        p.group.userData.ring.rotation.z = t * 0.4;
+      }
+      if (p.flashT > 0) {
+        p.flashT -= dt;
+        for (const m of p.meshes) m.material.emissive?.copy(p.flashT > 0 ? flash : (m === p.group.userData.crystal ? _c.set(0xff8a1f) : m === p.group.userData.ring ? _c.set(0x7a3c00) : _c.set(0)));
+      }
+    }
+  }
+
+  const totalHp = owner => list.reduce((s, p) => s + (p.owner === owner ? p.hp : 0), 0);
+  const core = owner => list.find(p => p.owner === owner && p.def.shape === 'core');
+
+  return { list, add, remove, damage, update, totalHp, core };
+}

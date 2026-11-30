@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build and Destroy - Prototyp</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE   ruhiges Spiel-HUD, wenig Text, Zahlen gut lesbar
+IDEA    Baustellen-Tafel über einer Landschaft: dunkle Glasplatten, warmes Amber für alles Wichtige
+PICTURE die 3D-Welt füllt den Bildschirm, HUD nur an den Rändern
+COLOUR  Nachtgrau-Glas, Amber #ffb347 als einzige Akzentfarbe, Rot nur für Fehler
+TYPE    Sora für Wörter, Space Mono für Zahlen und Tasten
+LAYOUT  oben links Phase/Zeit, oben rechts Coins/HP, Mitte Fadenkreuz, unten Hotbar
+*/
+:root { --glass: rgba(16, 18, 22, 0.62); --line: rgba(255, 255, 255, 0.1); --ink: #f1ede6; --dim: #a9a39a; --amber: #ffb347; }
+* { box-sizing: border-box; min-width: 0; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0e1013; color: var(--ink); font: 15px/1.45 'Sora', system-ui, sans-serif; }
+canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.mono { font-family: 'Space Mono', ui-monospace, monospace; }
+.panel { position: fixed; background: var(--glass); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); pointer-events: none; }
+#tl { top: 14px; left: 14px; }
+#tl .label { font-size: 13px; color: var(--dim); }
+#timer { font: 700 28px/1.1 'Space Mono', monospace; }
+#tr { top: 14px; right: 14px; display: grid; grid-template-columns: auto auto; gap: 2px 16px; align-items: baseline; }
+#tr .label { font-size: 13px; color: var(--dim); }
+#tr .val { font: 700 17px 'Space Mono', monospace; text-align: right; }
+#coins { color: var(--amber); font-size: 22px !important; }
+#cross { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); pointer-events: none; }
+#cross::before, #cross::after { content: ''; position: absolute; background: rgba(255, 255, 255, 0.9); box-shadow: 0 0 2px #000; }
+#cross::before { left: 10px; top: 3px; width: 2px; height: 16px; }
+#cross::after { top: 10px; left: 3px; height: 2px; width: 16px; }
+#chargeWrap { position: fixed; left: 50%; top: calc(50% + 26px); width: 120px; height: 5px; transform: translateX(-50%); background: rgba(0, 0, 0, 0.35); border-radius: 3px; overflow: hidden; pointer-events: none; }
+#charge { height: 100%; width: 0; background: var(--amber); }
+#target { position: fixed; left: 50%; top: calc(50% + 40px); transform: translateX(-50%); font-size: 14px; background: var(--glass); border-radius: 8px; padding: 3px 10px; white-space: nowrap; pointer-events: none; }
+#hotbar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: none; max-width: calc(100vw - 24px); overflow: hidden; }
+.slot { width: 92px; background: var(--glass); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px 7px; display: grid; gap: 1px; backdrop-filter: blur(8px); }
+.slot .k { font: 700 12px 'Space Mono', monospace; color: var(--dim); }
+.slot .n { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slot .s { font: 13px 'Space Mono', monospace; color: var(--amber); }
+.slot.on { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber) inset; }
+.slot.off { opacity: 0.45; }
+#inv { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); font: 13px 'Space Mono', monospace; color: var(--ink); background: var(--glass); border-radius: 8px; padding: 3px 10px; white-space: nowrap; pointer-events: none; }
+#inv:empty, #hint:empty, #target:empty { display: none; }
+#hint { position: fixed; left: 14px; bottom: 100px; max-width: 300px; font-size: 13px; color: var(--ink); background: var(--glass); border-radius: 8px; padding: 6px 10px; pointer-events: none; }
+#stats { position: fixed; right: 14px; bottom: 100px; font: 12px 'Space Mono', monospace; color: var(--ink); background: var(--glass); border-radius: 8px; padding: 4px 10px; pointer-events: none; }
+#stats:empty { display: none; }
+#toast { position: fixed; left: 50%; top: 76px; transform: translate(-50%, -8px); background: var(--glass); border: 1px solid var(--amber); border-radius: 10px; padding: 8px 14px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; white-space: nowrap; }
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+#floats { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.float { position: absolute; left: 0; top: 0; font: 700 15px 'Space Mono', monospace; text-shadow: 0 1px 3px #000; white-space: nowrap; }
+.screen { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(10, 11, 14, 0.62); backdrop-filter: blur(4px); padding: 20px; }
+.screen[hidden] { display: none; }
+.card { width: min(560px, 100%); background: #15181d; border: 1px solid var(--line); border-radius: 16px; padding: 26px 28px; }
+.card h1 { margin: 0 0 6px; font-size: 34px; line-height: 1.05; }
+.card p { margin: 0 0 16px; color: var(--dim); }
+.card .sub { margin: 0 0 12px; color: var(--amber); font-weight: 600; }
+#err { color: #ff8a7a; }
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 20px; font-size: 14px; }
+.keys kbd { font: 700 12px 'Space Mono', monospace; background: #22262d; border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; color: var(--ink); white-space: nowrap; justify-self: start; }
+button { font: 600 16px 'Sora', sans-serif; background: var(--amber); color: #1b1307; border: 0; border-radius: 10px; padding: 12px 22px; min-height: 44px; cursor: pointer; }
+button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.note { font-size: 13px; color: var(--dim); margin-top: 14px; }
+#banner .card { text-align: center; }
+@media (max-width: 760px) { .slot { width: 64px; } .slot .n { font-size: 11px; } #hint, #stats { display: none; } }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="tl" class="panel"><div id="phase" class="label">Vorbereitung</div><div id="timer">5:00</div></div>
+<div id="tr" class="panel">
+  <span id="coinsLabel" class="label">Start-Coins</span><span id="coins" class="val">3000</span>
+  <span class="label">Deine HP</span><span id="hpOwn" class="val">0</span>
+  <span class="label">Gegner-HP</span><span id="hpEnemy" class="val">0</span>
+</div>
+<div id="cross"></div>
+<div id="chargeWrap"><div id="charge"></div></div>
+<div id="target"></div>
+<div id="inv"></div>
+<div id="hotbar"></div>
+<div id="hint"></div>
+<div id="stats"></div>
+<div id="toast"></div>
+<div id="floats"></div>
+
+<div id="overlay" class="screen">
+  <div class="card">
+    <h1>Build and Destroy</h1>
+    <p class="sub">Prototyp · Solo-Baumodus</p>
+    <p>Bau in 5 Minuten mit 3000 Start-Coins dein Kerngebäude und die Verteidigung drumherum. Danach versinkt die Mauer und du testest mit Steinen und Äpfeln gegen eine Dummy-Basis.</p>
+    <div class="keys">
+      <kbd>WASD · Maus</kbd><span>Laufen, umschauen (Shift sprinten, Leertaste springen)</span>
+      <kbd>1-0 · Mausrad</kbd><span>Bauteil bzw. Werkzeug wählen</span>
+      <kbd>Linksklick</kbd><span>Platzieren · abbauen · werfen (halten = weiter)</span>
+      <kbd>R · Shift+R</kbd><span>Bauteil drehen (15°)</span>
+      <kbd>X</kbd><span>Eigenes Teil abreißen (Coins zurück)</span>
+      <kbd>Enter</kbd><span>Vorbereitung beenden, Kampf starten</span>
+      <kbd>F</kbd><span>Apfel pflücken</span>
+      <kbd>Esc</kbd><span>Pause</span>
+    </div>
+    <button id="play" type="button">Spielen</button>
+    <div class="note">Alle Werte sind Startwerte zum Testen.</div>
+    <div id="err" class="note" hidden></div>
+  </div>
+</div>
+
+<div id="banner" class="screen" hidden>
+  <div class="card">
+    <h1>Kern zerstört - Sieg</h1>
+    <p id="bannerSub"></p>
+    <button type="button" onclick="location.reload()">Nochmal</button>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script>
+  // Zeigt Ladefehler direkt im Startfenster an
+  addEventListener('error', e => { if (!e.message) return; const el = document.getElementById('err'); el.hidden = false; el.textContent = 'Fehler: ' + e.message; });
+</script>
+<script type="module" src="js/main.js" onerror="document.getElementById('err').hidden=false;document.getElementById('err').textContent='Spiel-Code konnte nicht geladen werden.'"></script>
+</body>
+</html>
