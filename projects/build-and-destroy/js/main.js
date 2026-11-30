@@ -210,7 +210,7 @@ function craft(it) {
 
 // ---------- Eingabe ----------
 const overlay = hud.el('overlay');
-let wasLocked = false;
+let wasLocked = false, everLocked = false;
 function enableFallback() {
   if (game.fallbackLook) return;
   game.fallbackLook = true;
@@ -220,14 +220,22 @@ function pause() {
   game.paused = true; overlay.hidden = game.over || !game.started; combat.clear(); game.mouseDown = false; game.rmb = false; player.keys.clear();
   hud.el('pauseNote').textContent = online ? 'Das Match läuft online weiter.' : 'Das Spiel ist angehalten.';
 }
+// Maus fangen. Klappt es nicht: hat es schon mal geklappt (z. B. kurz nach dem Raustabben blockt der Browser kurz),
+// reicht ein Klick ins Bild. Nur wenn es nie ging (manche Vorschau-Rahmen), Umschauen mit rechter Maustaste.
+function lockFailed() {
+  if (document.pointerLockElement === canvas || game.paused || game.ui) return;
+  if (everLocked) hud.toast('Klick ins Bild, um die Maus wieder zu fangen');
+  else enableFallback();
+}
 function requestLock() {
-  if (game.fallbackLook || !canvas.requestPointerLock) return enableFallback();
+  if (!canvas.requestPointerLock) return enableFallback();
+  if (document.pointerLockElement === canvas) return;
   try {
     const r = canvas.requestPointerLock();
-    if (r && typeof r.catch === 'function') r.catch(enableFallback);
-  } catch { enableFallback(); }
-  // Manche Rahmen ignorieren die Anfrage still: dann nach kurzer Zeit auf Rechtsklick-Umschauen wechseln
-  setTimeout(() => { if (!game.paused && !game.ui && document.pointerLockElement !== canvas) enableFallback(); }, 600);
+    if (r && typeof r.catch === 'function') r.catch(lockFailed);
+  } catch { lockFailed(); }
+  // Manche Rahmen ignorieren die Anfrage still
+  setTimeout(lockFailed, 600);
 }
 hud.el('play').addEventListener('click', () => {
   audio.unlock();
@@ -259,7 +267,7 @@ runMenu(hud.el('menu')).then(begin);
 document.addEventListener('pointerlockerror', enableFallback);
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
-  if (locked) { wasLocked = true; game.fallbackLook = false; game.paused = false; overlay.hidden = true; }
+  if (locked) { wasLocked = true; everLocked = true; game.fallbackLook = false; game.paused = false; overlay.hidden = true; }
   else if (wasLocked) { wasLocked = false; if (!game.ui) pause(); }
 });
 document.addEventListener('mousemove', e => {
@@ -271,6 +279,8 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
 const building = () => game.phase === 'prep' || !!placeDef();
 canvas.addEventListener('mousedown', e => {
   if (game.paused || game.over || game.ui) return;
+  // Maus ist nicht (mehr) gefangen: der Klick fängt sie wieder ein, statt zu bauen/werfen
+  if (everLocked && document.pointerLockElement !== canvas) { requestLock(); return; }
   if (e.button === 2) { game.rmb = true; return; }
   if (e.button !== 0) return;
   game.mouseDown = true;
@@ -384,7 +394,11 @@ addEventListener('keydown', e => {
   }
 });
 addEventListener('keyup', e => player.keys.delete(e.code));
-addEventListener('blur', () => { player.keys.clear(); game.mouseDown = false; });
+// Raustabben: Tasten loslassen und Pause zeigen (manche Browser melden das Ende des Maus-Fangs nicht)
+addEventListener('blur', () => {
+  player.keys.clear(); game.mouseDown = false; game.rmb = false;
+  if (game.started && !game.paused && !game.ui && !game.over && !game.fallbackLook) pause();
+});
 
 // ---------- HUD-Texte ----------
 const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
