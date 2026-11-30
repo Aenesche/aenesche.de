@@ -120,6 +120,35 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .slot .ic { width: 40px; height: 40px; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .slot.has-ic .s { position: absolute; right: 7px; bottom: 4px; color: var(--ink); font-weight: 700; text-shadow: 0 1px 2px #000; }
 @media (max-width: 700px) { .inv-body { grid-template-columns: 1fr; } .inv-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } .islot { width: auto; aspect-ratio: 1; height: auto; } }
+/* Startmenü */
+.card.wide { width: min(680px, 100%); max-height: calc(100vh - 40px); overflow: auto; }
+.set-grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; align-items: center; margin: 4px 0 18px; }
+.set-l { font-size: 13px; color: var(--dim); }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg-b { background: #22262d; color: var(--ink); border: 1px solid var(--line); font: 600 13px 'Sora', sans-serif; padding: 6px 11px; min-height: 34px; border-radius: 8px; }
+.seg-b[aria-pressed="true"] { background: var(--amber); color: #1b1307; border-color: var(--amber); }
+.seg-b:disabled { opacity: .35; cursor: default; }
+.menu-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
+button.ghost { background: #2a2f37; color: var(--ink); }
+button.ghost:hover:not(:disabled) { background: #343a44; }
+button:disabled { opacity: .45; cursor: default; }
+.join { display: flex; gap: 8px; margin: 0 0 12px; }
+.join input { width: 120px; font: 700 18px 'Space Mono', monospace; text-transform: uppercase; letter-spacing: 3px; background: #22262d; color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.join input:focus-visible { outline: 3px solid var(--amber); outline-offset: 1px; }
+.open-list { display: grid; gap: 6px; margin: 4px 0 12px; }
+.open-list h3 { margin: 0; font-size: 14px; color: var(--dim); font-weight: 600; }
+.open-m { display: grid; grid-template-columns: 1fr auto; text-align: left; background: #1f2329; color: var(--ink); border: 1px solid var(--line); padding: 8px 12px; font-size: 14px; }
+.open-m .i { grid-column: 1; font-size: 12px; color: var(--dim); font-weight: 400; }
+.open-m .p { grid-column: 2; grid-row: 1 / span 2; align-self: center; font: 700 15px 'Space Mono', monospace; color: var(--amber); }
+.open-m:hover { border-color: var(--amber); }
+.code { font: 700 46px/1 'Space Mono', monospace; letter-spacing: 8px; color: var(--amber); margin: 8px 0 14px; user-select: all; }
+.note.err { color: #ff8a7a; }
+.note a { color: var(--amber); }
+.keys-d { margin-top: 14px; }
+.keys-d summary { cursor: pointer; color: var(--dim); font-size: 14px; }
+.keys-d .keys { margin: 10px 0 0; }
+#pauseCard .sub { font-size: 13px; }
+.nametag { position: absolute; left: 0; top: 0; font: 600 13px 'Sora', sans-serif; color: #fff; background: rgba(184, 69, 59, 0.85); border-radius: 6px; padding: 1px 8px; white-space: nowrap; pointer-events: none; }
 .slot-mini { background: #22262d; border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; font-family: 'Space Mono', monospace; font-size: 12px; }
 @media (max-width: 760px) { .slot { width: 64px; } .slot .n { font-size: 11px; } #hint, #stats { display: none; } }
 </style>
@@ -131,7 +160,7 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 <div id="tr" class="panel">
   <span id="coinsLabel" class="label">Start-Coins</span><span id="coins" class="val">3000</span>
   <span class="label">Deine HP</span><span id="hpOwn" class="val">0</span>
-  <span class="label">Gegner-HP</span><span id="hpEnemy" class="val">0</span>
+  <span id="hpEnemyLabel" class="label">Gegner-HP</span><span id="hpEnemy" class="val">0</span>
 </div>
 <div id="cross"></div>
 <div id="chargeWrap"><div id="charge"></div></div>
@@ -146,34 +175,41 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 <div id="floats"></div>
 
 <div id="overlay" class="screen">
-  <div class="card">
-    <h1>Build and Destroy</h1>
-    <p class="sub">Prototyp · Solo-Baumodus</p>
-    <p>Bau in 5 Minuten mit 3000 Start-Coins dein Kerngebäude, deinen Shop und die Verteidigung drumherum. Danach versinkt die Mauer und du kämpfst gegen eine Dummy-Basis.</p>
-    <div class="keys">
-      <kbd>WASD · Maus</kbd><span>Laufen, umschauen (Shift sprinten, Leertaste springen)</span>
-      <kbd>1-0 · ß · K · L</kbd><span>Bauteil wählen (K = Kerngebäude, L = Shop), auch per Mausrad</span>
-      <kbd>Linksklick</kbd><span>Platzieren · abbauen · werfen (halten = weiter)</span>
-      <kbd>R · Shift+R</kbd><span>Bauteil drehen (15°). Böden, Treppen und Leitern rasten seitlich an Wänden ein</span>
-      <kbd>W an Leiter</kbd><span>Hochklettern (S runter, Leertaste abspringen)</span>
-      <kbd>X</kbd><span>Eigenes Teil abreißen (Coins zurück)</span>
-      <kbd>Enter</kbd><span>Vorbereitung beenden, Kampf starten</span>
-      <kbd>1-5 · E · Q</kbd><span>Hotbar · Inventar + Herstellen (Drag & Drop) · wegwerfen (Shift+Q = Stapel)</span>
-      <kbd>F</kbd><span>Shop öffnen, Katapult laden (halten = bedienen), Compactor füllen, Apfel pflücken</span>
-      <kbd>X · T</kbd><span>Maschine einpacken · Katapult-Zielmodus (im Kampf)</span>
-      <kbd>M · Esc</kbd><span>Ton an/aus · Pause</span>
+  <div class="card wide" id="menu"><h1>Build and Destroy</h1><p class="sub">lädt …</p></div>
+  <div class="card" id="pauseCard" hidden>
+    <h1>Pause</h1>
+    <p class="sub" id="pauseSub"></p>
+    <p id="pauseNote"></p>
+    <div class="menu-acts">
+      <button id="play" type="button">Weiterspielen</button>
+      <button id="leave" type="button" class="ghost">Match verlassen</button>
     </div>
-    <button id="play" type="button">Spielen</button>
-    <div class="note">Alle Werte sind Startwerte zum Testen.</div>
-    <div id="err" class="note" hidden></div>
+    <details class="keys-d"><summary>Steuerung</summary><div id="pauseKeys"></div></details>
   </div>
+  <div id="err" class="note" hidden></div>
 </div>
+
+<template id="keysTpl">
+  <div class="keys">
+    <kbd>WASD · Maus</kbd><span>Laufen, umschauen (Shift sprinten, Leertaste springen)</span>
+    <kbd>1-0 · ß · K · L</kbd><span>Bauteil wählen (K = Kerngebäude, L = Shop), auch per Mausrad</span>
+    <kbd>Linksklick</kbd><span>Platzieren · abbauen · werfen (halten = weiter)</span>
+    <kbd>R · Shift+R</kbd><span>Bauteil drehen. Böden, Treppen und Leitern rasten seitlich an Wänden ein</span>
+    <kbd>W an Leiter</kbd><span>Hochklettern (S runter, Leertaste abspringen)</span>
+    <kbd>X</kbd><span>Eigenes Teil abreißen (Coins zurück) · im Kampf: Maschine einpacken</span>
+    <kbd>Enter</kbd><span>Vorbereitung beenden (online: bereit melden)</span>
+    <kbd>1-5 · E · Q</kbd><span>Hotbar · Inventar + Herstellen (Drag & Drop) · wegwerfen (Shift+Q = Stapel)</span>
+    <kbd>F</kbd><span>Shop, Kiste, Getriebe, Maschine füllen · halten = Waffe bedienen · Apfel pflücken</span>
+    <kbd>T</kbd><span>Zielmodus einer Waffe</span>
+    <kbd>M · Esc</kbd><span>Ton an/aus · Pause</span>
+  </div>
+</template>
 
 <div id="banner" class="screen" hidden>
   <div class="card">
-    <h1>Kern zerstört - Sieg</h1>
+    <h1 id="bannerTitle">Kern zerstört - Sieg</h1>
     <p id="bannerSub"></p>
-    <button type="button" onclick="location.reload()">Nochmal</button>
+    <button type="button" onclick="location.reload()">Zum Menü</button>
   </div>
 </div>
 
@@ -181,6 +217,9 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   // Zeigt Ladefehler direkt im Startfenster an
   addEventListener('error', e => { if (!e.message) return; const el = document.getElementById('err'); el.hidden = false; el.textContent = 'Fehler: ' + e.message; });
 </script>
+<!-- Globaler Login von aenesche.de (fehlt er, gibt es nur den Solo-Test) -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/js/auth-global.js"></script>
 <script type="module" src="js/main.js" onerror="document.getElementById('err').hidden=false;document.getElementById('err').textContent='Spiel-Code konnte nicht geladen werden.'"></script>
 </body>
 </html>

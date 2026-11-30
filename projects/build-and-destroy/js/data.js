@@ -15,6 +15,22 @@ export const MAP = {
   spawn: { x: 0, z: 42 },
 };
 
+// Einstellungen beim Start eines Matches (Solo und online). Der Host legt sie fest.
+export const MATCH_OPTIONS = {
+  prep:   { label: 'Vorbereitung', def: 300,  opts: [[180, '3 Min'], [300, '5 Min'], [480, '8 Min']] },
+  battle: { label: 'Kampfzeit',    def: 1800, opts: [[900, '15 Min'], [1800, '30 Min'], [2700, '45 Min'], [3600, '60 Min'], [0, 'ohne Limit']] },
+  coins:  { label: 'Start-Coins',  def: 3000, opts: [[2000, '2000'], [3000, '3000'], [5000, '5000']] },
+  start:  { label: 'Startmaterial', def: 'little', opts: [['none', 'Nichts'], ['little', 'Wenig'], ['medium', 'Mittel'], ['lots', 'Viel']] },
+};
+// Startmaterial: kommt zu Beginn der Kampfphase ins Inventar (Rest fällt vor die Füße), dazu Münzen
+export const START_KITS = {
+  none:   { items: {}, coins: 0 },
+  little: { items: { wood: 12, stone: 12 }, coins: 0 },
+  medium: { items: { wood: 32, stone: 32, iron: 10 }, coins: 100 },
+  lots:   { items: { wood: 64, stone: 64, iron: 32, sulfur: 8 }, coins: 300 },
+};
+export const defaultSettings = () => Object.fromEntries(Object.entries(MATCH_OPTIONS).map(([k, o]) => [k, o.def]));
+
 export const PHASE = {
   prepSeconds: 300,     // Vorbereitungsphase
   startCoins: 3000,
@@ -133,6 +149,7 @@ export const ITEMS = {
   ball:       { name: 'Steinkugel',      max: 16, throw: 'ball' },
   tnt:        { name: 'TNT',             max: 8,  throw: 'tnt' },
   bomb:       { name: 'Sprengkugel',     max: 8 },
+  applepie:   { name: 'Apfelkuchen',     max: 8,  throw: 'applepie' },
   bolt:       { name: 'Bolzen',          max: 32 },
   stone_axe:  { name: 'Steinaxt',        max: 1, tool: 'axe',  speed: 2 },
   stone_pick: { name: 'Steinspitzhacke', max: 1, tool: 'pick', speed: 2 },
@@ -151,6 +168,9 @@ export const ITEMS = {
   tntmixer:   { name: 'TNT-Mischer',     max: 1,  place: 'tntmixer' },
   combiner:   { name: 'Kombinierer',     max: 1,  place: 'combiner' },
   belt:       { name: 'Laufband',        max: 32, place: 'belt' },
+  ramp_up:    { name: 'Steigband',       max: 16, place: 'ramp_up' },
+  ramp_down:  { name: 'Gefälleband',     max: 16, place: 'ramp_down' },
+  splitter:   { name: 'Splitter',        max: 8,  place: 'splitter' },
   chest:      { name: 'Kiste',           max: 4,  place: 'chest' },
   catapult:   { name: 'Katapult',        max: 1,  place: 'catapult' },
   ballista:   { name: 'Ballista',        max: 1,  place: 'ballista' },
@@ -186,22 +206,27 @@ export const MACHINES = [
   { id: 'furnace',    name: 'Schmelzofen', kind: 'processor', mech: 'consumer', stress: 3, material: 'stone', shape: 'furnace',   size: [1.6, 2.0, 1.6], hp: 90, recipe: { in: { iron_ore: 1 }, out: 'iron', time: 3 }, cap: 16 },
   { id: 'compactor',  name: 'Compactor',   kind: 'processor', mech: 'consumer', stress: 3, material: 'stone', shape: 'compactor', size: [1.6, 1.9, 1.6], hp: 100, recipe: { in: { stone: 3 }, out: 'ball', time: 2.5 }, cap: 16 },
   { id: 'tntmixer',   name: 'TNT-Mischer', kind: 'processor', mech: 'consumer', stress: 3, material: 'iron',  shape: 'tntmixer',  size: [1.6, 1.8, 1.6], hp: 70, recipe: { in: { sulfur: 2, wood: 1 }, out: 'tnt', time: 4 }, cap: 16 },
-  { id: 'combiner',   name: 'Kombinierer', kind: 'processor', mech: 'consumer', stress: 3, material: 'iron',  shape: 'combiner',  size: [1.6, 1.8, 1.6], hp: 80, recipe: { in: { ball: 1, tnt: 1 }, out: 'bomb', time: 3 }, cap: 8 },
-  // Transport & Lager (Laufbänder laufen ohne Kraft)
-  { id: 'belt',       name: 'Laufband',    kind: 'belt',  material: 'iron', shape: 'belt',  size: [1, 0.3, 1],     hp: 20, speed: 1.3 },
+  { id: 'combiner',   name: 'Kombinierer', kind: 'processor', mech: 'consumer', stress: 3, material: 'iron',  shape: 'combiner',  size: [1.6, 1.8, 1.6], hp: 80, cap: 8,
+    recipes: [{ in: { ball: 1, tnt: 1 }, out: 'bomb', time: 3 }, { in: { apple: 1, tnt: 1 }, out: 'applepie', time: 3 }] },
+  // Transport & Lager (Laufbänder laufen ohne Kraft). inH/outH = Höhe von Eingang (hinten) / Ausgang (vorne) über dem Fuß.
+  // speed = Anteil der Bandlänge pro Sekunde, gap = Mindestabstand der Items (Anteil der Länge)
+  { id: 'belt',       name: 'Laufband',    kind: 'belt',  material: 'iron', shape: 'belt',  size: [1, 0.3, 1],     hp: 20, speed: 1.3, gap: 0.5, inH: 0, outH: 0 },
+  { id: 'ramp_up',    name: 'Steigband',   kind: 'belt',  material: 'iron', shape: 'ramp',  size: [1, 1.3, 2],     hp: 25, speed: 0.6, gap: 0.25, inH: 0, outH: 1 },
+  { id: 'ramp_down',  name: 'Gefälleband', kind: 'belt',  material: 'iron', shape: 'ramp',  size: [1, 1.3, 2],     hp: 25, speed: 0.7, gap: 0.25, inH: 1, outH: 0 },
+  { id: 'splitter',   name: 'Splitter',    kind: 'belt',  material: 'iron', shape: 'splitter', size: [1, 0.5, 1],  hp: 25, speed: 1.3, gap: 0.5, inH: 0, outH: 0, split: true },
   { id: 'chest',      name: 'Kiste',       kind: 'chest', material: 'wood', shape: 'chest', size: [1, 0.9, 1],     hp: 40, slots: 20 },
   // Waffen: laufen mit Kraft oder solange ein Spieler F hält
   { id: 'catapult',   name: 'Katapult',    kind: 'weapon', mech: 'consumer', stress: 4, material: 'wood', shape: 'catapult',  size: [2.4, 2.4, 2.4], hp: 120,
     range: [25, 100], reload: 4, aim: 'arc', angleDeg: 50, ammoCap: 20, operateDist: 3.2, launchY: 2.8,
-    ammo: { bomb: { use: 1, damage: 30, projectile: 'bomb' }, ball: { use: 1, damage: 30, projectile: 'ball' }, stone: { use: 2, damage: 14, projectile: 'rubble' } } },
+    ammo: { applepie: { use: 1, damage: 20, projectile: 'applepie' }, bomb: { use: 1, damage: 30, projectile: 'bomb' }, ball: { use: 1, damage: 30, projectile: 'ball' }, stone: { use: 2, damage: 14, projectile: 'rubble' } } },
   { id: 'ballista',   name: 'Ballista',    kind: 'weapon', mech: 'consumer', stress: 3, material: 'wood', shape: 'ballista',  size: [1.8, 1.6, 2.2], hp: 90,
     range: [8, 90], reload: 2.5, aim: 'flat', speed: 42, ammoCap: 24, operateDist: 3, launchY: 1.3,
     ammo: { bolt: { use: 1, damage: 35, projectile: 'bigbolt' } } },
   { id: 'trebuchet',  name: 'Trebuchet',   kind: 'weapon', mech: 'consumer', stress: 6, material: 'wood', shape: 'trebuchet', size: [3, 6, 3],       hp: 160,
     range: [50, 140], reload: 8, aim: 'arc', angleDeg: 45, ammoCap: 12, operateDist: 3.8, launchY: 6,
-    ammo: { bomb: { use: 1, damage: 70, projectile: 'bomb' }, ball: { use: 1, damage: 60, projectile: 'ball' } } },
+    ammo: { applepie: { use: 1, damage: 40, projectile: 'applepie' }, bomb: { use: 1, damage: 70, projectile: 'bomb' }, ball: { use: 1, damage: 60, projectile: 'ball' } } },
 ];
-for (const m of MACHINES) m.machine = true;
+for (const m of MACHINES) { m.machine = true; if (m.recipe) m.recipes = [m.recipe]; }
 export const machineById = Object.fromEntries(MACHINES.map(m => [m.id, m]));
 
 // Shop (Gebäude, mit F öffnen): Werkzeuge und Maschinen kaufen mit Münzen (Preise sind Platzhalter)
@@ -219,8 +244,11 @@ export const SHOP = [
   { group: 'Maschinen', name: 'Schmelzofen',     price: 50,  give: { item: 'furnace' },    info: 'Eisenerz zu Eisen · 3 Kraft' },
   { group: 'Maschinen', name: 'Compactor',       price: 80,  give: { item: 'compactor' },  info: '3 Steine = 1 Steinkugel · 3 Kraft' },
   { group: 'Maschinen', name: 'TNT-Mischer',     price: 120, give: { item: 'tntmixer' },   info: '2 Schwefel + 1 Holz = TNT · 3 Kraft' },
-  { group: 'Maschinen', name: 'Kombinierer',     price: 100, give: { item: 'combiner' },   info: 'Steinkugel + TNT = Sprengkugel · 3 Kraft' },
+  { group: 'Maschinen', name: 'Kombinierer',     price: 100, give: { item: 'combiner' },   info: 'Steinkugel + TNT = Sprengkugel · Apfel + TNT = Apfelkuchen · 3 Kraft' },
   { group: 'Logistik',  name: '4 Laufbänder',    price: 30,  give: { item: 'belt', count: 4 }, info: 'laufen ohne Kraft' },
+  { group: 'Logistik',  name: '2 Steigbänder',   price: 30,  give: { item: 'ramp_up', count: 2 }, info: '1 m hoch, zum Überbrücken' },
+  { group: 'Logistik',  name: '2 Gefällebänder', price: 30,  give: { item: 'ramp_down', count: 2 }, info: '1 m runter' },
+  { group: 'Logistik',  name: 'Splitter',        price: 35,  give: { item: 'splitter' },   info: 'verteilt reihum nach vorne, links, rechts' },
   { group: 'Logistik',  name: 'Kiste',           price: 25,  give: { item: 'chest' },      info: '20 Slots, Bänder rein und raus' },
 ];
 // Herstellen im Inventar (E): Waffen und Munition aus Material
@@ -242,6 +270,9 @@ export const PROJECTILES = {
   rubble:  { radius: 0.2,  color: 0x8f8b84 },
   bomb:    { radius: 0.26, color: 0x2f2f33, explode: { radius: 3.2, damage: 25, knock: 9 } },
   tnt:     { radius: 0.15, color: 0xc8312b, explode: { radius: 3.0, damage: 30, knock: 10 } },
+  // Apfelkuchen = Streubombe: kleine Explosion, dann fliegen Apfelstücke in alle Richtungen und explodieren einzeln
+  applepie: { radius: 0.2, color: 0xd9a35a, explode: { radius: 2.0, damage: 12, knock: 6 }, cluster: { count: 7, type: 'crumb', speed: 7, damage: 4 } },
+  crumb:   { radius: 0.09, color: 0xc8312b, explode: { radius: 1.8, damage: 14, knock: 4 } },
 };
 THROW.tnt = { name: 'TNT', minSpeed: 8, maxSpeed: 17, chargeTime: 1.2, damage: 10, radius: 0.15, color: 0xc8312b };
 DAMAGE_MULT.bolt    = { wood: 1.2, stone: 0.3, iron: 0.2, core: 0.8 };
@@ -250,6 +281,9 @@ DAMAGE_MULT.ball    = { wood: 1.0, stone: 0.7, iron: 0.4, core: 1.0 };
 DAMAGE_MULT.rubble  = { wood: 1.0, stone: 0.7, iron: 0.4, core: 1.0 };
 DAMAGE_MULT.bomb    = { wood: 1.5, stone: 1.2, iron: 0.8, core: 1.2 };
 DAMAGE_MULT.tnt     = { wood: 1.5, stone: 1.2, iron: 0.8, core: 1.2 };
+DAMAGE_MULT.applepie = { wood: 1.5, stone: 1.1, iron: 0.7, core: 1.1 };
+DAMAGE_MULT.crumb   = { wood: 1.5, stone: 1.1, iron: 0.7, core: 1.1 };
+THROW.applepie = { name: 'Apfelkuchen', minSpeed: 8, maxSpeed: 16, chargeTime: 1.2, damage: 6, radius: 0.2, color: 0xd9a35a };
 
 // Test-Taste G: Münzen + Material (fällt vor die Füße) zum schnellen Ausprobieren (nur Prototyp)
 export const CHEAT = { coins: 800, items: { wood: 64, stone: 64, iron: 32 } };

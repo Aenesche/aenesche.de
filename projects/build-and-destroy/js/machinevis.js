@@ -44,6 +44,41 @@ export function buildMachineVisual(def, ghostMat) {
       add(arrow, 'amber', 0, 0.305, 0.05);
       break;
     }
+    case 'ramp': {
+      // Schräges Band, Eingang hinten (+z) auf Höhe inH, Ausgang vorne (-z) auf Höhe outH
+      const L = def.size[2], h0 = def.inH, h1 = def.outH, ang = Math.atan2(h1 - h0, L), len = Math.hypot(L, h1 - h0) + 0.04;
+      const mid = 0.27 + (h0 + h1) / 2;
+      add(box(0.84, 0.05, len), 'black', 0, mid, 0, g, ang, 0, 0);
+      for (const sx of [-1, 1]) add(box(0.08, 0.3, len), 'iron', sx * 0.46, mid - 0.12, 0, g, ang, 0, 0);
+      for (let k = 0; k < 5; k++) {
+        const tz = -L / 2 + (k + 0.5) * L / 5, hy = h0 + (h1 - h0) * (0.5 - tz / L);
+        add(cyl(0.06, 0.06, 0.84, 8), 'iron', 0, hy + 0.17, tz, g, 0, 0, Math.PI / 2);
+      }
+      // Stützen unter dem hohen Ende
+      const hiZ = h1 > h0 ? -L / 2 + 0.2 : L / 2 - 0.2, hiH = Math.max(h0, h1);
+      for (const sx of [-0.4, 0.4]) add(box(0.09, hiH + 0.1, 0.09), 'dark', sx, (hiH + 0.1) / 2, hiZ);
+      add(box(0.9, 0.08, 0.12), 'dark', 0, hiH * 0.5, hiZ);
+      add(box(0.95, 0.06, 0.5), 'dark', 0, 0.03, hiZ);
+      for (const z of [-0.45, 0.45]) {
+        const arrow = new THREE.ConeGeometry(0.13, 0.26, 3); arrow.rotateX(-Math.PI / 2); arrow.scale(1, 0.2, 1);
+        add(arrow, 'amber', 0, 0.305 + h0 + (h1 - h0) * (0.5 - z / L), z, g, ang, 0, 0);
+      }
+      break;
+    }
+    case 'splitter': {
+      for (const sx of [-1, 1]) add(box(0.08, 0.3, 1), 'iron', sx * 0.46, 0.15, 0);
+      add(box(0.84, 0.05, 1), 'black', 0, 0.27, 0);
+      for (const z of [-0.35, 0, 0.35]) add(cyl(0.07, 0.07, 0.84, 8), 'iron', 0, 0.17, z, g, 0, 0, Math.PI / 2);
+      // Bügel mit Verteiler-Pfeilen
+      for (const sx of [-0.46, 0.46]) add(box(0.08, 0.3, 0.08), 'dark', sx, 0.42, 0.3);
+      add(box(1.0, 0.07, 0.12), 'dark', 0, 0.55, 0.3);
+      add(cyl(0.14, 0.14, 0.12, 8), 'gold', 0, 0.42, 0.3, g, Math.PI / 2, 0, 0);
+      for (const [x, z, ry] of [[0, -0.32, 0], [-0.3, -0.05, Math.PI / 2], [0.3, -0.05, -Math.PI / 2]]) {
+        const arrow = new THREE.ConeGeometry(0.12, 0.24, 3); arrow.rotateX(-Math.PI / 2); arrow.scale(1, 0.2, 1);
+        add(arrow, 'amber', x, 0.305, z, g, 0, ry, 0);
+      }
+      break;
+    }
     case 'miner': {
       add(box(1.6, 0.3, 1.6), 'stone', 0, 0.15, 0);
       add(box(1.2, 1.0, 1.2), 'iron', 0, 0.8, 0.05);

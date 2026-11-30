@@ -73,6 +73,23 @@ const BUILDERS = {
     part(cyl(0.008, 0.008, 0.12, 4), 0x333333, { y: 0.19, rz: 0.3 }),
   ],
   bomb: () => [part(new THREE.SphereGeometry(0.18, 12, 9), 0x2f2f33), part(cyl(0.19, 0.19, 0.05, 12), 0xc8312b), part(cyl(0.01, 0.01, 0.1, 4), 0x8a6a3a, { y: 0.21 })],
+  applepie: () => [
+    part(cyl(0.16, 0.13, 0.07, 14), 0xc98c45),
+    part(cyl(0.145, 0.145, 0.02, 14), 0x9c2a22, { y: 0.04 }),
+    ...[-0.08, 0, 0.08].map(x => part(box(0.025, 0.018, 0.27), 0xe0b06a, { y: 0.055, x })),
+    ...[-0.08, 0, 0.08].map(z => part(box(0.27, 0.018, 0.025), 0xe0b06a, { y: 0.06, z })),
+    part(cyl(0.008, 0.008, 0.1, 4), 0x333333, { y: 0.11, rz: 0.3 }),
+  ],
+  ramp_up: () => ramp(1),
+  ramp_down: () => ramp(-1),
+  splitter: () => [
+    part(box(0.36, 0.04, 0.36), 0x51555c),
+    part(box(0.03, 0.08, 0.36), 0x8d97a2, { x: 0.17 }), part(box(0.03, 0.08, 0.36), 0x8d97a2, { x: -0.17 }),
+    part(box(0.36, 0.03, 0.04), 0x6b4a2e, { y: 0.12, z: 0.1 }),
+    part(cyl(0.05, 0.05, 0.012, 3), 0xffb347, { y: 0.026, z: -0.1, ry: Math.PI }),
+    part(cyl(0.05, 0.05, 0.012, 3), 0xffb347, { y: 0.026, x: -0.1, ry: -Math.PI / 2 }),
+    part(cyl(0.05, 0.05, 0.012, 3), 0xffb347, { y: 0.026, x: 0.1, ry: Math.PI / 2 }),
+  ],
   // Bausätze als Mini-Modelle (ca. 40 cm)
   shaft: () => [part(cyl(0.035, 0.035, 0.44, 8), 0xa8743f, { rx: Math.PI / 2 }), part(box(0.1, 0.12, 0.06), 0x8d97a2, { z: 0.16 }), part(box(0.1, 0.12, 0.06), 0x8d97a2, { z: -0.16 })],
   gearbox: () => [part(box(0.3, 0.26, 0.3), 0x51555c), part(cyl(0.09, 0.09, 0.03, 12), 0xf2b84b, { z: 0.16, rx: Math.PI / 2, x: -0.04 }), part(cyl(0.06, 0.06, 0.03, 10), 0xf2b84b, { z: 0.16, rx: Math.PI / 2, x: 0.08, y: -0.05 })],
@@ -120,6 +137,16 @@ const BUILDERS = {
     ...[0, 1, 2, 3, 4, 5].map(k => part(box(0.12, 0.02, 0.07), 0xa8743f, { y: Math.cos(k * 1.047) * 0.18, z: Math.sin(k * 1.047) * 0.18, rx: k * 1.047 })),
   ],
 };
+function ramp(dir) {
+  const a = 0.45 * dir;
+  return [
+    part(box(0.3, 0.035, 0.46), 0x51555c, { rx: a }),
+    part(box(0.03, 0.08, 0.46), 0x8d97a2, { x: 0.15, rx: a }), part(box(0.03, 0.08, 0.46), 0x8d97a2, { x: -0.15, rx: a }),
+    part(box(0.04, 0.2, 0.04), 0x6b4a2e, { x: 0.12, y: -0.1, z: dir > 0 ? -0.18 : 0.18 }),
+    part(box(0.04, 0.2, 0.04), 0x6b4a2e, { x: -0.12, y: -0.1, z: dir > 0 ? -0.18 : 0.18 }),
+    part(cyl(0.05, 0.05, 0.012, 3), 0xffb347, { y: 0.03, rx: a, ry: Math.PI }),
+  ];
+}
 function tool(kind, headColor) {
   const parts = [part(cyl(0.022, 0.026, 0.56, 6), 0x7a5232, { y: 0 })];
   if (kind === 'axe') {

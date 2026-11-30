@@ -100,18 +100,28 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
   }
 
   // ---------- Items weitergeben ----------
-  function frontTarget(p) {
-    center(p, _p); fwd(p);
-    _p.addScaledVector(_f, p.def.size[2] / 2 + 0.3); _p.y = p.box.min.y + 0.2;
+  // side: 0 = vorne, 1 = links, 2 = rechts (Splitter). Ausgang liegt auf Höhe outH (Steigband oben).
+  const _d = new THREE.Vector3(), _fq = new THREE.Vector3();
+  function sideDir(p, side, out = _d) {
+    fwd(p, out);
+    if (side === 1) out.set(out.z, 0, -out.x); else if (side === 2) out.set(-out.z, 0, out.x);
+    return out;
+  }
+  function frontTarget(p, side = 0) {
+    const dir = sideDir(p, side);
+    center(p, _p);
+    _p.addScaledVector(dir, (side ? p.def.size[0] : p.def.size[2]) / 2 + 0.3); _p.y = p.box.min.y + (p.def.outH || 0) + 0.2;
     for (const q of pieces.list) {
       if (q === p || q.owner !== 'me' || !q.def.machine || !['belt', 'chest', 'processor', 'weapon'].includes(q.def.kind)) continue;
-      if (tmpBox.copy(q.box).expandByScalar(0.3).containsPoint(_p)) return q;
+      if (!tmpBox.copy(q.box).expandByScalar(0.3).containsPoint(_p)) continue;
+      if (q.def.kind === 'belt' && fwd(q, _fq).dot(dir) < -0.5) continue;   // Band läuft auf uns zu: nicht zurückschieben
+      return q;
     }
     return null;
   }
   function backTarget(p) {
     center(p, _p); fwd(p);
-    _p.addScaledVector(_f, -(p.def.size[2] / 2 + 0.3)); _p.y = p.box.min.y + 0.2;
+    _p.addScaledVector(_f, -(p.def.size[2] / 2 + 0.3)); _p.y = p.box.min.y + (p.def.inH || 0) + 0.2;
     for (const q of pieces.list) {
       if (q === p || q.owner !== 'me' || q.def.kind !== 'chest') continue;
       if (tmpBox.copy(q.box).expandByScalar(0.3).containsPoint(_p)) return q;
@@ -121,9 +131,9 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
   function accepts(q, type) {
     const m = state(q), d = q.def;
     switch (d.kind) {
-      case 'belt': return m.items.length < 2 && (!m.items.length || m.items[m.items.length - 1].t > 0.5);
+      case 'belt': return m.items.length < Math.round(1 / d.gap) && (!m.items.length || m.items[m.items.length - 1].t > d.gap);
       case 'chest': return slotRoom(m.slots, type) > 0;
-      case 'processor': return type in d.recipe.in && (m.in[type] || 0) < d.cap;
+      case 'processor': return d.recipes.some(r => type in r.in) && (m.in[type] || 0) < d.cap;
       case 'weapon': return type in d.ammo && sum(m.ammo) < d.ammoCap;
     }
     return false;
@@ -137,10 +147,23 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
   }
   // Ausgabe nach vorne: in die nächste Maschine/aufs Band, sonst auf den Boden (wenn dort noch Platz ist)
   function output(p, type) {
-    const q = frontTarget(p);
-    if (q) { if (accepts(q, type)) { insert(q, type); return true; } return false; }
+    if (p.def.split) {
+      // Splitter: reihum vorne/links/rechts, nur Seiten mit Abnehmer zählen
+      const m = state(p), order = [0, 1, 2].map(k => (k + (m.rr || 0)) % 3);
+      let any = false;
+      for (const side of order) {
+        const q = frontTarget(p, side);
+        if (!q) continue;
+        any = true;
+        if (accepts(q, type)) { insert(q, type); m.rr = side + 1; return true; }
+      }
+      if (any) return false;
+    } else {
+      const q = frontTarget(p);
+      if (q) { if (accepts(q, type)) { insert(q, type); return true; } return false; }
+    }
     center(p, _p); fwd(p, _f);
-    const at = _p.clone().addScaledVector(_f, p.def.size[2] / 2 + 0.35); at.y = p.box.min.y + 0.5;
+    const at = _p.clone().addScaledVector(_f, p.def.size[2] / 2 + 0.35); at.y = p.box.min.y + (p.def.outH || 0) + 0.5;
     if (drops.near(type, at, 2) >= 24) return false;
     drops.spawn(type, 1, at, _f.clone().multiplyScalar(1.2).setY(0.6), 0.3);
     return true;
@@ -243,8 +266,11 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
         }
         case 'processor': {
           if (m.out && output(p, m.out)) m.out = null;
-          const r = d.recipe;
-          const ready = Object.entries(r.in).every(([k, v]) => (m.in[k] || 0) >= v);
+          // Rezept wählen (Kombinierer kann mehrere): das laufende behalten, sonst das erste, für das alles da ist
+          const has = r => Object.entries(r.in).every(([k, v]) => (m.in[k] || 0) >= v);
+          if (!m.cur || !has(m.cur)) { m.cur = d.recipes.find(has) || null; if (!m.cur) m.t = 0; }
+          const r = m.cur || d.recipes[0];
+          const ready = !!m.cur;
           const working = sp > 0 && !m.out && ready;
           if (working) {
             m.t += dt * sp;
@@ -274,7 +300,7 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
             const back = backTarget(p);
             if (back && back.def.kind === 'chest') { const type = takeFirst(state(back).slots); if (type) insert(p, type); }
           }
-          for (let i = 0; i < its.length; i++) its[i].t = Math.min(its[i].t + d.speed * dt, i === 0 ? 1 : its[i - 1].t - 0.5);
+          for (let i = 0; i < its.length; i++) its[i].t = Math.min(its[i].t + d.speed * dt, i === 0 ? 1 : its[i - 1].t - d.gap);
           if (its.length && its[0].t >= 1 && output(p, its[0].type)) its.shift();   // weitergeben oder vorne herunterfallen
           break;
         }
@@ -294,15 +320,36 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
           }
           if (rate > 0) m.reload -= dt * rate;
           if (rate > 0 && m.reload <= 0 && m.target && aligned && !fire(p, m.target)) m.reload = 0.5;
-          // Animation: Wurfarm schnell hoch, langsam zurück / Ballista-Bogen federt
-          m.anim = Math.max(0, m.anim - dt * 0.9);
-          const swing = m.anim > 0.82 ? (1 - m.anim) / 0.18 : m.anim / 0.82;
-          if (ARM[d.id] && ud.arm) ud.arm.rotation.x = ARM[d.id][0] + (ARM[d.id][1] - ARM[d.id][0]) * swing;
-          if (ud.bow) ud.bow.position.z = -0.7 + Math.max(0, m.anim - 0.7) * 0.6;
+          weaponAnim(p, m, dt);
           break;
         }
       }
     }
+    // Maschinen des Gegners (online) nur fürs Auge bewegen
+    for (const p of pieces.list) {
+      if (p.owner !== 'enemy' || !p.def.machine) continue;
+      const ud = p.group.userData, m = state(p);
+      if (ud.rotor) ud.rotor.rotation.z += dt * 1.8;
+      if (ud.wheel) ud.wheel.rotation.x -= dt * 1.2;
+      if (ud.spin) ud.spin.rotation.z += dt * 6;
+      if (p.def.kind === 'weapon') { if (m.yaw != null) ud.turret.rotation.y = m.yaw; weaponAnim(p, m, dt); }
+    }
+  }
+  // Animation: Wurfarm schnell hoch, langsam zurück / Ballista-Bogen federt
+  function weaponAnim(p, m, dt) {
+    const ud = p.group.userData, d = p.def;
+    m.anim = Math.max(0, m.anim - dt * 0.9);
+    const swing = m.anim > 0.82 ? (1 - m.anim) / 0.18 : m.anim / 0.82;
+    if (ARM[d.id] && ud.arm) ud.arm.rotation.x = ARM[d.id][0] + (ARM[d.id][1] - ARM[d.id][0]) * swing;
+    if (ud.bow) ud.bow.position.z = -0.7 + Math.max(0, m.anim - 0.7) * 0.6;
+  }
+  // Schuss einer gegnerischen Waffe: Turm drehen, Arm schwingen
+  function remoteFire(p, vel) {
+    if (p.def.kind !== 'weapon') return;
+    const m = state(p);
+    m.yaw = Math.atan2(-vel.x, -vel.z) - p.rot * Math.PI / 180; m.anim = 1;
+    const at = launchPoint(p);
+    if (p.def.id === 'ballista') audio.ballista(at); else audio.catapultFire(at);
   }
 
   // Bandgegenstände an den Item-Renderer geben
@@ -311,8 +358,9 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
       if (p.owner !== 'me' || p.def.kind !== 'belt') continue;
       const m = state(p);
       center(p, _c); fwd(p, _f);
+      const len = p.def.size[2], h0 = p.def.inH, h1 = p.def.outH;
       m.items.forEach((it, i) => {
-        _p.copy(_c).addScaledVector(_f, it.t - 0.5); _p.y = p.box.min.y + 0.4;
+        _p.copy(_c).addScaledVector(_f, (it.t - 0.5) * len); _p.y = p.box.min.y + 0.4 + h0 + (h1 - h0) * it.t;
         _q.setFromAxisAngle(_s.set(0, 1, 0), p.rot * Math.PI / 180 + i);
         renderer.push(it.type, _p, _q, 1);
       });
@@ -330,11 +378,11 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
       case 'processor': {
         const msg = [];
         if (m.out) { give(m.out, 1, at); msg.push(`${name(m.out)} genommen`); m.out = null; }
-        for (const k of Object.keys(d.recipe.in)) {
+        for (const k of new Set(d.recipes.flatMap(r => Object.keys(r.in)))) {
           const n = inv.take(k, d.cap - (m.in[k] || 0));
           if (n) { m.in[k] = (m.in[k] || 0) + n; msg.push(`${n} ${name(k)} eingefüllt`); }
         }
-        return msg.join(', ') || `Braucht: ${Object.entries(d.recipe.in).map(([k, v]) => `${v} ${name(k)}`).join(' + ')}`;
+        return msg.join(', ') || `Braucht: ${d.recipes.map(r => Object.entries(r.in).map(([k, v]) => `${v} ${name(k)}`).join(' + ')).join(' oder ')}`;
       }
       case 'miner':
         if (m.out) { const n = name(m.out); give(m.out, 1, at); m.out = null; return `${n} genommen`; }
@@ -370,7 +418,7 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
       case 'gearbox': return `Getriebe ${ratioOf(p)}x (F ändern) · ${powerText(p)}`;
       case 'miner': return `${d.name} · ${p.node ? name(NODE_ITEM[p.node.type]) : '-'} · braucht ${d.stress} Kraft je Tempo · ${powerText(p)}`;
       case 'processor': return `${d.name} · drin: ${items(m.in) || 'nichts'}${m.out ? ` · fertig: ${name(m.out)}` : ''} · ${powerText(p)} · F = füllen/nehmen`;
-      case 'belt': return `Laufband · ${m.items.length} Teile`;
+      case 'belt': return `${d.name} · ${m.items.length} Teile${d.split ? ' · verteilt reihum vorne/links/rechts' : ''}`;
       case 'chest': return `Kiste · ${m.slots.filter(Boolean).length}/${m.slots.length} Slots belegt · F öffnen`;
       case 'weapon': return `${d.name} · ${items(m.ammo) || 'keine Munition'} · ${m.speed > 0 ? powerText(p) : 'F halten = bedienen'} · Ziel: ${m.mode === 'near' ? 'nächstes' : 'meiste HP'} (T)`;
     }
@@ -388,5 +436,5 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
     return out;
   }
 
-  return { update, draw, interact, toggleMode, status, state, contents, networkOf, preview };
+  return { update, draw, interact, toggleMode, status, state, contents, networkOf, preview, remoteFire };
 }

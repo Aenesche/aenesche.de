@@ -51,11 +51,13 @@ export function createHud() {
     }
   }
 
-  function victory(s) {
+  function end(title, sub) {
     $('banner').hidden = false;
-    $('bannerSub').textContent = `${s.throws} Würfe, ${s.hits} Treffer, ${s.damage} Schaden, ${s.coins} Münzen verdient`;
+    $('bannerTitle').textContent = title;
+    $('bannerSub').textContent = sub;
     document.exitPointerLock?.();
   }
+  const victory = s => end('Kern zerstört - Sieg', `${s.throws} Würfe, ${s.hits} Treffer, ${s.damage} Schaden, ${s.coins} Münzen verdient`);
 
-  return { set, hotbar, toast, floatText, update, victory, el: $ };
+  return { set, hotbar, toast, floatText, update, victory, end, el: $ };
 }

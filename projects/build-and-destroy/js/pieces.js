@@ -209,7 +209,11 @@ export function createPieces(scene) {
   const list = [];
   const flash = new THREE.Color(0xff5533);
 
-  function add(def, x, y, z, rotDeg, owner) {
+  // nid = Netz-Kennung (eigene Teile bekommen eine neue, gespiegelte Teile die des Gegners)
+  let nextNid = 1;
+  const byNid = new Map();
+  const hooks = { add: null, remove: null, damage: null };
+  function add(def, x, y, z, rotDeg, owner, nid = null) {
     const { group, meshes } = createVisual(def);
     group.position.set(x, y, z);
     group.rotation.y = rotDeg * Math.PI / 180;
@@ -220,13 +224,18 @@ export function createPieces(scene) {
     p.colliders = def.shape === 'stairs' ? stepBoxes(def, x, y, z, rotDeg) : def.climb ? [] : [p];
     p.baseColors = meshes.map(m => m.material.color.clone());
     for (const m of meshes) m.userData.piece = p;
+    p.nid = nid || `${owner === 'me' ? 'm' : 'e'}${nextNid++}`;
+    byNid.set(p.nid, p);
     list.push(p); api.version++;
+    hooks.add?.(p);
     return p;
   }
 
   function remove(p) {
     const i = list.indexOf(p); if (i < 0) return;
     list.splice(i, 1); api.version++;
+    byNid.delete(p.nid);
+    hooks.remove?.(p);
     scene.remove(p.group);
     for (const m of p.meshes) m.material.dispose();
   }
@@ -234,18 +243,21 @@ export function createPieces(scene) {
   function damage(p, amount) {
     p.hp = Math.max(0, p.hp - amount);
     p.flashT = 0.12;
+    hooks.damage?.(p);
     const k = 0.5 + 0.5 * (p.hp / p.maxHp);
     p.meshes.forEach((m, i) => m.material.color.copy(p.baseColors[i]).multiplyScalar(k));
     return p.hp <= 0;
   }
 
-  const hlColor = new THREE.Color(0x1f6fb5);
+  const hlColor = new THREE.Color(0x4a9be0);
   function update(dt, t) {
     for (const p of list) {
       // Hervorhebung (z. B. verbundene Mechanik-Teile)
-      if (!!p.hl !== !!p._hl) {
-        p._hl = !!p.hl;
-        for (const m of p.meshes) if (m.material.vertexColors) m.material.emissive?.copy(p._hl ? hlColor : _c.set(0));
+      // p.hl = Stärke 0..1 (wird mit der Entfernung schwächer)
+      const k = p.hl || 0;
+      if (Math.abs(k - (p._hl || 0)) > 0.01 || (k === 0 && p._hl)) {
+        p._hl = k;
+        for (const m of p.meshes) if (m.material.vertexColors) m.material.emissive?.copy(hlColor).multiplyScalar(k * 0.22);
       }
       if (p.group.userData.crystal) {
         p.group.userData.crystal.rotation.y = t * 0.6;
@@ -254,6 +266,7 @@ export function createPieces(scene) {
       }
       if (p.flashT > 0) {
         p.flashT -= dt;
+        if (p.flashT <= 0) p._hl = -1;   // Hervorhebung danach neu setzen
         for (const m of p.meshes) m.material.emissive?.copy(p.flashT > 0 ? flash : (m === p.group.userData.crystal ? _c.set(0xff8a1f) : m === p.group.userData.ring ? _c.set(0x7a3c00) : _c.set(0)));
       }
     }
@@ -262,6 +275,14 @@ export function createPieces(scene) {
   const totalHp = owner => list.reduce((s, p) => s + (p.owner === owner && !p.def.machine && !p.def.scoreless ? p.hp : 0), 0);
   const core = owner => list.find(p => p.owner === owner && p.def.shape === 'core');
 
-  const api = { list, add, remove, damage, update, totalHp, core, version: 0 };
+  // HP direkt setzen (gespiegelte Teile des Gegners)
+  function setHp(p, hp) {
+    if (hp >= p.hp) { p.hp = hp; return; }
+    p.hp = hp; p.flashT = 0.12;
+    const k = 0.5 + 0.5 * (p.hp / p.maxHp);
+    p.meshes.forEach((m, i) => m.material.color.copy(p.baseColors[i]).multiplyScalar(k));
+  }
+
+  const api = { list, add, remove, damage, setHp, update, totalHp, core, hooks, byNid: id => byNid.get(id), version: 0 };
   return api;
 }

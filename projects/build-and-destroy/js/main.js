@@ -1,5 +1,7 @@
 import * as THREE from './three.js';
-import { MAP, PHASE, PIECES, DUMMY_BASE, pieceById, machineById, SHOP, CRAFT, CHEAT, ITEMS } from './data.js';
+import { MAP, PIECES, DUMMY_BASE, pieceById, machineById, SHOP, CRAFT, CHEAT, ITEMS, START_KITS, defaultSettings } from './data.js';
+import { runMenu, settingsText } from './lobby.js';
+import { createOnline } from './online.js';
 import { getIcons } from './icons.js';
 import { createInventoryUI } from './invui.js';
 import { createMachines } from './machines.js';
@@ -55,16 +57,21 @@ combat.onExplosion = (at, spec) => {
   ps.vel.x += dir.x * k; ps.vel.z += dir.z * k; ps.vel.y = Math.max(ps.vel.y, k * 0.6); ps.onGround = false;
 };
 
-// Dummy-Basis des Gegners (gespiegelt auf z < 0)
-for (const e of DUMMY_BASE) {
-  const def = pieceById[e.id];
-  const z = -e.z;
-  pieces.add(def, e.x, e.y ?? world.ground(e.x, z), z, e.rot ?? 0, 'enemy');
+// Dummy-Basis des Gegners für den Solo-Test (gespiegelt auf z < 0)
+function buildDummy() {
+  for (const e of DUMMY_BASE) {
+    const def = pieceById[e.id];
+    const z = -e.z;
+    pieces.add(def, e.x, e.y ?? world.ground(e.x, z), z, e.rot ?? 0, 'enemy');
+  }
 }
 
 // ---------- Spielzustand ----------
-const game = { phase: 'prep', time: PHASE.prepSeconds, startCoins: PHASE.startCoins, paused: true, over: false, mouseDown: false, rmb: false, fallbackLook: false,
-  ui: null, plans: new Set() };
+// mode 'solo' | 'online'. limit = Kampfzeit in s (0 = ohne Limit). Online läuft das Spiel auch in der Pause weiter.
+const S0 = defaultSettings();
+const game = { started: false, mode: 'solo', settings: S0, phase: 'prep', time: S0.prep, limit: S0.battle, startCoins: S0.coins, paused: true, over: false,
+  mouseDown: false, rmb: false, fallbackLook: false, ui: null, plans: new Set() };
+let online = null;
 const icons = getIcons();
 const cst = combat.state;
 const MAT_NAMES = { wood: 'Holz', stone: 'Stein', iron: 'Eisen', sulfur: 'Schwefel' };
@@ -77,10 +84,12 @@ const paletteFor = def => (palettes[def.id] ??= [def]);
 const feetDrop = () => player.state.pos.clone().setY(player.state.pos.y + 0.8);
 
 function autoPlace(def, x, z) {
-  for (let r = 0; r < 20; r++) {
-    const px = x + (r % 5) * 3 - 6, pz = z - Math.floor(r / 5) * 3;
+  const pp = player.state.pos;
+  for (let r = 0; r < 25; r++) {
+    const px = x + ((r % 5) - 2) * 3, pz = z - Math.floor(r / 5) * 3;
+    if (Math.hypot(px - pp.x, pz - pp.z) < 4) continue;          // nicht direkt vor die Nase
     const b = new THREE.Box3(new THREE.Vector3(px - def.size[0] / 2, 0.1, pz - def.size[2] / 2), new THREE.Vector3(px + def.size[0] / 2, def.size[1], pz + def.size[2] / 2));
-    if (!pieces.list.some(p => p.box.intersectsBox(b)) && !world.colliders.some(c => b.intersectsBox(c))) return pieces.add(def, px, world.ground(px, pz) - 0.02, pz, 0, 'me');
+    if (!pieces.list.some(p => p.box.intersectsBox(b)) && !world.colliders.some(c => b.intersectsBox(c)) && !player.playerBox().intersectsBox(b)) return pieces.add(def, px, world.ground(px, pz) - 0.02, pz, 0, 'me');
   }
   return pieces.add(def, x, world.ground(x, z) - 0.02, z, 0, 'me');
 }
@@ -97,9 +106,32 @@ function startBattle(auto) {
   game.startCoins = 0;
   game.phase = 'battle'; game.time = 0;
   builder.hideAll();
-  world.sinkWall(PHASE.wallSinkSeconds);
-  audio.wallRumble(PHASE.wallSinkSeconds);
+  world.sinkWall(3);
+  audio.wallRumble(3);
+  // Startmaterial
+  const kit = START_KITS[game.settings.start] || START_KITS.none;
+  for (const [k, v] of Object.entries(kit.items)) combat.give(k, v, feetDrop());
+  cst.coins += kit.coins;
   hud.toast(lost > 0 ? `Kampf! ${lost} Start-Coins verfallen` : 'Kampf! Die Mauer versinkt');
+}
+
+// Match-Ende (Solo: Zeit um; online: Kern zerstört, Zeit um, Gegner weg)
+function endGame(win, why, hp = null) {
+  if (game.over) return;
+  game.over = true; game.paused = true; combat.clear(); game.mouseDown = false;
+  if (game.ui) closeUI(null);
+  const s = cst;
+  const stats = `${s.throws} Würfe/Schüsse, ${s.hits} Treffer, ${s.damage} Schaden, ${s.coins} Münzen`;
+  const peer = online?.peerName || 'Gegner';
+  const hpTxt = hp ? ` (${online ? (online.host ? hp.host : hp.guest) : hp.me} gegen ${online ? (online.host ? hp.guest : hp.host) : hp.them} HP)` : '';
+  let title, sub;
+  if (why === 'disconnect') { title = 'Verbindung weg'; sub = `Die Verbindung zu ${peer} ist abgebrochen.`; }
+  else if (why === 'quit') { title = 'Sieg'; sub = `${peer} hat das Match verlassen.`; }
+  else if (why === 'core') { title = win ? 'Kern zerstört - Sieg' : 'Dein Kern ist zerstört'; sub = win ? `Du hast den Kern von ${peer} zerstört.` : `${peer} hat gewonnen.`; }
+  else { title = win == null ? 'Zeit um - Unentschieden' : win ? 'Zeit um - Sieg' : 'Zeit um - Niederlage'; sub = `Mehr HP übrig gewinnt${hpTxt}.`; }
+  hud.end(title, `${sub} ${stats}`);
+  if (win) audio.victory();
+  document.exitPointerLock?.();
 }
 
 // ---------- Shop-Fenster (Gebäude, mit F öffnen, mit der Maus bedienen) ----------
@@ -184,7 +216,10 @@ function enableFallback() {
   game.fallbackLook = true;
   hud.toast('Maus-Fang nicht möglich: Umschauen mit gedrückter rechter Maustaste');
 }
-function pause() { game.paused = true; overlay.hidden = game.over; combat.clear(); game.mouseDown = false; game.rmb = false; }
+function pause() {
+  game.paused = true; overlay.hidden = game.over || !game.started; combat.clear(); game.mouseDown = false; game.rmb = false; player.keys.clear();
+  hud.el('pauseNote').textContent = online ? 'Das Match läuft online weiter.' : 'Das Spiel ist angehalten.';
+}
 function requestLock() {
   if (game.fallbackLook || !canvas.requestPointerLock) return enableFallback();
   try {
@@ -196,9 +231,31 @@ function requestLock() {
 }
 hud.el('play').addEventListener('click', () => {
   audio.unlock();
-  game.paused = false; overlay.hidden = true;   // Spiel startet immer, auch ohne Maus-Fang
+  game.paused = false; overlay.hidden = true;   // Spiel läuft immer, auch ohne Maus-Fang
   requestLock();
 });
+hud.el('leave').addEventListener('click', () => { online?.quit(); setTimeout(() => location.reload(), 200); });
+
+// Startmenü -> Match beginnen
+function begin(res) {
+  game.mode = res.mode; game.settings = { ...defaultSettings(), ...res.settings };
+  game.time = game.settings.prep; game.limit = game.settings.battle; game.startCoins = game.settings.coins;
+  hud.el('menu').hidden = true; hud.el('pauseCard').hidden = false;
+  hud.el('pauseSub').textContent = (res.mode === 'online' ? `Online gegen ${res.peerName} · ` : 'Solo-Test · ') + settingsText(game.settings);
+  if (res.mode === 'solo') buildDummy();
+  else {
+    online = createOnline({ link: res.link, role: res.role, peerName: res.peerName, scene, pieces, combat, machines, player, game,
+      ctl: { startBattle, end: endGame, toast: hud.toast, held: () => inv.held } });
+    hud.set('hpEnemyLabel', `${res.peerName}`);
+    window.__game.online = online;
+  }
+  game.started = true;
+  audio.unlock();
+  if (res.role === 'guest') { pause(); hud.el('pauseNote').textContent = `${res.peerName} hat das Match gestartet. Klicke auf Weiterspielen.`; hud.el('play').textContent = 'Los'; }
+  else { game.paused = false; overlay.hidden = true; requestLock(); }
+}
+hud.el('pauseKeys').append(document.getElementById('keysTpl').content.cloneNode(true));
+runMenu(hud.el('menu')).then(begin);
 document.addEventListener('pointerlockerror', enableFallback);
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
@@ -266,6 +323,7 @@ addEventListener('keydown', e => {
     else if (e.code === 'Escape') closeUI(false);
     return;
   }
+  if (!game.started || e.target?.tagName === 'INPUT') return;
   player.keys.add(e.code);
   if ((e.code === 'Escape' || e.code === 'KeyP') && game.fallbackLook && !game.paused) return pause();
   if (game.paused || game.over) return;
@@ -280,12 +338,16 @@ addEventListener('keydown', e => {
       if (p) { game.startCoins += p.def.price; audio.remove(); hud.toast(`${p.def.name} abgerissen, +${p.def.price} Start-Coins`); }
     }
     if (e.code === 'KeyF' && lookedShop()) hud.toast('Der Shop öffnet im Kampf');
-    if (e.code === 'Enter') startBattle(false);
+    if (e.code === 'Enter') {
+      if (!online) startBattle(false);
+      else if (!pieces.core('me') && !online.ready) hud.toast('Platziere zuerst dein Kerngebäude (Taste K)');
+      else hud.toast(online.toggleReady() ? (online.peerReady ? 'Beide bereit - los!' : `Bereit · warte auf ${online.peerName}`) : 'Nicht mehr bereit');
+    }
     return;
   }
 
   // Kampfphase
-  if (e.code === 'KeyG') {
+  if (e.code === 'KeyG' && !online) {
     cst.coins += CHEAT.coins;
     for (const [k, v] of Object.entries(CHEAT.items)) drops.spawn(k, v, feetDrop(), new THREE.Vector3((Math.random() - 0.5) * 2, 2, (Math.random() - 0.5) * 2), 0.8);
     audio.buy(); return hud.toast('Test-Geld: +500 Münzen, Material liegt vor dir');
@@ -329,8 +391,8 @@ const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
 
 function updateHud() {
   const prep = game.phase === 'prep';
-  hud.set('phase', prep ? 'Vorbereitung' : 'Test-Kampf');
-  hud.set('timer', fmtTime(game.time));
+  hud.set('phase', prep ? (online?.ready ? 'Vorbereitung · bereit' : 'Vorbereitung') : online ? (game.limit ? 'Kampf · Restzeit' : 'Kampf') : (game.limit ? 'Test-Kampf · Restzeit' : 'Test-Kampf'));
+  hud.set('timer', fmtTime(prep || !game.limit ? game.time : Math.max(0, game.limit - game.time)));
   hud.set('coinsLabel', prep ? 'Start-Coins' : 'Münzen');
   hud.set('coins', String(prep ? game.startCoins : cst.coins));
   hud.set('hpOwn', pieces.totalHp('me').toLocaleString('de-DE'));
@@ -341,7 +403,7 @@ function updateHud() {
     hud.hotbar(PIECES.map(p => ({ key: p.label, name: p.name, sub: p.unique && pieces.list.some(q => q.owner === 'me' && q.def === p) ? 'steht' : p.price ? `${p.price}` : 'gratis', disabled: p.price > game.startCoins || (!!p.unique && pieces.list.some(q => q.owner === 'me' && q.def === p)) })), builder.state.index);
     const def = builder.def, s = builder.state;
     hud.set('target', s.place ? (s.valid ? `${def.name} · ${def.price} Coins · ${def.hp ?? def.price} HP · ${s.curRot ?? s.rot}°` : s.reason) : (s.reason || ''));
-    hud.set('hint', 'Linksklick platzieren · R drehen · X abreißen · Boden an Wand zielen = 1. Etage · L = Shop · Enter: Kampf starten');
+    hud.set('hint', `Linksklick platzieren · R drehen · X abreißen · Boden an Wand zielen = 1. Etage · L = Shop · ${online ? 'Enter: bereit (Kampf startet, wenn beide bereit sind)' : 'Enter: Kampf starten'}`);
   } else {
     hud.hotbar(inv.slots.slice(0, inv.hotbar).map((s, i) => ({ key: String(i + 1), name: s ? ITEMS[s.type].name : 'leer', sub: s ? (ITEMS[s.type].max > 1 ? `${s.count}` : ' ') : ' ', icon: s ? icons[s.type] : null, disabled: !s })), inv.sel);
     const held = inv.held, pd = placeDef();
@@ -350,7 +412,7 @@ function updateHud() {
       hud.set('target', s.place ? (s.valid ? `${pd.name} bauen · ${s.curRot ?? s.rot}°${mechPreview ? ' · ' + mechPreview.text : ''}` : s.reason) : (s.reason || ''));
       hud.set('inv', `${pd.name} · Linksklick bauen · R drehen${pd.mech === 'consumer' ? ` · braucht ${pd.stress} Kraft (über Wellen von Wind-/Wasserrad)` : pd.mech === 'source' ? ` · liefert ${pd.capacity} Kraft` : ''}`);
     } else hud.set('inv', held === 'crossbow' ? `Armbrust · ${inv.count('bolt')} Bolzen` : held ? `${ITEMS[held].name}${ITEMS[held].throw ? ' · halten = weiter werfen' : ITEMS[held].tool ? ' · Linksklick halten = abbauen' : ''} · Q wegwerfen` : 'Hand · Linksklick halten = abbauen');
-    hud.set('hint', '1-5 Hotbar · E Inventar + Herstellen · Q wegwerfen · F benutzen (Getriebe, Maschine, Kiste, Shop) · F halten = Waffe bedienen · X einpacken · T Ziel · G Test-Geld');
+    hud.set('hint', `1-5 Hotbar · E Inventar + Herstellen · Q wegwerfen · F benutzen (Getriebe, Maschine, Kiste, Shop) · F halten = Waffe bedienen · X einpacken · T Ziel${online ? '' : ' · G Test-Geld'}`);
   }
   hud.el('charge').style.width = `${Math.round((cst.charging ? cst.charge : cst.mining ? cst.mineProgress : 0) * 100)}%`;
 }
@@ -359,16 +421,19 @@ function updateHud() {
 // Beim Bauen: Teile hervorheben, mit denen das neue Teil verbunden wäre. Sonst: das Netz des angeschauten Teils.
 let mechPreview = null;
 function updateMechHighlight() {
-  for (const p of pieces.list) p.hl = false;
+  for (const p of pieces.list) p.hl = 0;
   mechPreview = null;
   if (game.phase !== 'battle' || game.ui) return;
   const pd = placeDef(), s = builder.state;
+  // Schwach leuchten, mit der Entfernung ausblenden (nah ca. 1, ab 22 m aus)
+  const pp = player.state.pos, _hc = new THREE.Vector3();
+  const fade = q => { const c = q.box.getCenter(_hc); return Math.max(0, Math.min(1, (22 - Math.hypot(c.x - pp.x, c.z - pp.z)) / 16)); };
   if (pd && pd.mech && s.place) {
     mechPreview = machines.preview(pd, pieceBox(pd, s.place.x, s.place.y, s.place.z, s.place.rot));
-    for (const q of mechPreview.links) q.hl = true;
+    for (const q of mechPreview.links) q.hl = fade(q);
   } else if (!pd) {
     const look = lookedMachine(8);
-    if (look?.def.mech) for (const q of machines.networkOf(look)) q.hl = true;
+    if (look?.def.mech) for (const q of machines.networkOf(look)) q.hl = fade(q);
   }
 }
 
@@ -403,16 +468,20 @@ function operatedCatapult() {
 // ---------- Schleife ----------
 const clock = new THREE.Clock();
 let fpsT = 0, frames = 0, shopT = 0, chestSlots = null, chestSig = '';
-function loop() {
-  requestAnimationFrame(loop);
-  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+const simulating = () => game.started && !game.over && (!game.paused || online);
+function simulate(dt, t) {
   const battle = game.phase === 'battle';
-
-  if (!game.paused) {
+  {
     if (!battle) {
       game.time -= dt;
-      if (game.time <= 0) { game.time = 0; startBattle(true); }
-    } else if (!game.over) game.time += dt;
+      if (game.time <= 0) {
+        game.time = 0;
+        if (!online) startBattle(true); else online.beginBattle();   // online entscheidet der Host
+      }
+    } else {
+      game.time += dt;
+      if (!online && game.limit && game.time >= game.limit) endGame(pieces.totalHp('me') > pieces.totalHp('enemy') ? true : pieces.totalHp('me') < pieces.totalHp('enemy') ? false : null, 'time', { me: pieces.totalHp('me'), them: pieces.totalHp('enemy') });
+    }
 
     const colliders = world.colliders.concat(...pieces.list.map(p => p.colliders));
     const climbables = pieces.list.filter(p => p.def.climb).map(p => p.box);
@@ -444,12 +513,20 @@ function loop() {
           hud.set('target', look ? `${look.piece.def.name} · ${look.piece.hp}/${look.piece.maxHp} HP · ${Math.round(look.dist)} m` : '');
         }
       }
-      if (!pieces.core('enemy')) game.over = true;
+      if (!online && !pieces.core('enemy')) game.over = true;
       if (game.ui === 'shop' || game.ui === 'chest') { shopT -= dt; if (shopT <= 0) { shopT = 0.5; if (game.ui === 'shop') renderShop(); else { const sig = JSON.stringify(chestSlots); if (sig !== chestSig) { chestSig = sig; invUI.render(); } } } }
     }
     updateMechHighlight();
     updateHud();
   }
+}
+
+function loop() {
+  requestAnimationFrame(loop);
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  const battle = game.phase === 'battle';
+  if (simulating()) simulate(dt, t);
+  online?.update(dt, camera);
   const ps = player.state;
   hand.update(dt, camera, {
     visible: battle && !game.ui && !game.paused,
@@ -474,7 +551,17 @@ function loop() {
   }
 }
 
+// Online im Hintergrund-Tab: dort schläft requestAnimationFrame, also per Timer weiterrechnen (ohne Zeichnen)
+let hiddenLast = 0;
+setInterval(() => {
+  if (!online || !document.hidden) { hiddenLast = 0; return; }
+  const now = performance.now();
+  let left = hiddenLast ? Math.min((now - hiddenLast) / 1000, 3) : 0.05;
+  hiddenLast = now;
+  while (left > 0) { const dt = Math.min(0.05, left); left -= dt; if (simulating()) simulate(dt, clock.elapsedTime += dt); online.update(dt, camera); }
+}, 250);
+
 player.update(0, world.colliders, MAP.barrierZ, []);
 updateHud();
 loop();
-window.__game = { game, world, pieces, player, builder, combat, machines, drops, inv, camera, renderer, audio, openUI, closeUI };
+window.__game = { game, world, pieces, player, builder, combat, machines, drops, inv, camera, renderer, audio, openUI, closeUI, online: null };

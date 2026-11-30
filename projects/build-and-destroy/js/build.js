@@ -63,6 +63,19 @@ export function createBuilder(scene, pieces, world) {
     return out;
   }
 
+  // Bänder: Höhe so wählen, dass Ein-/Ausgang zum Nachbarband passt (Steigband oben, Gefälleband unten)
+  const fwdOf = rot => { const r = rot * Math.PI / 180; return { x: -Math.sin(r), z: -Math.cos(r) }; };
+  const isBelt = d => d.kind === 'belt';
+  function portY(q, n) {          // Höhe des Anschlusses von q an seiner Seite mit Außennormale n
+    if (!isBelt(q.def)) return q.box.min.y;
+    const f = fwdOf(q.rot), dot = f.x * n.x + f.z * n.z;
+    return q.box.min.y + (dot > 0.7 ? q.def.outH : dot < -0.7 ? q.def.inH : 0);
+  }
+  function beltBaseY(def, rot, q, n) {   // Fuß des neuen Bands, das an q (Normale n zeigt zum neuen Teil) anschließt
+    const port = portY(q, n), f = fwdOf(rot), dot = f.x * n.x + f.z * n.z;
+    return port - (dot > 0.7 ? def.inH : dot < -0.7 ? def.outH : 0);
+  }
+
   function boxNormal(b, pt) {
     const d = [[pt.x - b.min.x, -1, 0, 0], [b.max.x - pt.x, 1, 0, 0], [pt.y - b.min.y, 0, -1, 0], [b.max.y - pt.y, 0, 1, 0], [pt.z - b.min.z, 0, 0, -1], [b.max.z - pt.z, 0, 0, 1]];
     d.sort((a, c) => a[0] - c[0]);
@@ -111,7 +124,16 @@ export function createBuilder(scene, pieces, world) {
       const thinAxis = hs.x < hs.z ? 'x' : 'z';
       const sameShape = def.shape === hp.def.shape && def.size.every((v, i) => v === hp.def.size[i]);
 
-      if (n.y > 0.5) {
+      if (n.y > 0.5 && isBelt(def) && isBelt(hp.def)) {
+        // Oben auf ein Band gezielt: am näheren Ende weiterbauen (passende Höhe)
+        const f = fwdOf(hp.rot), s = (pt.x - hc.x) * f.x + (pt.z - hc.z) * f.z, sg = s >= 0 ? 1 : -1;
+        const nn = { x: Math.round(f.x) * sg, z: Math.round(f.z) * sg };
+        const axis = nn.x !== 0 ? 'x' : 'z', other = axis === 'x' ? 'z' : 'x';
+        const c = { x: 0, z: 0 };
+        c[axis] = (nn[axis] > 0 ? b.max[axis] : b.min[axis]) + nn[axis] * ext[axis]; c[other] = hc[other];
+        x = c.x; z = c.z;
+        y = Math.max(beltBaseY(def, rot, hp, nn), world.ground(x, z) - 0.02);
+      } else if (n.y > 0.5) {
         // Oben drauf
         y = b.max.y;
         if (def.shape === 'floor' && hp.def.shape === 'wall') {
@@ -146,6 +168,7 @@ export function createBuilder(scene, pieces, world) {
           if (def.shape === 'floor' && hp.def.shape === 'floor') y = b.max.y - def.size[1];
         }
         x = c.x; z = c.z;
+        if (isBelt(def)) y = Math.max(beltBaseY(def, rot, hp, { x: n.x, z: n.z }), world.ground(x, z) - 0.02);
       }
     } else if (gd < Infinity) {
       x = snap(origin.x + dir.x * gd); z = snap(origin.z + dir.z * gd);
