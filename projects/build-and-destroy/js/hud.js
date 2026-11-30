@@ -18,6 +18,7 @@ export function createHud() {
       const el = document.createElement('div');
       el.className = 'slot' + (i === selected ? ' on' : '') + (it.disabled ? ' off' : '');
       const k = document.createElement('span'); k.className = 'k'; k.textContent = it.key;
+      if (it.icon) { const img = document.createElement('img'); img.className = 'ic'; img.src = it.icon; img.alt = ''; el.append(img); el.classList.add('has-ic'); }
       const n = document.createElement('span'); n.className = 'n'; n.textContent = it.name;
       const s = document.createElement('span'); s.className = 's'; s.textContent = it.sub;
       el.append(k, n, s);

@@ -83,6 +83,41 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .shop-item.own { opacity: .7; } .shop-item.own .p { color: #8fd6a0; }
 .shop-inv { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
 .shop-inv .l { color: var(--dim); margin-right: 4px; }
+#invui { position: fixed; inset: 0; margin: auto; width: min(860px, calc(100vw - 24px)); height: fit-content; max-height: calc(100vh - 40px); overflow: auto; background: #15181d; border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; display: grid; gap: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.5); user-select: none; }
+#invui[hidden] { display: none; }
+.inv-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.inv-head h2 { margin: 0; font-size: 26px; }
+.inv-tip { font-size: 12px; color: var(--dim); margin-right: auto; flex: 1 1 260px; }
+.inv-body { display: grid; grid-template-columns: auto minmax(220px, 1fr); gap: 20px; align-items: start; }
+.inv-left h3, .inv-craft h3 { margin: 0 0 6px; font-size: 14px; color: var(--dim); font-weight: 600; }
+.inv-left h3 + .inv-grid { margin-bottom: 14px; }
+.inv-grid { display: grid; grid-template-columns: repeat(5, 76px); gap: 6px; }
+.islot { position: relative; width: 76px; height: 76px; background: #22262d; border: 1px solid var(--line); border-radius: 10px; display: grid; place-items: center; cursor: grab; touch-action: none; }
+.islot.sel { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber) inset; }
+.islot:hover { border-color: #5a606b; }
+.islot img { width: 52px; height: 52px; pointer-events: none; }
+.islot .k { position: absolute; top: 3px; left: 6px; font: 700 11px 'Space Mono', monospace; color: var(--dim); }
+.islot .c { position: absolute; bottom: 3px; right: 6px; font: 700 13px 'Space Mono', monospace; color: var(--ink); text-shadow: 0 1px 2px #000; }
+.islot .nm { position: absolute; left: 4px; right: 4px; bottom: 3px; font-size: 10px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.islot:has(.c) .nm { right: 28px; }
+.inv-craft { display: grid; gap: 6px; }
+.craft-item { display: grid; grid-template-columns: 36px 1fr; grid-template-rows: auto auto; gap: 0 10px; align-items: center; text-align: left; background: #1f2329; color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; min-height: 48px; font-size: 14px; }
+.craft-item img { grid-row: 1 / span 2; width: 36px; height: 36px; }
+.craft-item .n { font-weight: 600; }
+.craft-item .p { font: 12px 'Space Mono', monospace; color: var(--amber); }
+.craft-item:hover:not(:disabled) { border-color: var(--amber); }
+.craft-item:disabled { opacity: .45; cursor: default; }
+.craft-item.locked .p { color: var(--dim); }
+.inv-ghost { position: fixed; left: 0; top: 0; width: 56px; height: 56px; pointer-events: none; z-index: 50; display: grid; place-items: center; }
+.inv-ghost[hidden] { display: none; }
+.inv-ghost img { width: 56px; height: 56px; }
+.inv-ghost span { position: absolute; bottom: 0; right: 2px; font: 700 13px 'Space Mono', monospace; color: #fff; text-shadow: 0 1px 2px #000; }
+.slot { position: relative; }
+.slot.has-ic { height: 64px; }
+.slot.has-ic .n { display: none; }
+.slot .ic { width: 40px; height: 40px; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.slot.has-ic .s { position: absolute; right: 7px; bottom: 4px; color: var(--ink); font-weight: 700; text-shadow: 0 1px 2px #000; }
+@media (max-width: 700px) { .inv-body { grid-template-columns: 1fr; } .inv-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } .islot { width: auto; aspect-ratio: 1; height: auto; } }
 .slot-mini { background: #22262d; border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; font-family: 'Space Mono', monospace; font-size: 12px; }
 @media (max-width: 760px) { .slot { width: 64px; } .slot .n { font-size: 11px; } #hint, #stats { display: none; } }
 </style>
@@ -105,6 +140,7 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 <div id="stats"></div>
 <div id="toast"></div>
 <div id="shop" hidden></div>
+<div id="invui" hidden></div>
 <div id="floats"></div>
 
 <div id="overlay" class="screen">
@@ -120,9 +156,9 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
       <kbd>W an Leiter</kbd><span>Hochklettern (S runter, Leertaste abspringen)</span>
       <kbd>X</kbd><span>Eigenes Teil abreißen (Coins zurück)</span>
       <kbd>Enter</kbd><span>Vorbereitung beenden, Kampf starten</span>
-      <kbd>1-5 · Q</kbd><span>Inventar-Slot wählen · Item wegwerfen (Shift+Q = ganzer Stapel)</span>
+      <kbd>1-5 · E · Q</kbd><span>Hotbar · Inventar + Herstellen (Drag & Drop) · wegwerfen (Shift+Q = Stapel)</span>
       <kbd>F</kbd><span>Shop öffnen, Katapult laden (halten = bedienen), Compactor füllen, Apfel pflücken</span>
-      <kbd>B · T</kbd><span>Spielbauten bauen · Katapult-Zielmodus (im Kampf)</span>
+      <kbd>X · T</kbd><span>Maschine einpacken · Katapult-Zielmodus (im Kampf)</span>
       <kbd>M · Esc</kbd><span>Ton an/aus · Pause</span>
     </div>
     <button id="play" type="button">Spielen</button>

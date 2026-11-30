@@ -133,8 +133,16 @@ export const ITEMS = {
   iron_axe:   { name: 'Eisenaxt',        max: 1, tool: 'axe',  speed: 3.5 },
   iron_pick:  { name: 'Eisenspitzhacke', max: 1, tool: 'pick', speed: 3.5 },
   crossbow:   { name: 'Armbrust',        max: 1, weapon: 'crossbow' },
+  // Bausätze: werden im Inventar gecraftet und aus der Hotbar platziert
+  catapult:   { name: 'Katapult',        max: 1,  place: 'catapult' },
+  miner:      { name: 'Stein-Miner',     max: 1,  place: 'miner' },
+  belt:       { name: 'Laufband',        max: 32, place: 'belt' },
+  compactor:  { name: 'Compactor',       max: 1,  place: 'compactor' },
+  windmill:   { name: 'Windrad',         max: 1,  place: 'windmill' },
+  waterwheel: { name: 'Wasserrad',       max: 1,  place: 'waterwheel' },
 };
-export const INVENTORY = { slots: 5, pickupDist: 1.4, magnetDist: 2.6 };
+// 0-4 = Hotbar, 5-14 = Rucksack
+export const INVENTORY = { slots: 15, hotbar: 5, pickupDist: 1.4, magnetDist: 2.6 };
 export const START_ITEMS = [{ type: 'stone', count: 20 }];
 export const toolFor = type => (type === 'wood' ? 'axe' : 'pick');
 
@@ -155,7 +163,7 @@ export const MACHINES = [
 ];
 export const machineById = Object.fromEntries(MACHINES.map(m => [m.id, m]));
 
-// Shop (Gebäude, mit F öffnen): Kaufen mit Münzen
+// Shop (Gebäude, mit F öffnen): Kaufen mit Münzen. Baupläne schalten das Rezept im Inventar frei.
 export const SHOP = [
   { group: 'Werkzeuge', name: 'Steinaxt',        price: 25,  give: { item: 'stone_axe' },  info: 'Holz 2x schneller' },
   { group: 'Werkzeuge', name: 'Steinspitzhacke', price: 25,  give: { item: 'stone_pick' }, info: 'Stein, Eisen, Schwefel 2x schneller' },
@@ -168,10 +176,16 @@ export const SHOP = [
   { group: 'Baupläne',  name: 'Windrad',         price: 60,  give: { plan: 'windmill' },   info: 'Strom im Umkreis 5,5 m' },
   { group: 'Baupläne',  name: 'Wasserrad',       price: 40,  give: { plan: 'waterwheel' }, info: 'Strom, nur im Fluss' },
 ];
-// Herstellen im Shop: kostet Material aus dem Inventar
+// Rezepte im Inventar (E). plan = braucht den Bauplan aus dem Shop. Kosten kommen aus dem Inventar.
 export const CRAFT = [
-  { name: 'Armbrust', cost: { wood: 4, iron: 3 }, give: { item: 'crossbow', count: 1 }, info: 'Fernkampf, braucht Bolzen' },
-  { name: '5 Bolzen', cost: { wood: 2, iron: 1 }, give: { item: 'bolt', count: 5 } },
+  { name: 'Armbrust',      cost: { wood: 4, iron: 3 }, give: { item: 'crossbow', count: 1 } },
+  { name: '5 Bolzen',      cost: { wood: 2, iron: 1 }, give: { item: 'bolt', count: 5 } },
+  { name: 'Katapult',      plan: 'catapult',   cost: { wood: 12, iron: 4 },          give: { item: 'catapult', count: 1 } },
+  { name: 'Stein-Miner',   plan: 'miner',      cost: { wood: 4, stone: 4, iron: 4 }, give: { item: 'miner', count: 1 } },
+  { name: '4 Laufbänder',  plan: 'belt',       cost: { wood: 4, stone: 4 },          give: { item: 'belt', count: 4 } },
+  { name: 'Compactor',     plan: 'compactor',  cost: { stone: 6, iron: 4 },          give: { item: 'compactor', count: 1 } },
+  { name: 'Windrad',       plan: 'windmill',   cost: { wood: 8, iron: 2 },           give: { item: 'windmill', count: 1 } },
+  { name: 'Wasserrad',     plan: 'waterwheel', cost: { wood: 6 },                    give: { item: 'waterwheel', count: 1 } },
 ];
 
 export const CROSSBOW = { speed: 55, damage: 8, reload: 1.1, radius: 0.05 };

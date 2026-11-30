@@ -21,6 +21,7 @@ export function createHand() {
   // Haltung je Item: Position/Drehung im Griff, Größe
   function pose(type) {
     const it = ITEMS[type] || {};
+    if (it.place) return { p: [0, 0.06, -0.05], r: [0.25, 0.6, 0], s: 0.42 };
     if (it.tool) return { p: [0, 0.1, -0.02], r: [-0.5, 0.2, 0.3], s: 0.7 };
     if (type === 'crossbow') return { p: [-0.04, 0.03, -0.1], r: [0.05, 0.12, 0], s: 0.8 };
     if (type === 'bolt') return { p: [0, 0.03, -0.12], r: [0.1, 0.2, 0], s: 1 };

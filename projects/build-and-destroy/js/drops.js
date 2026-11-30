@@ -37,7 +37,7 @@ export function createDrops(world, pieces, renderer) {
       // Zum Spieler hinziehen, wenn Platz im Inventar ist
       const dx = feet.x - d.pos.x, dz = feet.z - d.pos.z, dy = feet.y + 0.5 - d.pos.y;
       const dist = Math.hypot(dx, dz, dy);
-      if (d.noPick <= 0 && dist < INVENTORY.magnetDist && inv.room(d.type) > 0) {
+      if (inv && d.noPick <= 0 && dist < INVENTORY.magnetDist && inv.room(d.type) > 0) {
         if (dist < INVENTORY.pickupDist) {
           const left = inv.add(d.type, d.count);
           if (left < d.count) { onPickup(d.type, d.count - left); d.count = left; }
