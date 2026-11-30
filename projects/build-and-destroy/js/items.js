@@ -1,0 +1,114 @@
+import * as THREE from './three.js';
+import { mergeGeometries } from './three.js';
+import { ITEMS } from './data.js';
+
+// 3D-Modelle aller Items (eine Geometrie mit Vertex-Farben pro Item). Benutzt für Boden, Bänder und Hand.
+const C = new THREE.Color();
+function part(geo, color, { x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, s = null } = {}) {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  if (s) g.scale(...s);
+  if (rx) g.rotateX(rx); if (ry) g.rotateY(ry); if (rz) g.rotateZ(rz);
+  g.translate(x, y, z);
+  C.set(color);
+  const n = g.attributes.position.count, col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) col.set([C.r, C.g, C.b], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  return g;
+}
+const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+const cyl = (r1, r2, h, s = 7) => new THREE.CylinderGeometry(r1, r2, h, s);
+
+function jitter(g, amt) {
+  const p = g.attributes.position, v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const k = Math.sin(v.x * 91 + v.y * 37 + v.z * 53) * 0.5 + 0.5;
+    v.multiplyScalar(1 + (k - 0.5) * amt); p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals(); return g;
+}
+
+const BUILDERS = {
+  stone: () => [part(jitter(new THREE.DodecahedronGeometry(0.13, 0), 0.4), 0x9a958c)],
+  wood: () => [
+    part(cyl(0.08, 0.085, 0.46, 7), 0x7a5232, { rz: Math.PI / 2 }),
+    part(cyl(0.07, 0.07, 0.01, 7), 0xc9a06a, { rz: Math.PI / 2, x: 0.232 }),
+    part(cyl(0.07, 0.07, 0.01, 7), 0xc9a06a, { rz: Math.PI / 2, x: -0.232 }),
+  ],
+  iron: () => [part(box(0.28, 0.08, 0.13), 0x8d97a2), part(box(0.22, 0.035, 0.09), 0xb9c2cb, { y: 0.055 })],
+  sulfur: () => [
+    part(cyl(0, 0.06, 0.24, 5), 0xe3cf3a, { y: 0.02 }),
+    part(cyl(0, 0.045, 0.17, 5), 0xd9c22c, { x: 0.07, z: 0.03, rz: -0.4 }),
+    part(cyl(0, 0.045, 0.15, 5), 0xefdc55, { x: -0.06, z: -0.03, rz: 0.45 }),
+  ],
+  apple: () => [
+    part(new THREE.SphereGeometry(0.1, 10, 8), 0xc8312b, { s: [1, 0.9, 1] }),
+    part(cyl(0.01, 0.01, 0.06, 5), 0x5a3b20, { y: 0.1 }),
+    part(box(0.06, 0.005, 0.03), 0x4f8a2a, { y: 0.11, x: 0.03, rz: 0.4 }),
+  ],
+  ball: () => [part(new THREE.SphereGeometry(0.17, 12, 9), 0x6f6a62)],
+  bolt: () => [
+    part(cyl(0.012, 0.012, 0.42, 6), 0x7a5a38, { rx: Math.PI / 2 }),
+    part(cyl(0, 0.025, 0.07, 6), 0x9aa4ae, { rx: -Math.PI / 2, z: -0.24 }),
+    part(box(0.004, 0.05, 0.08), 0xc8312b, { z: 0.17 }),
+    part(box(0.05, 0.004, 0.08), 0xc8312b, { z: 0.17 }),
+  ],
+  stone_axe: () => tool('axe', 0x8f8b84),
+  iron_axe: () => tool('axe', 0xa9b3bd),
+  stone_pick: () => tool('pick', 0x8f8b84),
+  iron_pick: () => tool('pick', 0xa9b3bd),
+  crossbow: () => [
+    part(box(0.07, 0.06, 0.5), 0x7a5232),
+    part(box(0.05, 0.08, 0.12), 0x5a3b20, { y: -0.06, z: 0.16 }),
+    part(box(0.26, 0.03, 0.04), 0x5a3b20, { x: 0.12, z: -0.24, ry: 0.35 }),
+    part(box(0.26, 0.03, 0.04), 0x5a3b20, { x: -0.12, z: -0.24, ry: -0.35 }),
+    part(box(0.46, 0.006, 0.006), 0xe8e2d0, { z: -0.16 }),
+    part(box(0.02, 0.05, 0.03), 0x8d97a2, { y: -0.05, z: 0.04 }),
+  ],
+};
+function tool(kind, headColor) {
+  const parts = [part(cyl(0.022, 0.026, 0.56, 6), 0x7a5232, { y: 0 })];
+  if (kind === 'axe') {
+    parts.push(part(box(0.17, 0.11, 0.035), headColor, { x: 0.07, y: 0.22 }));
+    parts.push(part(box(0.03, 0.15, 0.04), headColor, { x: 0.16, y: 0.22 }));
+  } else {
+    parts.push(part(box(0.3, 0.045, 0.045), headColor, { y: 0.25 }));
+    parts.push(part(box(0.1, 0.035, 0.035), headColor, { x: 0.18, y: 0.22, rz: -0.5 }));
+    parts.push(part(box(0.1, 0.035, 0.035), headColor, { x: -0.18, y: 0.22, rz: 0.5 }));
+  }
+  return parts;
+}
+
+const geoCache = {};
+export function itemGeometry(type) {
+  if (!geoCache[type]) {
+    const g = mergeGeometries(BUILDERS[type]());
+    g.computeBoundingBox();
+    geoCache[type] = g;
+  }
+  return geoCache[type];
+}
+// Wie hoch die Mitte über dem Boden liegt, wenn das Item liegt
+export const restHeight = type => -itemGeometry(type).boundingBox.min.y;
+export const itemMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, flatShading: true });
+
+// Sammelt pro Bild alle Items (Boden + Bänder) und zeichnet sie mit einem Draw Call pro Sorte
+export function createItemRenderer(scene, max = 500) {
+  const meshes = {};
+  for (const type of Object.keys(ITEMS)) {
+    const m = new THREE.InstancedMesh(itemGeometry(type), itemMaterial, max);
+    m.count = 0; m.castShadow = true; m.frustumCulled = false;
+    scene.add(m); meshes[type] = m;
+  }
+  const counts = {}, _m = new THREE.Matrix4(), _s = new THREE.Vector3();
+  return {
+    begin() { for (const k in meshes) counts[k] = 0; },
+    push(type, pos, quat, scale = 1) {
+      const i = counts[type]; if (i >= max) return;
+      meshes[type].setMatrixAt(i, _m.compose(pos, quat, _s.setScalar(scale)));
+      counts[type] = i + 1;
+    },
+    end() { for (const k in meshes) { meshes[k].count = counts[k]; meshes[k].instanceMatrix.needsUpdate = true; } },
+  };
+}

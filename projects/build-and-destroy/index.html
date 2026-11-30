@@ -37,7 +37,7 @@ canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 #charge { height: 100%; width: 0; background: var(--amber); }
 #target { position: fixed; left: 50%; top: calc(50% + 40px); transform: translateX(-50%); font-size: 14px; background: var(--glass); border-radius: 8px; padding: 3px 10px; white-space: nowrap; pointer-events: none; }
 #hotbar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: none; max-width: calc(100vw - 24px); overflow: hidden; }
-.slot { width: 90px; background: var(--glass); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px 7px; display: grid; gap: 1px; backdrop-filter: blur(8px); }
+.slot { width: 84px; background: var(--glass); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px 7px; display: grid; gap: 1px; backdrop-filter: blur(8px); }
 .slot .k { font: 700 12px 'Space Mono', monospace; color: var(--dim); }
 .slot .n { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .slot .s { font: 12px 'Space Mono', monospace; color: var(--amber); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -65,15 +65,25 @@ button { font: 600 16px 'Sora', sans-serif; background: var(--amber); color: #1b
 button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .note { font-size: 13px; color: var(--dim); margin-top: 14px; }
 #banner .card { text-align: center; }
-#menu { top: 130px; right: 14px; width: 330px; padding: 12px 14px; display: grid; gap: 4px; }
-#menu[hidden] { display: none; }
-#menu .mh { font-weight: 700; color: var(--amber); margin-top: 6px; }
-#menu .mr { display: grid; grid-template-columns: 28px 1fr auto; gap: 8px; align-items: center; font-size: 14px; }
-#menu .mr kbd { font: 700 12px 'Space Mono', monospace; background: #22262d; border: 1px solid var(--line); border-radius: 6px; padding: 1px 0; text-align: center; }
-#menu .mp { font: 13px 'Space Mono', monospace; color: var(--amber); white-space: nowrap; }
-#menu .mr.no { opacity: 0.5; }
-#menu .mr.done .mp { color: #8fd6a0; }
-#menu .mf { font-size: 12px; color: var(--dim); margin-top: 6px; }
+#shop { position: fixed; inset: 0; margin: auto; width: min(760px, calc(100vw - 24px)); height: fit-content; max-height: calc(100vh - 40px); overflow: auto; background: #15181d; border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; display: grid; gap: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+#shop[hidden] { display: none; }
+.shop-head { display: flex; align-items: center; gap: 14px; }
+.shop-head h2 { margin: 0; font-size: 26px; }
+.shop-coins { font: 700 18px 'Space Mono', monospace; color: var(--amber); margin-right: auto; }
+.shop-close { background: #2a2f37; color: var(--ink); font-size: 14px; padding: 8px 14px; min-height: 40px; }
+.shop-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.shop-body section { display: grid; gap: 6px; align-content: start; }
+.shop-body h3 { margin: 0 0 2px; font-size: 14px; color: var(--dim); font-weight: 600; }
+.shop-item { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; text-align: left; background: #1f2329; color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-height: 44px; font-size: 14px; }
+.shop-item .n { font-weight: 600; }
+.shop-item .i { grid-column: 1; font-size: 12px; color: var(--dim); }
+.shop-item .p { grid-column: 2; grid-row: 1 / span 2; align-self: center; font: 700 13px 'Space Mono', monospace; color: var(--amber); white-space: nowrap; }
+.shop-item:hover:not(:disabled) { border-color: var(--amber); }
+.shop-item:disabled { opacity: .45; cursor: default; }
+.shop-item.own { opacity: .7; } .shop-item.own .p { color: #8fd6a0; }
+.shop-inv { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+.shop-inv .l { color: var(--dim); margin-right: 4px; }
+.slot-mini { background: #22262d; border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; font-family: 'Space Mono', monospace; font-size: 12px; }
 @media (max-width: 760px) { .slot { width: 64px; } .slot .n { font-size: 11px; } #hint, #stats { display: none; } }
 </style>
 </head>
@@ -94,24 +104,25 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 <div id="hint"></div>
 <div id="stats"></div>
 <div id="toast"></div>
-<div id="menu" class="panel" hidden></div>
+<div id="shop" hidden></div>
 <div id="floats"></div>
 
 <div id="overlay" class="screen">
   <div class="card">
     <h1>Build and Destroy</h1>
     <p class="sub">Prototyp · Solo-Baumodus</p>
-    <p>Bau in 5 Minuten mit 3000 Start-Coins dein Kerngebäude und die Verteidigung drumherum. Danach versinkt die Mauer und du testest mit Steinen und Äpfeln gegen eine Dummy-Basis.</p>
+    <p>Bau in 5 Minuten mit 3000 Start-Coins dein Kerngebäude, deinen Shop und die Verteidigung drumherum. Danach versinkt die Mauer und du kämpfst gegen eine Dummy-Basis.</p>
     <div class="keys">
       <kbd>WASD · Maus</kbd><span>Laufen, umschauen (Shift sprinten, Leertaste springen)</span>
-      <kbd>1-0 · ß · K · Mausrad</kbd><span>Bauteil bzw. Werkzeug wählen (K = Kerngebäude)</span>
+      <kbd>1-0 · ß · K · L</kbd><span>Bauteil wählen (K = Kerngebäude, L = Shop), auch per Mausrad</span>
       <kbd>Linksklick</kbd><span>Platzieren · abbauen · werfen (halten = weiter)</span>
       <kbd>R · Shift+R</kbd><span>Bauteil drehen (15°). Böden, Treppen und Leitern rasten seitlich an Wänden ein</span>
       <kbd>W an Leiter</kbd><span>Hochklettern (S runter, Leertaste abspringen)</span>
       <kbd>X</kbd><span>Eigenes Teil abreißen (Coins zurück)</span>
       <kbd>Enter</kbd><span>Vorbereitung beenden, Kampf starten</span>
-      <kbd>F</kbd><span>Apfel pflücken, Maschine leeren, Katapult laden (halten = bedienen)</span>
-      <kbd>Tab · B · T</kbd><span>Shop/Herstellen · Spielbauten bauen · Katapult-Zielmodus (im Kampf)</span>
+      <kbd>1-5 · Q</kbd><span>Inventar-Slot wählen · Item wegwerfen (Shift+Q = ganzer Stapel)</span>
+      <kbd>F</kbd><span>Shop öffnen, Katapult laden (halten = bedienen), Compactor füllen, Apfel pflücken</span>
+      <kbd>B · T</kbd><span>Spielbauten bauen · Katapult-Zielmodus (im Kampf)</span>
       <kbd>M · Esc</kbd><span>Ton an/aus · Pause</span>
     </div>
     <button id="play" type="button">Spielen</button>

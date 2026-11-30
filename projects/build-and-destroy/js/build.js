@@ -144,7 +144,7 @@ export function createBuilder(scene, pieces, world) {
     }
     if (b.min.z < MAP.barrierZ || b.max.z > maxZ || b.min.x < -W2 || b.max.x > W2) reason = 'Nur auf deiner Hälfte';
     else if (b.max.y > 16) reason = 'Zu hoch';
-    else if (def.unique && pieces.core('me')) reason = 'Kerngebäude steht schon';
+    else if (def.unique && pieces.list.some(p => p.owner === 'me' && p.def === def)) reason = `${def.name} steht schon`;
     else if (def.inRiver && Math.abs(z - MAP.riverZ) > 1.4) reason = 'Nur im Fluss';
     else if (def.nodeDist && !node) reason = 'Nur direkt neben Fels oder Erz';
     else if (afford(def)) reason = afford(def);

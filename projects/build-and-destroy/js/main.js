@@ -1,5 +1,5 @@
 import * as THREE from './three.js';
-import { MAP, PHASE, PIECES, DUMMY_BASE, pieceById, MACHINES, SHOP, CRAFT, CHEAT, TOOLS } from './data.js';
+import { MAP, PHASE, PIECES, DUMMY_BASE, pieceById, MACHINES, SHOP, CRAFT, CHEAT, ITEMS } from './data.js';
 import { createMachines } from './machines.js';
 import { createWorld } from './world.js';
 import { createPieces } from './pieces.js';
@@ -8,6 +8,10 @@ import { createBuilder } from './build.js';
 import { createCombat } from './combat.js';
 import { createHud } from './hud.js';
 import { createAudio } from './audio.js';
+import { createItemRenderer } from './items.js';
+import { createInventory } from './inventory.js';
+import { createDrops } from './drops.js';
+import { createHand } from './hand.js';
 
 // ---------- Grundgerüst ----------
 const canvas = document.getElementById('game');
@@ -18,6 +22,8 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
+renderer.autoClear = false;   // Welt und Hand werden nacheinander gezeichnet
+renderer.info.autoReset = false;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 700);
@@ -32,8 +38,12 @@ const world = createWorld(scene);
 const pieces = createPieces(scene);
 const player = createPlayer(camera, world.ground);
 const builder = createBuilder(scene, pieces, world);
-const combat = createCombat(scene, world, pieces, hud, audio);
-const machines = createMachines(scene, world, pieces, combat, audio);
+const itemRenderer = createItemRenderer(scene);
+const inv = createInventory();
+const drops = createDrops(world, pieces, itemRenderer);
+const combat = createCombat(scene, world, pieces, hud, audio, inv, drops);
+const machines = createMachines(scene, world, pieces, combat, audio, drops, itemRenderer);
+const hand = createHand();
 
 // Dummy-Basis des Gegners (gespiegelt auf z < 0)
 for (const e of DUMMY_BASE) {
@@ -44,26 +54,36 @@ for (const e of DUMMY_BASE) {
 
 // ---------- Spielzustand ----------
 const game = { phase: 'prep', time: PHASE.prepSeconds, startCoins: PHASE.startCoins, paused: true, over: false, mouseDown: false, rmb: false, fallbackLook: false,
-  buildMode: false, menu: false, plans: new Set() };
-const inv = combat.inv, cst = combat.state;
+  buildMode: false, ui: null, plans: new Set() };
+const cst = combat.state;
 const MAT_NAMES = { wood: 'Holz', stone: 'Stein', iron: 'Eisen', sulfur: 'Schwefel' };
-const fmtCost = c => Object.entries(c).map(([k, v]) => `${v} ${MAT_NAMES[k]}`).join(', ');
-const missing = c => Object.entries(c).filter(([k, v]) => (inv[k] || 0) < v).map(([k, v]) => `${v - (inv[k] || 0)} ${MAT_NAMES[k]}`).join(', ');
-const pay = c => { for (const [k, v] of Object.entries(c)) inv[k] -= v; };
+const fmtCost = c => Object.entries(c).map(([k, v]) => `${v} ${MAT_NAMES[k] || ITEMS[k].name}`).join(', ');
+const missing = c => Object.entries(c).filter(([k, v]) => inv.count(k) < v).map(([k, v]) => `${v - inv.count(k)} ${MAT_NAMES[k] || ITEMS[k].name}`).join(', ');
 let palCache = { key: null, list: [] };
 const machinePalette = () => {
   const key = [...game.plans].sort().join();
   if (palCache.key !== key) palCache = { key, list: MACHINES.filter(m => game.plans.has(m.id)) };
   return palCache.list;
 };
+const feetDrop = () => player.state.pos.clone().setY(player.state.pos.y + 0.8);
+
+function autoPlace(def, x, z) {
+  for (let r = 0; r < 20; r++) {
+    const px = x + (r % 5) * 3 - 6, pz = z - Math.floor(r / 5) * 3;
+    const b = new THREE.Box3(new THREE.Vector3(px - def.size[0] / 2, 0.1, pz - def.size[2] / 2), new THREE.Vector3(px + def.size[0] / 2, def.size[1], pz + def.size[2] / 2));
+    if (!pieces.list.some(p => p.box.intersectsBox(b)) && !world.colliders.some(c => b.intersectsBox(c))) return pieces.add(def, px, world.ground(px, pz) - 0.02, pz, 0, 'me');
+  }
+  return pieces.add(def, x, world.ground(x, z) - 0.02, z, 0, 'me');
+}
 
 function startBattle(auto) {
   if (game.phase !== 'prep') return;
   if (!pieces.core('me')) {
     if (!auto) return hud.toast('Platziere zuerst dein Kerngebäude (Taste K)');
-    pieces.add(pieceById.core, 0, world.ground(0, 34), 34, 0, 'me');
+    autoPlace(pieceById.core, 0, 34);
     hud.toast('Zeit um - Kerngebäude wurde automatisch gesetzt');
   }
+  if (!pieces.list.some(p => p.owner === 'me' && p.def.id === 'shop')) autoPlace(pieceById.shop, 6, 40);
   const lost = game.startCoins;
   game.startCoins = 0;
   game.phase = 'battle'; game.time = 0;
@@ -73,59 +93,68 @@ function startBattle(auto) {
   hud.toast(lost > 0 ? `Kampf! ${lost} Start-Coins verfallen` : 'Kampf! Die Mauer versinkt');
 }
 
-// ---------- Shop & Herstellen (Menü mit Tab, Bedienung per Taste) ----------
-const menuEl = hud.el('menu');
-function owned(it) {
-  const g = it.give;
-  if (g.tool) return cst.tools[g.tool] >= g.tier;
-  if (g.plan) return game.plans.has(g.plan);
-  if (g.crossbow) return cst.crossbow;
-  return false;
+// ---------- Shop-Fenster (Gebäude, mit F öffnen, mit der Maus bedienen) ----------
+const shopEl = hud.el('shop');
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function renderShop() {
+  const head = el('div', 'shop-head');
+  head.append(el('h2', null, 'Shop'), el('span', 'shop-coins', `${cst.coins} Münzen`));
+  const close = el('button', 'shop-close', 'Schließen (F)'); close.type = 'button';
+  close.addEventListener('click', () => closeShop(true));
+  head.append(close);
+  const body = el('div', 'shop-body');
+  const groups = {};
+  for (const it of SHOP) (groups[it.group] ??= []).push(it);
+  for (const [g, items] of Object.entries(groups)) {
+    const sec = el('section'); sec.append(el('h3', null, g));
+    for (const it of items) {
+      const own = it.give.plan && game.plans.has(it.give.plan);
+      const b = el('button', 'shop-item' + (own ? ' own' : ''));
+      b.type = 'button'; b.disabled = own || cst.coins < it.price;
+      b.append(el('span', 'n', it.name), el('span', 'i', it.info), el('span', 'p', own ? 'gekauft' : `${it.price} Münzen`));
+      b.addEventListener('click', () => buy(it));
+      sec.append(b);
+    }
+    body.append(sec);
+  }
+  const sec = el('section'); sec.append(el('h3', null, 'Herstellen (Material aus dem Inventar)'));
+  for (const it of CRAFT) {
+    const b = el('button', 'shop-item'); b.type = 'button'; b.disabled = !inv.has(it.cost);
+    b.append(el('span', 'n', it.name), el('span', 'i', it.info || ''), el('span', 'p', fmtCost(it.cost)));
+    b.addEventListener('click', () => craft(it));
+    sec.append(b);
+  }
+  body.append(sec);
+  const invRow = el('div', 'shop-inv');
+  invRow.append(el('span', 'l', 'Inventar'));
+  inv.slots.forEach(s => invRow.append(el('span', 'slot-mini', s ? `${ITEMS[s.type].name} ${s.count}` : 'leer')));
+  shopEl.replaceChildren(head, body, invRow);
 }
-function renderMenu() {
-  const rows = [];
-  const head = t => { const h = document.createElement('div'); h.className = 'mh'; h.textContent = t; rows.push(h); };
-  const row = (label, name, price, state) => {
-    const r = document.createElement('div'); r.className = 'mr' + (state ? ' ' + state : '');
-    const k = document.createElement('kbd'); k.textContent = label;
-    const n = document.createElement('span'); n.textContent = name;
-    const pr = document.createElement('span'); pr.className = 'mp'; pr.textContent = price;
-    r.append(k, n, pr); rows.push(r);
-  };
-  head(`Kaufen · ${cst.coins} Münzen`);
-  for (const it of SHOP) row(it.label, it.name, owned(it) ? 'gekauft' : `${it.price}`, owned(it) ? 'done' : cst.coins < it.price ? 'no' : '');
-  head('Herstellen');
-  for (const it of CRAFT) row(it.label, it.name, it.once && owned(it) ? 'hast du' : fmtCost(it.cost), it.once && owned(it) ? 'done' : missing(it.cost) ? 'no' : '');
-  const foot = document.createElement('div'); foot.className = 'mf'; foot.textContent = 'Tab schließen · G = Test-Geld (+500 Münzen, Material)';
-  rows.push(foot);
-  menuEl.replaceChildren(...rows);
+function openShop() {
+  game.ui = 'shop'; shopEl.hidden = false;
+  player.keys.clear(); game.mouseDown = false; combat.clear();
+  renderShop(); audio.select();
+  if (document.pointerLockElement) document.exitPointerLock();
 }
-function toggleMenu(open = !game.menu) {
-  game.menu = open; menuEl.hidden = !open;
-  if (open) renderMenu();
-  audio.select();
+function closeShop(relock) {
+  game.ui = null; shopEl.hidden = true; audio.select();
+  if (relock) requestLock(); else if (!game.fallbackLook) pause();
 }
 function buy(it) {
-  if (owned(it)) return hud.toast(`${it.name}: hast du schon`);
-  if (cst.coins < it.price) { audio.error(); return hud.toast(`Zu wenig Münzen (${it.price} nötig)`); }
-  cst.coins -= it.price;
+  if (cst.coins < it.price) { audio.error(); return hud.toast('Zu wenig Münzen'); }
   const g = it.give;
-  if (g.tool) cst.tools[g.tool] = g.tier;
-  if (g.plan) game.plans.add(g.plan);
-  audio.buy();
-  hud.toast(g.plan ? `${it.name} gekauft - mit B bauen` : `${it.name} gekauft`);
-  renderMenu();
+  if (g.plan && game.plans.has(g.plan)) return;
+  cst.coins -= it.price;
+  if (g.plan) { game.plans.add(g.plan); hud.toast(`Bauplan ${it.name} gekauft - mit B bauen`); }
+  if (g.item) { combat.give(g.item, 1, feetDrop()); hud.toast(`${it.name} gekauft`); }
+  audio.buy(); renderShop();
 }
 function craft(it) {
-  if (it.once && owned(it)) return hud.toast(`${it.name}: hast du schon`);
   const miss = missing(it.cost);
   if (miss) { audio.error(); return hud.toast(`Es fehlt: ${miss}`); }
-  pay(it.cost);
-  if (it.give.crossbow) { cst.crossbow = true; cst.slot = 3; }
-  if (it.give.bolt) inv.bolt += it.give.bolt;
-  audio.craft();
-  hud.toast(`${it.name} hergestellt`);
-  renderMenu();
+  inv.pay(it.cost);
+  combat.give(it.give.item, it.give.count, feetDrop());
+  audio.craft(); hud.toast(`${it.name} hergestellt`); renderShop();
 }
 
 // ---------- Eingabe ----------
@@ -144,7 +173,7 @@ function requestLock() {
     if (r && typeof r.catch === 'function') r.catch(enableFallback);
   } catch { enableFallback(); }
   // Manche Rahmen ignorieren die Anfrage still: dann nach kurzer Zeit auf Rechtsklick-Umschauen wechseln
-  setTimeout(() => { if (!game.paused && document.pointerLockElement !== canvas) enableFallback(); }, 600);
+  setTimeout(() => { if (!game.paused && !game.ui && document.pointerLockElement !== canvas) enableFallback(); }, 600);
 }
 hud.el('play').addEventListener('click', () => {
   audio.unlock();
@@ -155,17 +184,17 @@ document.addEventListener('pointerlockerror', enableFallback);
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   if (locked) { wasLocked = true; game.fallbackLook = false; game.paused = false; overlay.hidden = true; }
-  else if (wasLocked) { wasLocked = false; pause(); }
+  else if (wasLocked) { wasLocked = false; if (!game.ui) pause(); }
 });
 document.addEventListener('mousemove', e => {
-  if (game.paused) return;
+  if (game.paused || game.ui) return;
   if (document.pointerLockElement === canvas || (game.fallbackLook && game.rmb)) player.look(e.movementX, e.movementY);
 });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 
 const building = () => game.phase === 'prep' || game.buildMode;
 canvas.addEventListener('mousedown', e => {
-  if (game.paused || game.over) return;
+  if (game.paused || game.over || game.ui) return;
   if (e.button === 2) { game.rmb = true; return; }
   if (e.button !== 0) return;
   game.mouseDown = true;
@@ -175,9 +204,9 @@ canvas.addEventListener('mousedown', e => {
     if (!builder.state.valid) { audio.error(); return hud.toast(builder.state.reason || 'Hier geht das nicht'); }
     const p = builder.place();
     if (!p) return;
-    if (game.phase === 'prep') game.startCoins -= def.price; else pay(def.cost);
+    if (game.phase === 'prep') game.startCoins -= def.price; else inv.pay(def.cost);
     audio.place(def.material);
-  } else if (cst.slot > 0) combat.startCharge(camera);
+  } else combat.startCharge(camera);
 });
 addEventListener('mouseup', e => {
   if (e.button === 2) game.rmb = false;
@@ -186,22 +215,38 @@ addEventListener('mouseup', e => {
   if (game.phase === 'battle' && !game.buildMode) combat.release(camera);
 });
 addEventListener('wheel', e => {
-  if (game.paused || game.menu) return;
+  if (game.paused || game.ui) return;
   const d = Math.sign(e.deltaY);
   if (building()) builder.select(builder.state.index + d);
-  else { cst.slot = (cst.slot + d + 4) % 4; combat.clear(); }
+  else { inv.select(inv.sel + d); combat.clear(); }
   audio.select();
 }, { passive: true });
 
-// Eigene Maschine im Blick (für F und T)
-function lookedMachine(maxD = 4.5) {
+// Eigenes Gebäude/Maschine im Blick (für F und T)
+function lookedOwn(maxD, filter) {
   const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
-  return builder.pickPiece(camera.position, dir, maxD, p => p.owner === 'me' && p.def.machine)?.piece || null;
+  return builder.pickPiece(camera.position, dir, maxD, p => p.owner === 'me' && filter(p))?.piece || null;
+}
+const lookedMachine = (maxD = 4.5) => lookedOwn(maxD, p => p.def.machine);
+const lookedShop = () => lookedOwn(5, p => p.def.id === 'shop');
+
+function dropHeld(all) {
+  const out = inv.dropSelected(all);
+  if (!out) return;
+  const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+  const at = camera.position.clone().addScaledVector(dir, 0.6).add(new THREE.Vector3(0, -0.3, 0));
+  drops.spawn(out.type, out.count, at, dir.multiplyScalar(3.5).setY(dir.y * 3.5 + 1.2), 1.2);
+  audio.remove();
 }
 
 addEventListener('keydown', e => {
   if (e.code === 'Tab') e.preventDefault();
   if (player.keys.has(e.code) && e.repeat) return;
+  if (game.ui) {
+    if (e.code === 'KeyF') closeShop(true);
+    else if (e.code === 'Escape') closeShop(false);
+    return;
+  }
   player.keys.add(e.code);
   if ((e.code === 'Escape' || e.code === 'KeyP') && game.fallbackLook && !game.paused) return pause();
   if (game.paused || game.over) return;
@@ -215,27 +260,22 @@ addEventListener('keydown', e => {
       const p = builder.removeLooked(camera, q => !q.def.machine);
       if (p) { game.startCoins += p.def.price; audio.remove(); hud.toast(`${p.def.name} abgerissen, +${p.def.price} Start-Coins`); }
     }
+    if (e.code === 'KeyF' && lookedShop()) hud.toast('Der Shop öffnet im Kampf');
     if (e.code === 'Enter') startBattle(false);
     return;
   }
 
   // Kampfphase
-  if (e.code === 'Tab') return toggleMenu();
   if (e.code === 'KeyG') {
-    cst.coins += CHEAT.coins; inv.wood += CHEAT.wood; inv.stone += CHEAT.stone; inv.iron += CHEAT.iron;
-    audio.buy(); hud.toast('Test-Geld: +500 Münzen, +Material'); if (game.menu) renderMenu(); return;
-  }
-  if (game.menu) {
-    const s = SHOP.find(it => it.key === e.code); if (s) return buy(s);
-    const c = CRAFT.find(it => it.key === e.code); if (c) return craft(c);
-    if (e.code === 'Escape') return toggleMenu(false);
-    return;
+    cst.coins += CHEAT.coins;
+    for (const [k, v] of Object.entries(CHEAT.items)) drops.spawn(k, v, feetDrop(), new THREE.Vector3((Math.random() - 0.5) * 2, 2, (Math.random() - 0.5) * 2), 0.8);
+    audio.buy(); return hud.toast('Test-Geld: +500 Münzen, Material liegt vor dir');
   }
   if (e.code === 'KeyB') {
-    if (!game.plans.size) { audio.error(); return hud.toast('Kauf erst einen Bauplan im Menü (Tab)'); }
+    if (!game.plans.size) { audio.error(); return hud.toast('Kauf erst einen Bauplan im Shop'); }
     game.buildMode = !game.buildMode; combat.clear(); builder.hideAll();
     audio.select();
-    return hud.toast(game.buildMode ? 'Bauen: Spielbauten (B = zurück)' : 'Werkzeuge');
+    return hud.toast(game.buildMode ? 'Bauen: Spielbauten (B = zurück)' : 'Inventar');
   }
   const digit = /^Digit(\d)$/.exec(e.code);
   if (game.buildMode) {
@@ -244,15 +284,17 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyX') {
       const p = builder.removeLooked(camera, q => q.def.machine);
       if (p) {
-        const back = Object.fromEntries(Object.entries(p.def.cost).map(([k, v]) => [k, Math.floor(v / 2)]));
-        for (const [k, v] of Object.entries(back)) inv[k] += v;
-        audio.remove(); hud.toast(`${p.def.name} abgebaut, zurück: ${fmtCost(back) || 'nichts'}`);
+        const back = Object.entries(p.def.cost).map(([k, v]) => [k, Math.floor(v / 2)]).filter(([, v]) => v > 0);
+        for (const [k, v] of back) combat.give(k, v, p.box.getCenter(new THREE.Vector3()));
+        audio.remove(); hud.toast(`${p.def.name} abgebaut, zurück: ${fmtCost(Object.fromEntries(back)) || 'nichts'}`);
       }
     }
     return;
   }
-  if (digit && Number(digit[1]) >= 1 && Number(digit[1]) <= 4) { cst.slot = Number(digit[1]) - 1; combat.clear(); audio.select(); }
+  if (digit && Number(digit[1]) >= 1 && Number(digit[1]) <= inv.slots.length) { inv.select(Number(digit[1]) - 1); combat.clear(); audio.select(); }
+  if (e.code === 'KeyQ') dropHeld(e.shiftKey || e.ctrlKey);
   if (e.code === 'KeyF') {
+    if (lookedShop()) return openShop();
     const m = lookedMachine();
     if (m) { const msg = machines.interact(m, inv); if (msg) { audio.load(); hud.toast(msg); } }
     else combat.pickApple(camera);
@@ -267,14 +309,8 @@ addEventListener('blur', () => { player.keys.clear(); game.mouseDown = false; })
 
 // ---------- HUD-Texte ----------
 const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-const SLOTS = () => [
-  { key: '1', name: 'Werkzeug', sub: cst.tools.axe === cst.tools.pick ? ['Hand', 'Stein', 'Eisen'][cst.tools.axe] : `Axt ${['-', 'Stein', 'Eisen'][cst.tools.axe]} · Hacke ${['-', 'Stein', 'Eisen'][cst.tools.pick]}` },
-  { key: '2', name: 'Stein', sub: `${inv.stone}x` },
-  { key: '3', name: 'Apfel', sub: `${inv.apple}x` },
-  { key: '4', name: 'Armbrust', sub: cst.crossbow ? `${inv.bolt} Bolzen` : 'fehlt', disabled: !cst.crossbow },
-];
 
-function updateHud(dt) {
+function updateHud() {
   const prep = game.phase === 'prep';
   hud.set('phase', prep ? 'Vorbereitung' : 'Test-Kampf');
   hud.set('timer', fmtTime(game.time));
@@ -282,24 +318,27 @@ function updateHud(dt) {
   hud.set('coins', String(prep ? game.startCoins : cst.coins));
   hud.set('hpOwn', pieces.totalHp('me').toLocaleString('de-DE'));
   hud.set('hpEnemy', pieces.totalHp('enemy').toLocaleString('de-DE'));
-  hud.set('inv', prep ? '' : `Stein ${inv.stone} · Holz ${inv.wood} · Eisen ${inv.iron} · Schwefel ${inv.sulfur} · Äpfel ${inv.apple} · Kugeln ${inv.ball} · Bolzen ${inv.bolt}`);
 
   if (prep) {
-    hud.hotbar(PIECES.map(p => ({ key: p.label, name: p.name, sub: p.unique ? (pieces.core('me') ? 'steht' : 'gratis') : `${p.price}`, disabled: p.price > game.startCoins || (!!p.unique && !!pieces.core('me')) })), builder.state.index);
+    hud.set('inv', '');
+    hud.hotbar(PIECES.map(p => ({ key: p.label, name: p.name, sub: p.unique && pieces.list.some(q => q.owner === 'me' && q.def === p) ? 'steht' : p.price ? `${p.price}` : 'gratis', disabled: p.price > game.startCoins || (!!p.unique && pieces.list.some(q => q.owner === 'me' && q.def === p)) })), builder.state.index);
     const def = builder.def, s = builder.state;
     hud.set('target', s.place ? (s.valid ? `${def.name} · ${def.price} Coins · ${def.hp ?? def.price} HP · ${s.curRot ?? s.rot}°` : s.reason) : (s.reason || ''));
-    hud.set('hint', 'Linksklick platzieren · R drehen · X abreißen · Boden an Wand zielen = 1. Etage · Enter: Kampf starten');
+    hud.set('hint', 'Linksklick platzieren · R drehen · X abreißen · Boden an Wand zielen = 1. Etage · L = Shop · Enter: Kampf starten');
   } else if (game.buildMode) {
+    hud.set('inv', '');
     const pal = machinePalette();
     hud.hotbar(pal.map((m, i) => ({ key: String(i + 1), name: m.name, sub: fmtCost(m.cost), disabled: !!missing(m.cost) })), builder.state.index);
     const def = builder.def, s = builder.state;
     hud.set('target', s.place ? (s.valid ? `${def.name} · ${fmtCost(def.cost)} · ${s.curRot ?? s.rot}°` : s.reason) : (s.reason || ''));
     hud.set('hint', 'Spielbauten: Linksklick bauen · R drehen (90°) · X abbauen (halbes Material zurück) · B zurück · Maschinen brauchen Strom von Windrad/Wasserrad in der Nähe');
   } else {
-    hud.hotbar(SLOTS(), cst.slot);
-    hud.set('hint', '1 abbauen · 2/3 werfen (halten = weiter) · 4 Armbrust · Tab Shop · B bauen · F einsammeln/laden, halten = Katapult bedienen · T Zielmodus · G Test-Geld');
+    hud.hotbar(inv.slots.map((s, i) => ({ key: String(i + 1), name: s ? ITEMS[s.type].name : 'leer', sub: s ? (ITEMS[s.type].max > 1 ? `${s.count}/${ITEMS[s.type].max}` : ' ') : ' ', disabled: !s })), inv.sel);
+    const held = inv.held;
+    hud.set('inv', held === 'crossbow' ? `Armbrust · ${inv.count('bolt')} Bolzen` : held ? `${ITEMS[held].name}${ITEMS[held].throw ? ' · halten = weiter werfen' : ITEMS[held].tool ? ' · Linksklick halten = abbauen' : ''} · Q wegwerfen` : 'Hand · Linksklick halten = abbauen');
+    hud.set('hint', '1-5 Inventar · Q wegwerfen (Shift = alles) · F Shop/Maschine/Apfel · B bauen · T Katapult-Ziel · G Test-Geld');
   }
-  hud.el('charge').style.width = `${Math.round((cst.charging ? cst.charge : 0) * 100)}%`;
+  hud.el('charge').style.width = `${Math.round((cst.charging ? cst.charge : cst.mining ? cst.mineProgress : 0) * 100)}%`;
 }
 
 // ---------- Schritte, Landen, Klettern ----------
@@ -319,7 +358,7 @@ function playerSounds(dt) {
 
 // Katapult, das der Spieler gerade bedient (F gehalten und nah dran)
 function operatedCatapult() {
-  if (!player.keys.has('KeyF') || game.buildMode || game.menu) return null;
+  if (!player.keys.has('KeyF') || game.buildMode || game.ui) return null;
   let best = null, bd = Infinity;
   const pp = player.state.pos;
   for (const p of pieces.list) {
@@ -332,13 +371,14 @@ function operatedCatapult() {
 
 // ---------- Schleife ----------
 const clock = new THREE.Clock();
-let fpsT = 0, frames = 0;
+let fpsT = 0, frames = 0, shopT = 0;
 function loop() {
   requestAnimationFrame(loop);
   const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  const battle = game.phase === 'battle';
 
   if (!game.paused) {
-    if (game.phase === 'prep') {
+    if (!battle) {
       game.time -= dt;
       if (game.time <= 0) { game.time = 0; startBattle(true); }
     } else if (!game.over) game.time += dt;
@@ -348,7 +388,7 @@ function loop() {
     player.update(dt, colliders, MAP.barrierZ, climbables);
     playerSounds(dt);
 
-    if (game.phase === 'prep') {
+    if (!battle) {
       builder.setPalette(PIECES);
       builder.update(camera, def => (def.price > game.startCoins ? 'Zu wenig Start-Coins' : ''), player.playerBox, true);
     } else {
@@ -359,12 +399,14 @@ function loop() {
 
       const operating = operatedCatapult();
       machines.update(dt, t, operating);
-      const { mineInfo, aim } = combat.update(dt, camera, game.mouseDown && !game.buildMode, player.state.pos.z);
-      if (!game.buildMode) {
-        const own = lookedMachine(6);
-        if (mineInfo) hud.set('target', `${mineInfo.name} abbauen ${'▮'.repeat(Math.ceil(mineInfo.progress * 8)).padEnd(8, '▯')}`);
+      drops.update(dt, t, player.state, inv, (type, n) => { audio.pickup(); hud.floatText(player.state.pos.clone().setY(player.state.pos.y + 1.2), `+${n} ${ITEMS[type].name}`, '#e8f0e0'); });
+      const { mineInfo, aim } = combat.update(dt, camera, game.mouseDown && !game.buildMode && !game.ui, player.state.pos.z);
+      if (!game.buildMode && !game.ui) {
+        const own = lookedMachine(6), shop = lookedShop();
+        if (mineInfo) hud.set('target', `${mineInfo.name} abbauen (${mineInfo.tool})`);
         else if (aim) hud.set('target', aim.piece && aim.piece.owner === 'enemy' ? `${aim.piece.def.name} · ${aim.piece.hp}/${aim.piece.maxHp} HP · ${Math.round(aim.dist)} m` : `ca. ${Math.round(aim.dist)} m`);
         else if (operating) hud.set('target', `Du bedienst das Katapult · ${machines.status(operating)}`);
+        else if (shop) hud.set('target', 'Shop · F öffnen');
         else if (own) hud.set('target', machines.status(own));
         else {
           const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
@@ -373,15 +415,25 @@ function loop() {
         }
       }
       if (!pieces.core('enemy')) game.over = true;
-      if (game.menu) renderMenuThrottled(dt);
+      if (game.ui === 'shop') { shopT -= dt; if (shopT <= 0) { shopT = 0.5; renderShop(); } }
     }
-    updateHud(dt);
+    updateHud();
   }
+  const ps = player.state;
+  hand.update(dt, camera, {
+    visible: battle && !game.buildMode && !game.ui && !game.paused,
+    type: inv.held, moving: ps.onGround && Math.hypot(ps.vel.x, ps.vel.z) > 1, sprint: player.keys.has('ShiftLeft'),
+    mining: cst.mining, charging: cst.charging, charge: cst.charge, throwAnim: cst.throwAnim, recoil: cst.recoil,
+  });
   audio.setListener(camera);
-  world.update(dt, t, player.state.pos);
+  world.update(dt, t, ps.pos);
   pieces.update(dt, t);
+  itemRenderer.begin(); drops.draw(t); machines.draw(t); itemRenderer.end();
   hud.update(dt, camera);
+  renderer.info.reset();
+  renderer.clear();
   renderer.render(scene, camera);
+  hand.render(renderer, camera);
 
   frames++; fpsT += dt;
   if (fpsT > 0.5) {
@@ -390,10 +442,8 @@ function loop() {
     frames = 0; fpsT = 0;
   }
 }
-let menuT = 0;
-function renderMenuThrottled(dt) { menuT -= dt; if (menuT <= 0) { menuT = 0.5; renderMenu(); } }
 
 player.update(0, world.colliders, MAP.barrierZ, []);
-updateHud(0);
+updateHud();
 loop();
-window.__game = { game, world, pieces, player, builder, combat, machines, camera, renderer, audio };
+window.__game = { game, world, pieces, player, builder, combat, machines, drops, inv, camera, renderer, audio, openShop };

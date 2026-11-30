@@ -164,7 +164,7 @@ function baseMaterial(matId) {
 
 // Sichtbares Objekt für ein Bauteil. ghostMat = Vorschau-Material.
 export function createVisual(def, ghostMat = null) {
-  if (def.machine) return buildMachineVisual(def, ghostMat);
+  if (def.machine || def.custom) return buildMachineVisual(def, ghostMat);
   const g = new THREE.Group(), meshes = [];
   const add = (geo, mat) => { const m = new THREE.Mesh(geo, mat); meshes.push(m); g.add(m); return m; };
   add(pieceGeometry(def), ghostMat || baseMaterial(def.material));
@@ -253,7 +253,7 @@ export function createPieces(scene) {
     }
   }
 
-  const totalHp = owner => list.reduce((s, p) => s + (p.owner === owner && !p.def.machine ? p.hp : 0), 0);
+  const totalHp = owner => list.reduce((s, p) => s + (p.owner === owner && !p.def.machine && !p.def.scoreless ? p.hp : 0), 0);
   const core = owner => list.find(p => p.owner === owner && p.def.shape === 'core');
 
   return { list, add, remove, damage, update, totalHp, core };

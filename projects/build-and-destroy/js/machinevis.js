@@ -2,7 +2,7 @@ import * as THREE from './three.js';
 
 // 3D-Modelle der Spielbauten. Bewegliche Teile landen in group.userData (turret, arm, drill, press, rotor, wheel, lamp).
 // Ursprung unten in der Mitte, Vorderseite/Ausgang = -z.
-const COL = { wood: 0xa8743f, dark: 0x6b4a2e, iron: 0x8d97a2, stone: 0xb8b2a6, black: 0x51555c, amber: 0xffb347 };
+const COL = { wood: 0xa8743f, dark: 0x6b4a2e, iron: 0x8d97a2, stone: 0xb8b2a6, black: 0x51555c, amber: 0xffb347, red: 0xc8453b, cream: 0xf1e6cc, gold: 0xf2b84b, green: 0x4f7d3a };
 
 export function buildMachineVisual(def, ghostMat) {
   const g = new THREE.Group(), meshes = [], ud = g.userData;
@@ -84,6 +84,25 @@ export function buildMachineVisual(def, ghostMat) {
         add(box(0.07, 2.1, 0.07), 'dark', 0, 1.1, 0, arm);
         add(box(0.42, 1.6, 0.03), 'stone', 0.22, 1.3, 0, arm);
       }
+      break;
+    }
+    case 'shop': {
+      // Marktstand, Theke zeigt nach +z
+      add(box(3, 0.15, 2), 'dark', 0, 0.075, 0);
+      add(box(2.8, 1.0, 0.5), 'wood', 0, 0.65, 0.7);
+      add(box(3.0, 0.08, 0.62), 'dark', 0, 1.19, 0.7);
+      add(box(2.8, 2.3, 0.12), 'wood', 0, 1.3, -0.9);
+      for (const sx of [-1.4, 1.4]) for (const sz of [-0.9, 0.9]) add(box(0.12, 2.7, 0.12), 'dark', sx, 1.5, sz);
+      for (let k = 0; k < 6; k++) add(box(0.52, 0.06, 2.3), k % 2 ? 'cream' : 'red', -1.3 + k * 0.52, 2.85, 0.1, g, 0.28, 0, 0);
+      add(box(1.5, 0.42, 0.07), 'dark', 0, 3.15, 1.08);
+      add(cyl(0.15, 0.15, 0.05, 14), 'gold', 0, 3.15, 1.13, g, Math.PI / 2, 0, 0);
+      add(box(0.4, 0.3, 0.3), 'wood', -0.9, 1.38, 0.65);
+      add(box(0.3, 0.22, 0.25), 'dark', -0.5, 1.34, 0.72);
+      add(new THREE.SphereGeometry(0.1, 8, 6), 'red', 0.55, 1.33, 0.7);
+      add(new THREE.SphereGeometry(0.1, 8, 6), 'red', 0.72, 1.33, 0.62);
+      add(new THREE.SphereGeometry(0.1, 8, 6), 'green', 0.64, 1.42, 0.68);
+      add(cyl(0.28, 0.28, 0.75, 10), 'dark', 1.15, 0.53, 0.2);
+      add(cyl(0.2, 0.26, 0.5, 8), 'cream', -1.1, 0.4, 0.1);
       break;
     }
     case 'waterwheel': {

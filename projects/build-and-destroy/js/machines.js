@@ -2,18 +2,9 @@ import * as THREE from './three.js';
 import { CATAPULT_AMMO, THROW } from './data.js';
 
 // Laufzeit der Spielbauten: Strom, Förderbänder, Miner, Compactor, Katapult
-export function createMachines(scene, world, pieces, combat, audio) {
+export function createMachines(scene, world, pieces, combat, audio, drops, renderer) {
   const _c = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(1, 1, 1);
   const tmpBox = new THREE.Box3();
-
-  // Gegenstände auf Bändern (ein Draw Call pro Sorte)
-  const ITEM_MAX = 300;
-  const itemMesh = {
-    stone: new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.13, 0), new THREE.MeshStandardMaterial({ color: 0x9a958c, roughness: 0.9, flatShading: true }), ITEM_MAX),
-    iron:  new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.13, 0), new THREE.MeshStandardMaterial({ color: 0xd9823b, roughness: 0.4, metalness: 0.5, flatShading: true }), ITEM_MAX),
-    ball:  new THREE.InstancedMesh(new THREE.SphereGeometry(0.17, 10, 8), new THREE.MeshStandardMaterial({ color: 0x6f6a62, roughness: 0.8, flatShading: true }), ITEM_MAX),
-  };
-  for (const m of Object.values(itemMesh)) { m.count = 0; m.castShadow = true; m.frustumCulled = false; scene.add(m); }
 
   const state = p => (p.m ??= { buffer: { stone: 0, iron: 0, ball: 0 }, t: 0, ammo: { stone: 0, ball: 0 }, mode: 'near', reload: 1, anim: 0, items: [], powered: false, yaw: null, target: null, retarget: 0 });
   const center = (p, out = _c) => p.box.getCenter(out);
@@ -43,11 +34,21 @@ export function createMachines(scene, world, pieces, combat, audio) {
     else if (d.id === 'compactor') m.buffer.stone++;
     else if (d.id === 'catapult') m.ammo[type]++;
   }
+  // Ausgabe nach vorne: in die nächste Maschine/aufs Band, sonst auf den Boden (wenn dort noch Platz ist)
+  function frontPoint(p, out) {
+    center(p, out); fwd(p, _f);
+    out.addScaledVector(_f, p.def.size[2] / 2 + 0.35); out.y = p.box.min.y + 0.5;
+    return out;
+  }
   function output(p, type) {
     const q = frontTarget(p);
-    if (q && accepts(q, type)) { insert(q, type); return true; }
-    return false;
+    if (q) { if (accepts(q, type)) { insert(q, type); return true; } return false; }
+    const at = frontPoint(p, new THREE.Vector3());
+    if (drops.near(type, at, 2) >= 24) return false;
+    drops.spawn(type, 1, at, fwd(p, new THREE.Vector3()).multiplyScalar(1.2).setY(0.6), 0.3);
+    return true;
   }
+  drops.setAccept((q, type) => (accepts(q, type) ? (insert(q, type), true) : false));
 
   // Ziel fürs Katapult: nächstes gegnerisches Bauteil in Reichweite oder das mit den meisten HP
   function findTarget(p, mode) {
@@ -104,7 +105,7 @@ export function createMachines(scene, world, pieces, combat, audio) {
         case 'miner': {
           const type = p.node?.type === 'iron' ? 'iron' : 'stone';
           if (m.buffer[type] > 0 && output(p, type)) m.buffer[type]--;
-          const working = m.powered && m.buffer[type] < d.bufferCap;
+          const working = m.powered && m.buffer[type] === 0;
           if (working) {
             m.t += dt;
             ud.drill.rotation.y += dt * 14;
@@ -116,7 +117,7 @@ export function createMachines(scene, world, pieces, combat, audio) {
         }
         case 'compactor': {
           if (m.buffer.ball > 0 && output(p, 'ball')) m.buffer.ball--;
-          const working = m.powered && m.buffer.stone >= d.stonesPerBall && m.buffer.ball < d.bufferCap;
+          const working = m.powered && m.buffer.stone >= d.stonesPerBall && m.buffer.ball === 0;
           if (working) {
             m.t += dt;
             const k = m.t / d.rate;
@@ -136,10 +137,7 @@ export function createMachines(scene, world, pieces, combat, audio) {
             const limit = i === 0 ? 1 : its[i - 1].t - 0.5;
             its[i].t = Math.min(its[i].t + d.speed * dt, limit);
           }
-          if (its.length && its[0].t >= 1) {
-            const q = frontTarget(p);
-            if (q && accepts(q, its[0].type)) { insert(q, its[0].type); its.shift(); }
-          }
+          if (its.length && its[0].t >= 1 && output(p, its[0].type)) its.shift();   // weitergeben oder vorne herunterfallen
           break;
         }
         case 'catapult': {
@@ -166,44 +164,39 @@ export function createMachines(scene, world, pieces, combat, audio) {
         }
       }
     }
-    // Bandgegenstände zeichnen
-    const counts = { stone: 0, iron: 0, ball: 0 };
-    for (const p of list) {
-      if (p.def.id !== 'belt') continue;
-      const m = state(p);
-      center(p, _c); fwd(p, _f);
-      for (const it of m.items) {
-        const mesh = itemMesh[it.type], i = counts[it.type]++;
-        if (i >= ITEM_MAX) continue;
-        _p.copy(_c).addScaledVector(_f, it.t - 0.5); _p.y = p.box.min.y + 0.42;
-        _q.setFromAxisAngle(_f, t * 2 + i);
-        mesh.setMatrixAt(i, _m.compose(_p, _q, _s));
-      }
-    }
-    for (const k in itemMesh) { itemMesh[k].count = Math.min(counts[k], ITEM_MAX); itemMesh[k].instanceMatrix.needsUpdate = true; }
   }
 
-  // F an einer Maschine: Puffer einsammeln bzw. Katapult beladen
+  // Bandgegenstände an den Item-Renderer geben
+  function draw(t) {
+    for (const p of pieces.list) {
+      if (p.owner !== 'me' || p.def.id !== 'belt') continue;
+      const m = state(p);
+      center(p, _c); fwd(p, _f);
+      m.items.forEach((it, i) => {
+        _p.copy(_c).addScaledVector(_f, it.t - 0.5); _p.y = p.box.min.y + 0.4;
+        _q.setFromAxisAngle(_s.set(0, 1, 0), p.rot * Math.PI / 180 + i);
+        renderer.push(it.type, _p, _q, 1);
+      });
+    }
+  }
+
+  // F an einer Maschine: Compactor mit Steinen füllen, Katapult laden
   function interact(p, inv) {
     const m = state(p), d = p.def;
-    if (d.id === 'miner' || d.id === 'compactor') {
-      const got = [];
-      for (const k of ['stone', 'iron', 'ball']) if (m.buffer[k] > 0 && !(d.id === 'compactor' && k === 'stone')) { inv[k] = (inv[k] || 0) + m.buffer[k]; got.push(`${m.buffer[k]} ${NAMES[k]}`); m.buffer[k] = 0; }
-      if (d.id === 'compactor' && inv.stone > 0) {
-        const n = Math.min(inv.stone, d.bufferCap - m.buffer.stone);
-        if (n > 0) { inv.stone -= n; m.buffer.stone += n; got.push(`${n} Steine eingefüllt`); }
-      }
-      return got.length ? got.join(', ') : 'Nichts zum Einsammeln';
+    if (d.id === 'compactor') {
+      const n = inv.take('stone', d.bufferCap - m.buffer.stone);
+      m.buffer.stone += n;
+      return n ? `${n} Steine eingefüllt` : (m.buffer.stone >= d.bufferCap ? 'Compactor ist voll' : 'Keine Steine im Inventar');
     }
     if (d.id === 'catapult') {
       let room = d.ammoCap - m.ammo.stone - m.ammo.ball;
-      const balls = Math.min(inv.ball || 0, room); inv.ball -= balls; m.ammo.ball += balls; room -= balls;
-      const stones = Math.min(inv.stone, room); inv.stone -= stones; m.ammo.stone += stones;
-      return balls + stones ? `Geladen: ${balls} Kugeln, ${stones} Steine` : (room <= 0 ? 'Katapult ist voll' : 'Keine Munition im Inventar');
+      const balls = inv.take('ball', room); m.ammo.ball += balls; room -= balls;
+      const stones = inv.take('stone', room); m.ammo.stone += stones;
+      return balls + stones ? `Geladen: ${balls} Kugeln, ${stones} Steine` : (room <= 0 ? 'Katapult ist voll' : 'Keine Steine oder Kugeln im Inventar');
     }
+    if (d.id === 'miner') return 'Der Miner gibt vorne aus (Laufband oder Boden)';
     return null;
   }
-  const NAMES = { stone: 'Steine', iron: 'Eisen', ball: 'Steinkugeln' };
 
   function toggleMode(p) { const m = state(p); m.mode = m.mode === 'near' ? 'hp' : 'near'; m.retarget = 0; return m.mode; }
 
@@ -212,8 +205,8 @@ export function createMachines(scene, world, pieces, combat, audio) {
     const pw = m.powered ? 'mit Strom' : 'ohne Strom';
     switch (d.id) {
       case 'catapult': return `Katapult · ${m.ammo.ball} Kugeln, ${m.ammo.stone} Steine · ${m.powered ? 'läuft mit Strom' : 'F halten = bedienen'} · Ziel: ${m.mode === 'near' ? 'nächstes' : 'meiste HP'} (T) · F tippen = laden`;
-      case 'miner': return `Stein-Miner · ${p.node?.type === 'iron' ? 'Eisen' : 'Stein'} · ${pw} · Puffer ${m.buffer.stone + m.buffer.iron} (F)`;
-      case 'compactor': return `Compactor · ${m.buffer.stone} Steine drin, ${m.buffer.ball} Kugeln · ${pw} (F)`;
+      case 'miner': return `Stein-Miner · baut ${p.node?.type === 'iron' ? 'Eisen' : 'Stein'} ab · ${pw}${m.buffer.stone + m.buffer.iron ? ' · Ausgang voll' : ''}`;
+      case 'compactor': return `Compactor · ${m.buffer.stone} Steine drin · ${pw} · F = Steine einfüllen`;
       case 'belt': return `Laufband · ${m.items.length} Teile`;
       case 'windmill': return `Windrad · versorgt Maschinen im Umkreis von ${d.power} m`;
       case 'waterwheel': return `Wasserrad · versorgt Maschinen im Umkreis von ${d.power} m`;
@@ -221,5 +214,5 @@ export function createMachines(scene, world, pieces, combat, audio) {
     return d.name;
   }
 
-  return { update, interact, toggleMode, status, state };
+  return { update, draw, interact, toggleMode, status, state };
 }

@@ -1,36 +1,36 @@
 import * as THREE from './three.js';
-import { THROW, DAMAGE_MULT, ECONOMY, RESOURCES, START_INVENTORY, TOOLS, toolFor, CROSSBOW, PROJECTILES } from './data.js';
+import { THROW, DAMAGE_MULT, ECONOMY, RESOURCES, ITEMS, toolFor, CROSSBOW, PROJECTILES } from './data.js';
 
-// Test-Kampf: abbauen, Äpfel pflücken, werfen (halten = weiter), Schaden & Münzen
-export function createCombat(scene, world, pieces, hud, audio) {
-  const inv = { ...START_INVENTORY };
-  const st = { slot: 1, charging: false, charge: 0, cooldown: 0, coins: 0, mineT: 0, mineSnd: 0, mineNode: null, throws: 0, hits: 0, damage: 0,
-    tools: { axe: 0, pick: 0 }, crossbow: false, boltReload: 0 };
+// Kampf: abbauen, Äpfel pflücken, werfen (halten = weiter), Armbrust, Schaden & Münzen.
+// Was passiert, hängt vom Item im gewählten Inventar-Slot ab.
+export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
+  const st = { charging: false, charge: 0, chargeType: null, cooldown: 0, coins: 0, mineT: 0, mineSnd: 0, mineNode: null, mining: false,
+    throws: 0, hits: 0, damage: 0, boltReload: 0, recoil: 0, throwAnim: 0 };
   const projectiles = [];
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), dir = new THREE.Vector3();
   const ray = new THREE.Ray(), hitP = new THREE.Vector3(), tmpBox = new THREE.Box3();
   const raycaster = new THREE.Raycaster();
 
   // Projektile
-  const stoneGeo = new THREE.DodecahedronGeometry(THROW.stone.radius, 0);
-  const appleGeo = new THREE.SphereGeometry(THROW.apple.radius, 10, 8);
-  const projMat = { stone: new THREE.MeshStandardMaterial({ color: THROW.stone.color, roughness: 0.9, flatShading: true }), apple: new THREE.MeshStandardMaterial({ color: THROW.apple.color, roughness: 0.45 }) };
-  const boltGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.6, 6);
+  const mat = (color, rough = 0.85) => new THREE.MeshStandardMaterial({ color, roughness: rough, flatShading: true });
   const projGeo = {
-    stone: stoneGeo, apple: appleGeo, bolt: boltGeo,
+    stone: new THREE.DodecahedronGeometry(THROW.stone.radius, 0),
+    apple: new THREE.SphereGeometry(THROW.apple.radius, 10, 8),
+    bolt: new THREE.CylinderGeometry(0.02, 0.02, 0.6, 6),
     ball: new THREE.SphereGeometry(PROJECTILES.ball.radius, 12, 9),
     rubble: new THREE.DodecahedronGeometry(PROJECTILES.rubble.radius, 0),
   };
-  for (const k of ['bolt', 'ball', 'rubble']) projMat[k] = new THREE.MeshStandardMaterial({ color: PROJECTILES[k].color, roughness: 0.8, flatShading: true });
+  const projMat = { stone: mat(THROW.stone.color), apple: mat(THROW.apple.color, 0.45), bolt: mat(PROJECTILES.bolt.color), ball: mat(PROJECTILES.ball.color), rubble: mat(PROJECTILES.rubble.color) };
   const radiusOf = type => (THROW[type] || PROJECTILES[type]).radius;
   const _up = new THREE.Vector3(0, 1, 0);
 
   // Projektil starten (auch für Katapulte). damage = Grundschaden vor Material-Faktor.
-  function spawn(type, pos, vel, damage, ignore = null) {
+  // item = welches Item liegen bleibt, wenn es den Boden trifft
+  function spawn(type, pos, vel, damage, ignore = null, item = null) {
     const mesh = new THREE.Mesh(projGeo[type], projMat[type]);
     mesh.castShadow = true; mesh.position.copy(pos);
     scene.add(mesh);
-    projectiles.push({ type, pos: pos.clone(), vel: vel.clone(), mesh, age: 0, damage, ignore, spin: new THREE.Vector3(Math.random() * 8, Math.random() * 8, 0) });
+    projectiles.push({ type, pos: pos.clone(), vel: vel.clone(), mesh, age: 0, damage, ignore, item, spin: new THREE.Vector3(Math.random() * 8, Math.random() * 8, 0) });
   }
 
   // Flugbahn-Vorschau
@@ -47,7 +47,7 @@ export function createCombat(scene, world, pieces, hud, audio) {
   debris.frustumCulled = false; debris.castShadow = true;
   const parts = []; let dHead = 0;
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _c = new THREE.Color();
-  for (let i = 0; i < DEB; i++) { parts.push({ life: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), s: 1 }); debris.setMatrixAt(i, _m.makeScale(0, 0, 0)); }
+  for (let i = 0; i < DEB; i++) { parts.push({ life: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), s: 1 }); debris.setMatrixAt(i, _m.makeScale(0, 0, 0)); debris.setColorAt(i, _c.set(0x999999)); }
   scene.add(debris);
   function burst(at, color, n, speed = 4, size = 1) {
     for (let k = 0; k < n; k++) {
@@ -61,35 +61,41 @@ export function createCombat(scene, world, pieces, hud, audio) {
   }
 
   const speedFor = (t, charge) => t.minSpeed + (t.maxSpeed - t.minSpeed) * charge;
-  const slotType = () => (st.slot === 1 ? 'stone' : st.slot === 2 ? 'apple' : null);
+  const heldThrow = () => ITEMS[inv.held]?.throw || null;
+
+  // Gib dem Spieler Items, was nicht passt fällt vor die Füße
+  function give(type, n, at) {
+    const left = inv.add(type, n);
+    if (left > 0) { drops.spawn(type, left, at); hud.toast('Inventar voll - liegt jetzt auf dem Boden'); }
+    return n - left;
+  }
 
   function startCharge(camera) {
-    if (st.slot === 3) return fireBolt(camera);
-    const type = slotType();
+    const held = inv.held;
+    if (held === 'crossbow') return fireBolt(camera);
+    const type = heldThrow();
     if (!type || st.cooldown > 0) return;
-    if (inv[type] <= 0) { hud.toast(type === 'stone' ? 'Keine Steine - bau welche im Steinbruch ab' : 'Keine Äpfel - pflück welche mit F'); return; }
-    st.charging = true; st.charge = 0;
+    st.charging = true; st.charge = 0; st.chargeType = type;
   }
 
   function release(camera) {
     if (!st.charging) return;
     st.charging = false;
-    const type = slotType(); if (!type || inv[type] <= 0) return;
+    const type = st.chargeType;
+    if (!type || inv.held !== type || !inv.take(type, 1)) return;
     const t = THROW[type];
     camera.getWorldDirection(dir);
-    const start = throwStart(camera);
-    spawn(type, start, dir.clone().multiplyScalar(speedFor(t, st.charge)), t.damage);
-    inv[type]--; st.cooldown = THROW.cooldown; st.throws++;
+    spawn(type, throwStart(camera), dir.clone().multiplyScalar(speedFor(t, st.charge)), t.damage, null, type === 'apple' ? null : type);
+    st.cooldown = THROW.cooldown; st.throws++; st.throwAnim = 1;
     audio.throwWhoosh(st.charge);
   }
 
   function fireBolt(camera) {
-    if (!st.crossbow) return hud.toast('Noch keine Armbrust - im Menü (Tab) mit Q herstellen');
     if (st.boltReload > 0) return;
-    if (inv.bolt <= 0) return hud.toast('Keine Bolzen - im Menü (Tab) mit E herstellen');
+    if (!inv.take('bolt', 1)) return hud.toast('Keine Bolzen - im Shop herstellen');
     camera.getWorldDirection(dir);
     spawn('bolt', throwStart(camera), dir.clone().multiplyScalar(CROSSBOW.speed), CROSSBOW.damage);
-    inv.bolt--; st.boltReload = CROSSBOW.reload; st.throws++;
+    st.boltReload = CROSSBOW.reload; st.throws++; st.recoil = 1;
     audio.crossbow();
   }
 
@@ -126,8 +132,7 @@ export function createCombat(scene, world, pieces, hud, audio) {
       if (p.owner === 'enemy') {
         const dmg = Math.max(1, Math.round(pr.damage * (DAMAGE_MULT[pr.type][p.def.material] ?? 1)));
         const dead = pieces.damage(p, dmg);
-        const coins = dmg * ECONOMY.coinsPerDamage;
-        st.coins += coins; st.hits++; st.damage += dmg;
+        st.coins += dmg * ECONOMY.coinsPerDamage; st.hits++; st.damage += dmg;
         hud.floatText(h.point, `-${dmg}`, '#ffd08a');
         if (pr.type === 'apple') audio.splat(h.point); else audio.hit(p.def.material, h.point);
         burst(h.point, p.def.material === 'wood' ? 0xa8743f : p.def.material === 'iron' ? 0x7b8590 : 0x9c988f, heavy ? 14 : 5, heavy ? 5 : 3, heavy ? 1.2 : 0.7);
@@ -143,7 +148,11 @@ export function createCombat(scene, world, pieces, hud, audio) {
           pieces.remove(p);
           if (wasCore) { hud.victory(st); audio.victory(); }
         }
-      } else { hud.floatText(h.point, 'eigenes Teil', '#cfd6dd'); if (pr.type === 'apple') audio.splat(h.point); else audio.hit(p.def.material, h.point); }
+      } else {
+        hud.floatText(h.point, 'eigenes Teil', '#cfd6dd');
+        if (pr.type === 'apple') audio.splat(h.point); else audio.hit(p.def.material, h.point);
+        if (pr.item) drops.spawn(pr.item, 1, h.point, pr.vel.clone().multiplyScalar(-0.15));
+      }
     } else {
       if (pr.type === 'apple') audio.splat(h.point);
       else if (h.kind === 'rock' || h.kind === 'wall') audio.hit('stone', h.point);
@@ -151,14 +160,15 @@ export function createCombat(scene, world, pieces, hud, audio) {
       else audio.thud(h.point);
       if (heavy) audio.heavyHit(h.point);
       burst(h.point, pr.type === 'apple' ? 0xc8312b : 0x8f8b84, pr.type === 'apple' ? 8 : heavy ? 12 : 3, heavy ? 4 : 2.5, heavy ? 1 : 0.6);
+      // Geworfene Steine/Kugeln bleiben liegen und können wieder aufgehoben werden
+      if (pr.item) drops.spawn(pr.item, 1, h.point.clone().setY(h.point.y + 0.3), new THREE.Vector3(pr.vel.x * 0.15, 1, pr.vel.z * 0.15));
     }
   }
 
   // Flugbahn vorausberechnen (gleiche Physik wie echte Würfe)
   function updatePreview(camera) {
-    const type = slotType();
-    if (!st.charging || !type) { preview.visible = marker.visible = false; return null; }
-    const t = THROW[type];
+    if (!st.charging) { preview.visible = marker.visible = false; return null; }
+    const t = THROW[st.chargeType];
     camera.getWorldDirection(dir);
     const p = throwStart(camera), v = dir.clone().multiplyScalar(speedFor(t, st.charge));
     let n = 0, land = null;
@@ -168,7 +178,7 @@ export function createCombat(scene, world, pieces, hud, audio) {
       for (let k = 0; k < 2; k++) { v.y -= THROW.gravity / 60; p.addScaledVector(v, 1 / 60); }
       const h = sweep(prev, p, t.radius);
       if (h) { land = h; break; }
-      if (i % 2 === 1 && i > 2) { preview.setMatrixAt(n++, _m.makeTranslation(p.x, p.y, p.z)); }
+      if (i % 2 === 1 && i > 2) preview.setMatrixAt(n++, _m.makeTranslation(p.x, p.y, p.z));
     }
     preview.count = n; preview.instanceMatrix.needsUpdate = true;
     preview.visible = true;
@@ -193,38 +203,46 @@ export function createCombat(scene, world, pieces, hud, audio) {
 
   function pickApple(camera) {
     const l = lookNode(camera, 4.5);
-    if (!l || l.node.type !== 'wood') return hud.toast('Schau auf einen Apfelbaum');
-    if (!l.node.tree.apples) return hud.toast('Das ist kein Apfelbaum');
-    if (!world.pickApple(l.node.tree)) return hud.toast('Keine Äpfel mehr - wachsen nach');
-    inv.apple++;
+    if (!l || l.node.type !== 'wood' || !l.node.tree.apples) return false;
+    if (!world.pickApple(l.node.tree)) { hud.toast('Keine Äpfel mehr - wachsen nach'); return true; }
+    give('apple', 1, l.point);
     audio.apple();
     hud.floatText(l.point, '+1 Apfel', '#ff8a7a');
+    return true;
   }
 
   function update(dt, camera, mouseDown, playerZ) {
     st.cooldown = Math.max(0, st.cooldown - dt);
     st.boltReload = Math.max(0, st.boltReload - dt);
-    if (st.charging) st.charge = Math.min(1, st.charge + dt / THROW[slotType()].chargeTime);
+    st.recoil = Math.max(0, st.recoil - dt * 4);
+    st.throwAnim = Math.max(0, st.throwAnim - dt * 3);
+    if (st.charging && inv.held !== st.chargeType) st.charging = false;   // Slot gewechselt
+    if (st.charging) st.charge = Math.min(1, st.charge + dt / THROW[st.chargeType].chargeTime);
 
-    // Abbauen mit der Hand
+    // Abbauen: mit passendem Werkzeug schnell, sonst mit der Hand
     let mineInfo = null;
-    if (st.slot === 0 && mouseDown) {
+    st.mining = false;
+    const held = inv.held, canMine = !ITEMS[held]?.throw && held !== 'crossbow';
+    if (canMine && mouseDown) {
       const l = lookNode(camera);
       const enemyNode = l && Math.sign(l.node.z) !== Math.sign(playerZ);
-      if (l && !enemyNode && l.node.type !== 'apple') {
+      if (l && !enemyNode) {
+        st.mining = true;
         if (st.mineNode !== l.node) { st.mineNode = l.node; st.mineT = 0; }
-        const tool = toolFor(l.node.type);
-        const need = RESOURCES[l.node.type].mineTime / TOOLS[tool][st.tools[tool]].speed;
+        const tool = ITEMS[held]?.tool === toolFor(l.node.type) ? ITEMS[held] : null;
+        const need = RESOURCES[l.node.type].mineTime / (tool ? tool.speed : 1);
         st.mineT += dt;
         st.mineSnd -= dt;
         if (st.mineSnd <= 0) { st.mineSnd = 0.32; audio.mine(l.node.type, l.point); }
         if (Math.random() < dt * 10) burst(l.point, l.node.type === 'wood' ? 0x6b4a2e : l.node.type === 'iron' ? 0xd9823b : l.node.type === 'sulfur' ? 0xe3cf3a : 0x9a958c, 1, 2, 0.5);
         if (st.mineT >= need) {
-          st.mineT = 0; inv[l.node.type]++;
+          st.mineT = 0;
+          give(l.node.type, 1, camera.position.clone().setY(camera.position.y - 1.2));
           audio.pickup();
           hud.floatText(l.point, `+1 ${RESOURCES[l.node.type].name}`, '#e8f0e0');
         }
-        mineInfo = { name: RESOURCES[l.node.type].name, progress: st.mineT / need };
+        st.mineProgress = st.mineT / need;
+        mineInfo = { name: RESOURCES[l.node.type].name, progress: st.mineProgress, tool: tool ? ITEMS[held].name : 'Hand' };
       } else st.mineNode = null;
     } else st.mineNode = null;
 
@@ -272,5 +290,5 @@ export function createCombat(scene, world, pieces, hud, audio) {
 
   function clear() { preview.visible = marker.visible = false; st.charging = false; }
 
-  return { inv, state: st, startCharge, release, update, pickApple, clear, lookNode, spawn };
+  return { state: st, startCharge, release, update, pickApple, clear, lookNode, spawn, give };
 }

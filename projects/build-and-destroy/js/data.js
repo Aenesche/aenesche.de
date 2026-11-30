@@ -44,6 +44,7 @@ export const PIECES = [
   { id: 'roof_wood',    name: 'Holzdach',    material: 'wood',  shape: 'roof',   size: [2, 1, 2],    price: 40,  key: 'Digit0', label: '0' },
   { id: 'block_stone',  name: 'Steinblock',  material: 'stone', shape: 'block',  size: [1, 1, 1],    price: 40,  key: 'Minus',  label: 'ß' },
   { id: 'core',         name: 'Kerngebäude', material: 'core',  shape: 'core',   size: [4, 4, 4],    price: 0, hp: 1000, unique: true, key: 'KeyK', label: 'K' },
+  { id: 'shop',         name: 'Shop',        material: 'wood',  shape: 'shop',   size: [3, 3, 2],    price: 50, hp: 150, unique: true, scoreless: true, custom: true, key: 'KeyL', label: 'L' },
 ];
 
 export const pieceById = Object.fromEntries(PIECES.map(p => [p.id, p]));
@@ -58,6 +59,7 @@ export const BUILD = {
 export const THROW = {
   stone: { name: 'Stein', minSpeed: 12, maxSpeed: 23.5, chargeTime: 1.2, damage: 5, radius: 0.16, color: 0x8f8b84 },
   apple: { name: 'Apfel', minSpeed: 9.5, maxSpeed: 19.8, chargeTime: 1.0, damage: 2, radius: 0.13, color: 0xc8312b },
+  ball:  { name: 'Steinkugel', minSpeed: 6, maxSpeed: 13, chargeTime: 1.4, damage: 15, radius: 0.24, color: 0x6f6a62 },
   gravity: 9.81,
   cooldown: 0.35,
 };
@@ -81,7 +83,7 @@ export const RESOURCES = {
   apple:   { name: 'Apfel' },
 };
 
-export const START_INVENTORY = { stone: 20, wood: 0, iron: 0, sulfur: 0, apple: 0, ball: 0, bolt: 0 };
+
 
 export const APPLES = { perTree: 3, regrowSeconds: 120, appleTreeShare: 0.45 };
 
@@ -116,11 +118,24 @@ export const DUMMY_BASE = [
 
 // ---------- Kampfphase: Werkzeuge, Waffen, Maschinen ----------
 
-// Abbau-Tempo: Faktor auf die Abbauzeit je Ressource. axe = Holz, pick = Stein/Eisen/Schwefel.
-export const TOOLS = {
-  axe:  [{ name: 'Hand', speed: 1 }, { name: 'Steinaxt', speed: 2 }, { name: 'Eisenaxt', speed: 3.5 }],
-  pick: [{ name: 'Hand', speed: 1 }, { name: 'Steinspitzhacke', speed: 2 }, { name: 'Eisenspitzhacke', speed: 3.5 }],
+// ---------- Items & Inventar ----------
+// max = höchstens so viele pro Slot. throw = kann man werfen, tool = Werkzeug (speed = Abbau-Faktor).
+export const ITEMS = {
+  stone:      { name: 'Stein',           max: 32, throw: 'stone' },
+  wood:       { name: 'Holz',            max: 32 },
+  iron:       { name: 'Eisen',           max: 32 },
+  sulfur:     { name: 'Schwefel',        max: 32 },
+  apple:      { name: 'Apfel',           max: 8,  throw: 'apple' },
+  ball:       { name: 'Steinkugel',      max: 16, throw: 'ball' },
+  bolt:       { name: 'Bolzen',          max: 32 },
+  stone_axe:  { name: 'Steinaxt',        max: 1, tool: 'axe',  speed: 2 },
+  stone_pick: { name: 'Steinspitzhacke', max: 1, tool: 'pick', speed: 2 },
+  iron_axe:   { name: 'Eisenaxt',        max: 1, tool: 'axe',  speed: 3.5 },
+  iron_pick:  { name: 'Eisenspitzhacke', max: 1, tool: 'pick', speed: 3.5 },
+  crossbow:   { name: 'Armbrust',        max: 1, weapon: 'crossbow' },
 };
+export const INVENTORY = { slots: 5, pickupDist: 1.4, magnetDist: 2.6 };
+export const START_ITEMS = [{ type: 'stone', count: 20 }];
 export const toolFor = type => (type === 'wood' ? 'axe' : 'pick');
 
 // Spielbauten (nur in der Kampfphase, kosten Material). Front = lokale -z-Richtung (Ausgang).
@@ -140,23 +155,23 @@ export const MACHINES = [
 ];
 export const machineById = Object.fromEntries(MACHINES.map(m => [m.id, m]));
 
-// Shop: Taste im Menü (Tab) -> Kauf mit Münzen
+// Shop (Gebäude, mit F öffnen): Kaufen mit Münzen
 export const SHOP = [
-  { key: 'Digit1', label: '1', name: 'Steinaxt',            price: 25,  give: { tool: 'axe', tier: 1 } },
-  { key: 'Digit2', label: '2', name: 'Steinspitzhacke',     price: 25,  give: { tool: 'pick', tier: 1 } },
-  { key: 'Digit3', label: '3', name: 'Eisenaxt',            price: 90,  give: { tool: 'axe', tier: 2 } },
-  { key: 'Digit4', label: '4', name: 'Eisenspitzhacke',     price: 90,  give: { tool: 'pick', tier: 2 } },
-  { key: 'Digit5', label: '5', name: 'Bauplan Katapult',    price: 120, give: { plan: 'catapult' } },
-  { key: 'Digit6', label: '6', name: 'Bauplan Stein-Miner', price: 100, give: { plan: 'miner' } },
-  { key: 'Digit7', label: '7', name: 'Bauplan Laufband',    price: 30,  give: { plan: 'belt' } },
-  { key: 'Digit8', label: '8', name: 'Bauplan Compactor',   price: 80,  give: { plan: 'compactor' } },
-  { key: 'Digit9', label: '9', name: 'Bauplan Windrad',     price: 60,  give: { plan: 'windmill' } },
-  { key: 'Digit0', label: '0', name: 'Bauplan Wasserrad',   price: 40,  give: { plan: 'waterwheel' } },
+  { group: 'Werkzeuge', name: 'Steinaxt',        price: 25,  give: { item: 'stone_axe' },  info: 'Holz 2x schneller' },
+  { group: 'Werkzeuge', name: 'Steinspitzhacke', price: 25,  give: { item: 'stone_pick' }, info: 'Stein, Eisen, Schwefel 2x schneller' },
+  { group: 'Werkzeuge', name: 'Eisenaxt',        price: 90,  give: { item: 'iron_axe' },   info: 'Holz 3,5x schneller' },
+  { group: 'Werkzeuge', name: 'Eisenspitzhacke', price: 90,  give: { item: 'iron_pick' },  info: 'Stein, Eisen, Schwefel 3,5x schneller' },
+  { group: 'Baupläne',  name: 'Katapult',        price: 120, give: { plan: 'catapult' },   info: 'zielt selbst, 25-100 m' },
+  { group: 'Baupläne',  name: 'Stein-Miner',     price: 100, give: { plan: 'miner' },      info: 'baut neben Fels/Erz ab' },
+  { group: 'Baupläne',  name: 'Laufband',        price: 30,  give: { plan: 'belt' },       info: 'transportiert Items' },
+  { group: 'Baupläne',  name: 'Compactor',       price: 80,  give: { plan: 'compactor' },  info: '3 Steine = 1 Steinkugel' },
+  { group: 'Baupläne',  name: 'Windrad',         price: 60,  give: { plan: 'windmill' },   info: 'Strom im Umkreis 5,5 m' },
+  { group: 'Baupläne',  name: 'Wasserrad',       price: 40,  give: { plan: 'waterwheel' }, info: 'Strom, nur im Fluss' },
 ];
-// Herstellen: Taste im Menü -> kostet Material
+// Herstellen im Shop: kostet Material aus dem Inventar
 export const CRAFT = [
-  { key: 'KeyQ', label: 'Q', name: 'Armbrust',  cost: { wood: 4, iron: 3 }, give: { crossbow: 1 }, once: true },
-  { key: 'KeyE', label: 'E', name: '5 Bolzen',  cost: { wood: 2, iron: 1 }, give: { bolt: 5 } },
+  { name: 'Armbrust', cost: { wood: 4, iron: 3 }, give: { item: 'crossbow', count: 1 }, info: 'Fernkampf, braucht Bolzen' },
+  { name: '5 Bolzen', cost: { wood: 2, iron: 1 }, give: { item: 'bolt', count: 5 } },
 ];
 
 export const CROSSBOW = { speed: 55, damage: 8, reload: 1.1, radius: 0.05 };
@@ -175,7 +190,8 @@ export const PROJECTILES = {
 };
 DAMAGE_MULT.bolt   = { wood: 1.2, stone: 0.3, iron: 0.2, core: 0.8 };
 DAMAGE_MULT.ball   = { wood: 1.0, stone: 0.7, iron: 0.4, core: 1.0 };
+DAMAGE_MULT.ball   = { wood: 1.0, stone: 0.7, iron: 0.4, core: 1.0 };
 DAMAGE_MULT.rubble = { wood: 1.0, stone: 0.7, iron: 0.4, core: 1.0 };
 
-// Test-Taste G: Münzen und Material zum schnellen Ausprobieren (nur Prototyp)
-export const CHEAT = { coins: 500, wood: 30, stone: 30, iron: 20 };
+// Test-Taste G: Münzen + Material (fällt vor die Füße) zum schnellen Ausprobieren (nur Prototyp)
+export const CHEAT = { coins: 500, items: { wood: 32, stone: 32, iron: 32 } };
