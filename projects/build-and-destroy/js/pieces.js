@@ -104,6 +104,36 @@ function blockGeo(def) {
   return part(g, 0, h / 2, 0, 1);
 }
 
+function stairsGeo(def) {
+  const [w, h, d] = def.size, n = def.steps, parts = [], sd = d / n, sh = h / n, inner = w - 0.32;
+  // Stufen steigen Richtung -z
+  for (let i = 0; i < n; i++) {
+    const z = d / 2 - (i + 0.5) * sd, top = (i + 1) * sh;
+    parts.push(part(box(inner, top - 0.06, sd), 0, (top - 0.06) / 2, z, 0.72));
+    parts.push(part(box(inner + 0.04, 0.07, sd + 0.05), 0, top - 0.035, z - 0.02, vary(0.95, 1.12)));
+  }
+  // Seitenwangen entlang der Schräge
+  const len = Math.hypot(d, h), ang = Math.atan2(h, d);
+  for (const sx of [-1, 1]) {
+    const g = box(0.14, 0.34, len);
+    g.rotateX(ang);
+    parts.push(part(g, sx * (w / 2 - 0.08), h / 2 - 0.05, 0, 0.8));
+    parts.push(part(box(0.16, h, 0.14), sx * (w / 2 - 0.08), h / 2, -d / 2 + 0.07, 0.75));
+  }
+  return mergeGeometries(parts);
+}
+
+function ladderGeo(def) {
+  const [w, h, t] = def.size, parts = [];
+  for (const sx of [-1, 1]) parts.push(part(box(0.07, h, 0.07), sx * (w / 2 - 0.05), h / 2, 0, vary(0.85, 1)));
+  for (let y = 0.25; y < h - 0.05; y += 0.3) {
+    const r = new THREE.CylinderGeometry(0.025, 0.025, w - 0.1, 6);
+    r.rotateZ(Math.PI / 2);                     // Sprossen liegen quer
+    parts.push(part(r, 0, y, 0, vary(0.95, 1.1)));
+  }
+  return mergeGeometries(parts);
+}
+
 function coreBaseGeo() {
   const parts = [];
   parts.push(part(new THREE.CylinderGeometry(1.9, 2.0, 0.5, 10), 0, 0.25, 0, 0.9));
@@ -118,7 +148,7 @@ function coreBaseGeo() {
 const geoCache = new Map();
 export function pieceGeometry(def) {
   if (!geoCache.has(def.id)) {
-    const f = { wall: wallGeo, floor: floorGeo, pillar: pillarGeo, roof: roofGeo, block: blockGeo, core: coreBaseGeo }[def.shape];
+    const f = { wall: wallGeo, floor: floorGeo, pillar: pillarGeo, roof: roofGeo, block: blockGeo, stairs: stairsGeo, ladder: ladderGeo, core: coreBaseGeo }[def.shape];
     geoCache.set(def.id, f(def));
   }
   return geoCache.get(def.id);
@@ -156,6 +186,22 @@ export function pieceBox(def, x, y, z, rotDeg, out = new THREE.Box3()) {
   return out;
 }
 
+// Kollision für den Spieler: Treppen als einzelne Stufen, Leitern gar nicht
+function stepBoxes(def, x, y, z, rotDeg) {
+  const [w, h, d] = def.size, n = def.steps, r = rotDeg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r), out = [];
+  for (let i = 0; i < n; i++) {
+    const z0 = d / 2 - (i + 1) * d / n, z1 = d / 2 - i * d / n, top = (i + 1) * h / n;
+    const b = { min: new THREE.Vector3(Infinity, y, Infinity), max: new THREE.Vector3(-Infinity, y + top, -Infinity), tag: 'piece', def };
+    for (const lx of [-w / 2, w / 2]) for (const lz of [z0, z1]) {
+      const wx = x + lx * c + lz * s, wz = z - lx * s + lz * c;
+      b.min.x = Math.min(b.min.x, wx); b.max.x = Math.max(b.max.x, wx);
+      b.min.z = Math.min(b.min.z, wz); b.max.z = Math.max(b.max.z, wz);
+    }
+    out.push(b);
+  }
+  return out;
+}
+
 // ---------- Verwaltung aller Bauteile ----------
 export function createPieces(scene) {
   const list = [];
@@ -169,6 +215,7 @@ export function createPieces(scene) {
     const hp = pieceHp(def);
     const p = { def, owner, group, meshes, hp, maxHp: hp, rot: rotDeg, x, y, z, box: pieceBox(def, x, y, z, rotDeg), flashT: 0, tag: 'piece' };
     p.min = p.box.min; p.max = p.box.max;    // damit Teile direkt als Collider taugen
+    p.colliders = def.shape === 'stairs' ? stepBoxes(def, x, y, z, rotDeg) : def.climb ? [] : [p];
     p.baseColors = meshes.map(m => m.material.color.clone());
     for (const m of meshes) m.userData.piece = p;
     list.push(p);

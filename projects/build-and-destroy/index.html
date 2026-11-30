@@ -37,9 +37,9 @@ canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 #charge { height: 100%; width: 0; background: var(--amber); }
 #target { position: fixed; left: 50%; top: calc(50% + 40px); transform: translateX(-50%); font-size: 14px; background: var(--glass); border-radius: 8px; padding: 3px 10px; white-space: nowrap; pointer-events: none; }
 #hotbar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: none; max-width: calc(100vw - 24px); overflow: hidden; }
-.slot { width: 92px; background: var(--glass); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px 7px; display: grid; gap: 1px; backdrop-filter: blur(8px); }
+.slot { width: 90px; background: var(--glass); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px 7px; display: grid; gap: 1px; backdrop-filter: blur(8px); }
 .slot .k { font: 700 12px 'Space Mono', monospace; color: var(--dim); }
-.slot .n { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slot .n { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .slot .s { font: 13px 'Space Mono', monospace; color: var(--amber); }
 .slot.on { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber) inset; }
 .slot.off { opacity: 0.45; }
@@ -94,13 +94,14 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
     <p>Bau in 5 Minuten mit 3000 Start-Coins dein Kerngebäude und die Verteidigung drumherum. Danach versinkt die Mauer und du testest mit Steinen und Äpfeln gegen eine Dummy-Basis.</p>
     <div class="keys">
       <kbd>WASD · Maus</kbd><span>Laufen, umschauen (Shift sprinten, Leertaste springen)</span>
-      <kbd>1-0 · Mausrad</kbd><span>Bauteil bzw. Werkzeug wählen</span>
+      <kbd>1-0 · ß · K · Mausrad</kbd><span>Bauteil bzw. Werkzeug wählen (K = Kerngebäude)</span>
       <kbd>Linksklick</kbd><span>Platzieren · abbauen · werfen (halten = weiter)</span>
-      <kbd>R · Shift+R</kbd><span>Bauteil drehen (15°)</span>
+      <kbd>R · Shift+R</kbd><span>Bauteil drehen (15°). Böden, Treppen und Leitern rasten seitlich an Wänden ein</span>
+      <kbd>W an Leiter</kbd><span>Hochklettern (S runter, Leertaste abspringen)</span>
       <kbd>X</kbd><span>Eigenes Teil abreißen (Coins zurück)</span>
       <kbd>Enter</kbd><span>Vorbereitung beenden, Kampf starten</span>
       <kbd>F</kbd><span>Apfel pflücken</span>
-      <kbd>Esc</kbd><span>Pause</span>
+      <kbd>M · Esc</kbd><span>Ton an/aus · Pause</span>
     </div>
     <button id="play" type="button">Spielen</button>
     <div class="note">Alle Werte sind Startwerte zum Testen.</div>
