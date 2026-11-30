@@ -79,6 +79,23 @@ export function buildMachineVisual(def, ghostMat) {
       }
       break;
     }
+    case 'sieve': {
+      // Goldwaschrinne im Fluss: Gestell, schräge Rinne, Rüttelsieb (bewegt sich), Auffangkasten vorne
+      for (const sx of [-0.7, 0.7]) for (const sz of [-0.65, 0.65]) add(box(0.12, 1.5, 0.12), 'dark', sx, 0.75, sz);
+      for (const sz of [-0.65, 0.65]) add(box(1.5, 0.1, 0.1), 'dark', 0, 1.45, sz);
+      add(box(0.7, 0.08, 1.4), 'wood', 0, 0.95, 0.05, g, -0.18, 0, 0);
+      for (const sx of [-0.35, 0.35]) add(box(0.06, 0.2, 1.4), 'wood', sx, 1.03, 0.05, g, -0.18, 0, 0);
+      for (let k = 0; k < 5; k++) add(box(0.66, 0.03, 0.04), 'dark', 0, 1.02 + (k - 2) * 0.05, 0.05 - (k - 2) * 0.27, g, -0.18, 0, 0);
+      const tray = sub(0, 1.25, 0.25); ud.tray = tray;
+      add(box(0.9, 0.05, 0.7), 'iron', 0, 0, 0, tray);
+      for (const sx of [-0.45, 0.45]) add(box(0.04, 0.14, 0.7), 'iron', sx, 0.06, 0, tray);
+      for (let k = 0; k < 6; k++) add(box(0.86, 0.015, 0.015), 'black', 0, 0.03, -0.3 + k * 0.12, tray);
+      add(box(0.6, 0.35, 0.4), 'wood', 0, 0.45, -0.6);
+      add(new THREE.DodecahedronGeometry(0.1, 0), 'gold', 0.1, 0.66, -0.6);
+      add(new THREE.DodecahedronGeometry(0.07, 0), 'gold', -0.1, 0.64, -0.55);
+      lamp(0.6, 1.55, -0.6);
+      break;
+    }
     case 'miner': {
       add(box(1.6, 0.3, 1.6), 'stone', 0, 0.15, 0);
       add(box(1.2, 1.0, 1.2), 'iron', 0, 0.8, 0.05);

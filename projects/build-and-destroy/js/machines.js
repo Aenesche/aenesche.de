@@ -264,6 +264,23 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
           ud.lamp?.material.emissive?.set(working ? 0x22cc55 : sp > 0 ? 0xcc8800 : 0x000000);
           break;
         }
+        case 'sieve': {
+          // Mit Kraft automatisch, sonst solange ein Spieler F hält
+          if (m.out && output(p, m.out)) m.out = null;
+          const rate = sp > 0 ? sp : operating === p ? 1 : 0;
+          const working = rate > 0 && !m.out;
+          if (working) {
+            m.t += dt * rate;
+            if (ud.tray) { ud.tray.position.x = Math.sin(t * 14 * rate) * 0.06; ud.tray.rotation.z = Math.sin(t * 7 * rate) * 0.05; }
+            if (m.t >= d.time) {
+              m.t = 0;
+              if (!output(p, 'gold')) m.out = 'gold';
+              audio.pickup();
+            }
+          }
+          ud.lamp?.material.emissive?.set(working ? 0xf2b84b : 0x000000);
+          break;
+        }
         case 'processor': {
           if (m.out && output(p, m.out)) m.out = null;
           // Rezept wählen (Kombinierer kann mehrere): das laufende behalten, sonst das erste, für das alles da ist
@@ -384,6 +401,9 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
         }
         return msg.join(', ') || `Braucht: ${d.recipes.map(r => Object.entries(r.in).map(([k, v]) => `${v} ${name(k)}`).join(' + ')).join(' oder ')}`;
       }
+      case 'sieve':
+        if (m.out) { give(m.out, 1, at); m.out = null; return 'Gold genommen'; }
+        return m.speed > 0 ? 'Siebt mit Kraft · gibt vorne aus' : 'F gedrückt halten = von Hand sieben (oder 3 Kraft über Wellen)';
       case 'miner':
         if (m.out) { const n = name(m.out); give(m.out, 1, at); m.out = null; return `${n} genommen`; }
         return 'Gibt vorne aus (Laufband, Kiste oder Boden)';
@@ -418,6 +438,7 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
       case 'gearbox': return `Getriebe ${ratioOf(p)}x (F ändern) · ${powerText(p)}`;
       case 'miner': return `${d.name} · ${p.node ? name(NODE_ITEM[p.node.type]) : '-'} · braucht ${d.stress} Kraft je Tempo · ${powerText(p)}`;
       case 'processor': return `${d.name} · drin: ${items(m.in) || 'nichts'}${m.out ? ` · fertig: ${name(m.out)}` : ''} · ${powerText(p)} · F = füllen/nehmen`;
+      case 'sieve': return `Goldsieb · ${Math.round(m.t / d.time * 100)} %${m.out ? ' · Gold liegt bereit (F)' : ''} · ${m.speed > 0 ? powerText(p) : 'F halten = sieben'}`;
       case 'belt': return `${d.name} · ${m.items.length} Teile${d.split ? ' · verteilt reihum vorne/links/rechts' : ''}`;
       case 'chest': return `Kiste · ${m.slots.filter(Boolean).length}/${m.slots.length} Slots belegt · F öffnen`;
       case 'weapon': return `${d.name} · ${items(m.ammo) || 'keine Munition'} · ${m.speed > 0 ? powerText(p) : 'F halten = bedienen'} · Ziel: ${m.mode === 'near' ? 'nächstes' : 'meiste HP'} (T)`;

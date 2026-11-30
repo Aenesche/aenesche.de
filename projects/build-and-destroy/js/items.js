@@ -90,6 +90,24 @@ const BUILDERS = {
     part(cyl(0.05, 0.05, 0.012, 3), 0xffb347, { y: 0.026, x: -0.1, ry: -Math.PI / 2 }),
     part(cyl(0.05, 0.05, 0.012, 3), 0xffb347, { y: 0.026, x: 0.1, ry: Math.PI / 2 }),
   ],
+  gold: () => [
+    part(jitter(new THREE.DodecahedronGeometry(0.1, 0), 0.5), 0xf2b84b, { s: [1.2, 0.8, 1] }),
+    part(jitter(new THREE.DodecahedronGeometry(0.06, 0), 0.5), 0xffd27a, { x: 0.09, y: 0.02, z: 0.03 }),
+  ],
+  sieve: () => [
+    part(box(0.3, 0.04, 0.3), 0x6b4a2e, { y: -0.12 }),
+    ...[-0.12, 0.12].map(x => part(box(0.03, 0.26, 0.03), 0x6b4a2e, { x, y: 0.02, z: 0.1 })),
+    part(box(0.22, 0.02, 0.3), 0xa8743f, { y: 0.02, rx: -0.2 }),
+    part(box(0.24, 0.02, 0.18), 0x8d97a2, { y: 0.12, z: 0.05 }),
+    part(new THREE.DodecahedronGeometry(0.04, 0), 0xf2b84b, { y: -0.06, z: -0.1 }),
+  ],
+  def_palisade: () => [
+    ...[-0.12, -0.04, 0.04, 0.12].map((x, i) => part(cyl(0.035, 0.04, 0.32 - (i % 2) * 0.04, 6), 0xa8743f, { x, y: 0 })),
+    ...[-0.12, -0.04, 0.04, 0.12].map((x, i) => part(cyl(0, 0.035, 0.07, 6), 0x7a5232, { x, y: 0.19 - (i % 2) * 0.02 })),
+    part(box(0.3, 0.03, 0.03), 0x6b4a2e, { y: -0.05, z: 0.04 }),
+  ],
+  def_stone: () => [part(box(0.34, 0.22, 0.12), 0x9a958c), ...[-0.06, 0.06].map(y => part(box(0.36, 0.01, 0.13), 0x6f6a62, { y }))],
+  def_iron: () => [part(box(0.32, 0.26, 0.03), 0x8d97a2), ...[-0.1, 0, 0.1].map(y => part(box(0.33, 0.03, 0.045), 0x6b737c, { y })), part(cyl(0.012, 0.012, 0.05, 6), 0xb9c2cb, { x: 0.12, y: 0.1, rx: Math.PI / 2 })],
   // Bausätze als Mini-Modelle (ca. 40 cm)
   shaft: () => [part(cyl(0.035, 0.035, 0.44, 8), 0xa8743f, { rx: Math.PI / 2 }), part(box(0.1, 0.12, 0.06), 0x8d97a2, { z: 0.16 }), part(box(0.1, 0.12, 0.06), 0x8d97a2, { z: -0.16 })],
   gearbox: () => [part(box(0.3, 0.26, 0.3), 0x51555c), part(cyl(0.09, 0.09, 0.03, 12), 0xf2b84b, { z: 0.16, rx: Math.PI / 2, x: -0.04 }), part(cyl(0.06, 0.06, 0.03, 10), 0xf2b84b, { z: 0.16, rx: Math.PI / 2, x: 0.08, y: -0.05 })],

@@ -102,7 +102,8 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .islot .c { position: absolute; bottom: 3px; right: 6px; font: 700 13px 'Space Mono', monospace; color: var(--ink); text-shadow: 0 1px 2px #000; }
 .islot .nm { position: absolute; left: 4px; right: 4px; bottom: 3px; font-size: 10px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .islot:has(.c) .nm { right: 28px; }
-.inv-craft { display: grid; gap: 6px; }
+.inv-craft { display: grid; gap: 6px; align-content: start; }
+.inv-craft h3 + .craft-item { margin-top: 0; } .inv-craft .craft-item + h3 { margin-top: 10px; }
 .craft-item { display: grid; grid-template-columns: 36px 1fr; grid-template-rows: auto auto; gap: 0 10px; align-items: center; text-align: left; background: #1f2329; color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; min-height: 48px; font-size: 14px; }
 .craft-item img { grid-row: 1 / span 2; width: 36px; height: 36px; }
 .craft-item .n { font-weight: 600; }

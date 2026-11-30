@@ -1,5 +1,6 @@
 import * as THREE from './three.js';
-import { MAP, PIECES, DUMMY_BASE, pieceById, machineById, SHOP, CRAFT, CHEAT, ITEMS, START_KITS, defaultSettings } from './data.js';
+import { mergeGeometries } from './three.js';
+import { MAP, PIECES, DUMMY_BASE, pieceById, machineById, SHOP, CRAFT, CHEAT, ITEMS, START_KITS, defaultSettings, DEFENSES, DEFENSE_SCALE, SELL } from './data.js';
 import { runMenu, settingsText } from './lobby.js';
 import { createOnline } from './online.js';
 import { getIcons } from './icons.js';
@@ -57,6 +58,23 @@ combat.onExplosion = (at, spec) => {
   ps.vel.x += dir.x * k; ps.vel.z += dir.z * k; ps.vel.y = Math.max(ps.vel.y, k * 0.6); ps.onGround = false;
 };
 
+// Erlaubter Bereich fürs Kerngebäude: gestrichelte Linie auf dem Boden (nur in der Vorbereitung)
+const coreZoneMesh = (() => {
+  const Z = MAP.coreZone, parts = [];
+  const edge = (x0, z0, x1, z1) => {
+    const len = Math.hypot(x1 - x0, z1 - z0), n = Math.round(len / 1.2);
+    for (let i = 0; i < n; i++) {
+      const k = (i + 0.5) / n, x = x0 + (x1 - x0) * k, z = z0 + (z1 - z0) * k;
+      const g = new THREE.PlaneGeometry(0.7, 0.16); g.rotateX(-Math.PI / 2); g.rotateY(Math.atan2(x1 - x0, z1 - z0) + Math.PI / 2);
+      g.translate(x, world.ground(x, z) + 0.06, z); parts.push(g);
+    }
+  };
+  edge(-Z.x, Z.zMin, Z.x, Z.zMin); edge(Z.x, Z.zMin, Z.x, Z.zMax); edge(Z.x, Z.zMax, -Z.x, Z.zMax); edge(-Z.x, Z.zMax, -Z.x, Z.zMin);
+  const m = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.75, depthWrite: false }));
+  m.visible = false; scene.add(m);
+  return m;
+})();
+
 // Dummy-Basis des Gegners für den Solo-Test (gespiegelt auf z < 0)
 function buildDummy() {
   for (const e of DUMMY_BASE) {
@@ -74,22 +92,41 @@ const game = { started: false, mode: 'solo', settings: S0, phase: 'prep', time: 
 let online = null;
 const icons = getIcons();
 const cst = combat.state;
-const MAT_NAMES = { wood: 'Holz', stone: 'Stein', iron: 'Eisen', sulfur: 'Schwefel' };
+const MAT_NAMES = { wood: 'Holz', stone: 'Stein', iron: 'Eisen', sulfur: 'Schwefel', coins: 'Münzen' };
 const fmtCost = c => Object.entries(c).map(([k, v]) => `${v} ${MAT_NAMES[k] || ITEMS[k].name}`).join(', ');
-const missing = c => Object.entries(c).filter(([k, v]) => inv.count(k) < v).map(([k, v]) => `${v - inv.count(k)} ${MAT_NAMES[k] || ITEMS[k].name}`).join(', ');
-// Hält der Spieler einen Bausatz (Maschine), wird gebaut statt geworfen/abgebaut
-const placeDef = () => (game.phase === 'battle' && !game.ui ? machineById[ITEMS[inv.held]?.place] || null : null);
+const have = k => (k === 'coins' ? cst.coins : inv.count(k));
+const missing = c => Object.entries(c).filter(([k, v]) => have(k) < v).map(([k, v]) => `${v - have(k)} ${MAT_NAMES[k] || ITEMS[k].name}`).join(', ');
+// Hält der Spieler einen Bausatz (Maschine oder Abwehr-Bau), wird gebaut statt geworfen/abgebaut
+const placeDef = () => (game.phase === 'battle' && !game.ui ? machineById[ITEMS[inv.held]?.place] || pieceById[ITEMS[inv.held]?.place] || null : null);
+
+// Abwehr-Bauten: jedes, das schon steht oder bereitliegt (Inventar, Kisten, Boden), macht das nächste teurer
+const DEF_IDS = new Set(DEFENSES.map(d => d.id));
+function defenseCount() {
+  let n = pieces.list.filter(p => p.owner === 'me' && p.def.defense).length;
+  for (const id of DEF_IDS) n += inv.count(id);
+  for (const p of pieces.list) if (p.owner === 'me' && p.def.kind === 'chest') for (const sl of machines.state(p).slots) if (sl && DEF_IDS.has(sl.type)) n += sl.count;
+  for (const d of drops.list) if (DEF_IDS.has(d.type)) n += d.count;
+  return n;
+}
+const scaleCost = (cost, n) => Object.fromEntries(Object.entries(cost).map(([k, v]) => [k, Math.ceil(v * (1 + DEFENSE_SCALE * n))]));
+const craftList = () => {
+  const n = defenseCount();
+  return CRAFT.map(r => {
+    const cost = r.defense ? scaleCost(r.cost, n) : r.cost;
+    return { ...r, cost, afford: !missing(cost), locked: !!r.plan && !game.plans.has(r.plan) };
+  }).sort((a, b) => a.locked - b.locked);
+};
 const palettes = {};
 const paletteFor = def => (palettes[def.id] ??= [def]);
 const feetDrop = () => player.state.pos.clone().setY(player.state.pos.y + 0.8);
 
-function autoPlace(def, x, z) {
+function autoPlace(def, x, z, ok = () => true) {
   const pp = player.state.pos;
   for (let r = 0; r < 25; r++) {
     const px = x + ((r % 5) - 2) * 3, pz = z - Math.floor(r / 5) * 3;
     if (Math.hypot(px - pp.x, pz - pp.z) < 4) continue;          // nicht direkt vor die Nase
     const b = new THREE.Box3(new THREE.Vector3(px - def.size[0] / 2, 0.1, pz - def.size[2] / 2), new THREE.Vector3(px + def.size[0] / 2, def.size[1], pz + def.size[2] / 2));
-    if (!pieces.list.some(p => p.box.intersectsBox(b)) && !world.colliders.some(c => b.intersectsBox(c)) && !player.playerBox().intersectsBox(b)) return pieces.add(def, px, world.ground(px, pz) - 0.02, pz, 0, 'me');
+    if (!pieces.list.some(p => p.box.intersectsBox(b)) && !world.colliders.some(c => b.intersectsBox(c)) && !player.playerBox().intersectsBox(b) && ok(b)) return pieces.add(def, px, world.ground(px, pz) - 0.02, pz, 0, 'me');
   }
   return pieces.add(def, x, world.ground(x, z) - 0.02, z, 0, 'me');
 }
@@ -98,7 +135,7 @@ function startBattle(auto) {
   if (game.phase !== 'prep') return;
   if (!pieces.core('me')) {
     if (!auto) return hud.toast('Platziere zuerst dein Kerngebäude (Taste K)');
-    autoPlace(pieceById.core, 0, 34);
+    autoPlace(pieceById.core, 0, 26, builder.inCoreZone);
     hud.toast('Zeit um - Kerngebäude wurde automatisch gesetzt');
   }
   if (!pieces.list.some(p => p.owner === 'me' && p.def.id === 'shop')) autoPlace(pieceById.shop, 6, 40);
@@ -158,7 +195,16 @@ function renderShop() {
     }
     body.append(sec);
   }
-  const tip = el('div', 'shop-inv', 'Waffen und Munition baust du selbst aus Material im Inventar (E).');
+  const sell = el('section'); sell.append(el('h3', null, 'Verkaufen'));
+  for (const [type, price] of Object.entries(SELL)) {
+    const n = inv.count(type);
+    const b = el('button', 'shop-item'); b.type = 'button'; b.disabled = n === 0;
+    b.append(el('span', 'n', `${ITEMS[type].name} verkaufen`), el('span', 'i', `${n} im Inventar · ${price} Münzen pro Stück`), el('span', 'p', n ? `+${n * price}` : '-'));
+    b.addEventListener('click', () => { const k = inv.take(type, n); if (!k) return; cst.coins += k * price; audio.buy(); hud.toast(`${k} ${ITEMS[type].name} verkauft, +${k * price} Münzen`); renderShop(); });
+    sell.append(b);
+  }
+  body.append(sell);
+  const tip = el('div', 'shop-inv', 'Waffen, Munition und Abwehr-Bauten (Rüstung) baust du selbst im Inventar (E).');
   shopEl.replaceChildren(head, body, tip);
 }
 
@@ -166,7 +212,7 @@ function renderShop() {
 const invEl = hud.el('invui');
 const invUI = createInventoryUI({
   root: invEl, inv, icons, fmtCost,
-  recipes: () => CRAFT.map(r => ({ ...r, locked: !!r.plan && !game.plans.has(r.plan) })).sort((a, b) => a.locked - b.locked),
+  recipes: craftList,
   onCraft: craft,
   onDropOut: st => { const dir = new THREE.Vector3(); camera.getWorldDirection(dir); drops.spawn(st.type, st.count, camera.position.clone().addScaledVector(dir, 0.8), dir.multiplyScalar(2.5).setY(1.5), 1.5); audio.remove(); },
   onChange: () => audio.select(),
@@ -203,7 +249,8 @@ function craft(it) {
   if (it.plan && !game.plans.has(it.plan)) { audio.error(); return hud.toast('Bauplan fehlt - im Shop kaufen'); }
   const miss = missing(it.cost);
   if (miss) { audio.error(); return hud.toast(`Es fehlt: ${miss}`); }
-  inv.pay(it.cost);
+  const { coins = 0, ...mats } = it.cost;
+  inv.pay(mats); cst.coins -= coins;
   combat.give(it.give.item, it.give.count, feetDrop());
   audio.craft(); hud.toast(`${it.name} hergestellt`);
 }
@@ -369,7 +416,10 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyR' && placeDef()) { builder.rotate(e.shiftKey ? -1 : 1); audio.rotate(); }
   if (e.code === 'KeyX') {
     // Eigene Maschine wieder einpacken (Inhalt fällt heraus)
-    const p = builder.removeLooked(camera, q => q.def.machine);
+    const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+    const hurt = builder.pickPiece(camera.position, dir, MAP.buildReach, q => q.owner === 'me' && q.def.defense && q.hp < q.maxHp);
+    if (hurt) return hud.toast(`${hurt.piece.def.name} ist beschädigt und lässt sich nicht mehr einpacken`);
+    const p = builder.removeLooked(camera, q => q.def.machine || q.def.defense);
     if (p) {
       const at = p.box.getCenter(new THREE.Vector3());
       combat.give(p.def.id, 1, at);
@@ -417,14 +467,14 @@ function updateHud() {
     hud.hotbar(PIECES.map(p => ({ key: p.label, name: p.name, sub: p.unique && pieces.list.some(q => q.owner === 'me' && q.def === p) ? 'steht' : p.price ? `${p.price}` : 'gratis', disabled: p.price > game.startCoins || (!!p.unique && pieces.list.some(q => q.owner === 'me' && q.def === p)) })), builder.state.index);
     const def = builder.def, s = builder.state;
     hud.set('target', s.place ? (s.valid ? `${def.name} · ${def.price} Coins · ${def.hp ?? def.price} HP · ${s.curRot ?? s.rot}°` : s.reason) : (s.reason || ''));
-    hud.set('hint', `Linksklick platzieren · R drehen · X abreißen · Boden an Wand zielen = 1. Etage · L = Shop · ${online ? 'Enter: bereit (Kampf startet, wenn beide bereit sind)' : 'Enter: Kampf starten'}`);
+    hud.set('hint', `Linksklick platzieren · R drehen · X abreißen · Boden an Wand zielen = 1. Etage · K = Kern (nur im gelb markierten Bereich) · L = Shop · ${online ? 'Enter: bereit (Kampf startet, wenn beide bereit sind)' : 'Enter: Kampf starten'}`);
   } else {
     hud.hotbar(inv.slots.slice(0, inv.hotbar).map((s, i) => ({ key: String(i + 1), name: s ? ITEMS[s.type].name : 'leer', sub: s ? (ITEMS[s.type].max > 1 ? `${s.count}` : ' ') : ' ', icon: s ? icons[s.type] : null, disabled: !s })), inv.sel);
     const held = inv.held, pd = placeDef();
     if (pd) {
       const s = builder.state;
       hud.set('target', s.place ? (s.valid ? `${pd.name} bauen · ${s.curRot ?? s.rot}°${mechPreview ? ' · ' + mechPreview.text : ''}` : s.reason) : (s.reason || ''));
-      hud.set('inv', `${pd.name} · Linksklick bauen · R drehen${pd.mech === 'consumer' ? ` · braucht ${pd.stress} Kraft (über Wellen von Wind-/Wasserrad)` : pd.mech === 'source' ? ` · liefert ${pd.capacity} Kraft` : ''}`);
+      hud.set('inv', `${pd.name} · Linksklick bauen · R drehen${pd.defense ? ` · ${pd.hp} HP, zählt nicht zur HP-Wertung` : ''}${pd.mech === 'consumer' ? ` · braucht ${pd.stress} Kraft (über Wellen von Wind-/Wasserrad)` : pd.mech === 'source' ? ` · liefert ${pd.capacity} Kraft` : ''}`);
     } else hud.set('inv', held === 'crossbow' ? `Armbrust · ${inv.count('bolt')} Bolzen` : held ? `${ITEMS[held].name}${ITEMS[held].throw ? ' · halten = weiter werfen' : ITEMS[held].tool ? ' · Linksklick halten = abbauen' : ''} · Q wegwerfen` : 'Hand · Linksklick halten = abbauen');
     hud.set('hint', `1-5 Hotbar · E Inventar + Herstellen · Q wegwerfen · F benutzen (Getriebe, Maschine, Kiste, Shop) · F halten = Waffe bedienen · X einpacken · T Ziel${online ? '' : ' · G Test-Geld'}`);
   }
@@ -472,7 +522,7 @@ function operatedCatapult() {
   let best = null, bd = Infinity;
   const pp = player.state.pos;
   for (const p of pieces.list) {
-    if (p.owner !== 'me' || p.def.kind !== 'weapon') continue;
+    if (p.owner !== 'me' || !(p.def.kind === 'weapon' || (p.def.kind === 'sieve' && machines.state(p).speed === 0))) continue;
     const c = p.box.getCenter(new THREE.Vector3()), d = Math.hypot(c.x - pp.x, c.z - pp.z);
     if (d < p.def.operateDist && d < bd) { bd = d; best = p; }
   }
@@ -540,6 +590,7 @@ function loop() {
   const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
   const battle = game.phase === 'battle';
   if (simulating()) simulate(dt, t);
+  coreZoneMesh.visible = game.started && game.phase === 'prep';
   online?.update(dt, camera);
   const ps = player.state;
   hand.update(dt, camera, {

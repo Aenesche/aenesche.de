@@ -47,12 +47,13 @@ export function createInventoryUI({ root, inv, icons, recipes, onCraft, onDropOu
 
     if (mode === 'inv') {
       const right = el('div', 'inv-craft');
-      right.append(el('h3', null, 'Herstellen'));
+      let group = null;
       for (const r of recipes()) {
+        if (r.group !== group) { group = r.group; right.append(el('h3', null, group ? `Herstellen · ${group}` : 'Herstellen')); }
         const b = el('button', 'craft-item' + (r.locked ? ' locked' : '')); b.type = 'button';
-        b.disabled = r.locked || !inv.has(r.cost);
+        b.disabled = r.locked || !(r.afford ?? inv.has(r.cost));
         if (icons[r.give.item]) { const img = el('img'); img.src = icons[r.give.item]; img.alt = ''; b.append(img); }
-        b.append(el('span', 'n', r.name), el('span', 'p', r.locked ? 'gesperrt' : fmtCost(r.cost)));
+        b.append(el('span', 'n', r.info ? `${r.name} · ${r.info}` : r.name), el('span', 'p', r.locked ? 'gesperrt' : fmtCost(r.cost)));
         b.addEventListener('click', () => { onCraft(r); render(); });
         right.append(b);
       }

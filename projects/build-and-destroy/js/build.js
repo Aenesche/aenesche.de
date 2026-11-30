@@ -99,6 +99,9 @@ export function createBuilder(scene, pieces, world) {
     return best;
   }
 
+  const Z = MAP.coreZone;
+  const inCoreZone = b => b.min.x >= -Z.x && b.max.x <= Z.x && b.min.z >= Z.zMin && b.max.z <= Z.zMax;
+
   // afford(def) -> '' wenn bezahlbar, sonst der Grund
   function update(camera, afford, playerBox, active) {
     const def = st.palette[st.index];
@@ -194,6 +197,7 @@ export function createBuilder(scene, pieces, world) {
     else if (b.max.y > 16) reason = 'Zu hoch';
     else if (def.unique && pieces.list.some(p => p.owner === 'me' && p.def === def)) reason = `${def.name} steht schon`;
     else if (def.inRiver && Math.abs(z - MAP.riverZ) > 1.4) reason = 'Nur im Fluss';
+    else if (def.shape === 'core' && !inCoreZone(b)) reason = 'Kerngebäude nur im markierten Bereich (nicht am Rand, nicht ganz hinten)';
     else if (def.nodeDist && !node) reason = def.id === 'lumberjack' ? 'Nur direkt neben einem Baum' : 'Nur direkt neben Fels, Erz oder Schwefel';
     else if (afford(def)) reason = afford(def);
     else {
@@ -232,7 +236,7 @@ export function createBuilder(scene, pieces, world) {
   }
 
   return {
-    state: st, update, place, removeLooked, pickPiece, hideAll,
+    state: st, update, place, removeLooked, pickPiece, hideAll, inCoreZone,
     select(i) { st.index = (i + st.palette.length) % st.palette.length; },
     setPalette(list) { if (st.palette !== list) { st.palette = list; st.index = 0; } },
     get def() { return st.palette[st.index]; },

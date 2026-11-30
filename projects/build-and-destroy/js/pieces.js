@@ -135,6 +135,21 @@ function ladderGeo(def) {
   return mergeGeometries(parts);
 }
 
+function palisadeGeo(def) {
+  const [w, h, t] = def.size, parts = [], n = 7, r = w / n / 2;
+  for (let i = 0; i < n; i++) {
+    const x = -w / 2 + r * (2 * i + 1), lh = h - 0.35 - R() * 0.25;
+    parts.push(part(new THREE.CylinderGeometry(r * 0.92, r, lh, 7), x, lh / 2, (R() - 0.5) * 0.04, vary(), R() * 6));
+    parts.push(part(new THREE.ConeGeometry(r * 0.92, 0.38, 7), x, lh + 0.19, 0, vary(0.75, 0.9)));
+  }
+  for (const y of [0.55, h - 0.9]) parts.push(part(box(w * 0.98, 0.14, 0.1), 0, y, t / 2 - 0.05, 0.7));
+  for (const sx of [-0.6, 0.6]) {
+    const g = box(0.12, 1.3, 0.12); g.rotateX(-0.3);
+    parts.push(part(g, sx, 0.62, t / 2 - 0.02, 0.68));
+  }
+  return mergeGeometries(parts);
+}
+
 function coreBaseGeo() {
   const parts = [];
   parts.push(part(new THREE.CylinderGeometry(1.9, 2.0, 0.5, 10), 0, 0.25, 0, 0.9));
@@ -149,7 +164,7 @@ function coreBaseGeo() {
 const geoCache = new Map();
 export function pieceGeometry(def) {
   if (!geoCache.has(def.id)) {
-    const f = { wall: wallGeo, floor: floorGeo, pillar: pillarGeo, roof: roofGeo, block: blockGeo, stairs: stairsGeo, ladder: ladderGeo, core: coreBaseGeo }[def.shape];
+    const f = { palisade: palisadeGeo, wall: wallGeo, floor: floorGeo, pillar: pillarGeo, roof: roofGeo, block: blockGeo, stairs: stairsGeo, ladder: ladderGeo, core: coreBaseGeo }[def.shape];
     geoCache.set(def.id, f(def));
   }
   return geoCache.get(def.id);
