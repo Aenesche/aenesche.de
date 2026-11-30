@@ -1,5 +1,5 @@
 import * as THREE from './three.js';
-import { MAP, BUILD, PIECES } from './data.js';
+import { MAP, BUILD, PIECES, MECH } from './data.js';
 import { createVisual, pieceBox } from './pieces.js';
 
 // Bauen in der Vorbereitungsphase: Vorschau, Einrasten, Platzieren, Abreißen
@@ -37,6 +37,30 @@ export function createBuilder(scene, pieces, world) {
       prev = d;
     }
     return Infinity;
+  }
+
+  // Maschinen rasten bündig an nahe eigene Maschinen (damit Wellen & Co. sicher Kontakt haben)
+  const magBox = new THREE.Box3(), magC = new THREE.Vector3();
+  function magnet(def, x, y, z, rot) {
+    const b = pieceBox(def, x, y, z, rot, magBox), S = MECH.snapDist;
+    let best = null;
+    for (const q of pieces.list) {
+      if (q.owner !== 'me' || !q.def.machine) continue;
+      const qb = q.box;
+      if (b.min.y >= qb.max.y - 0.05 || b.max.y <= qb.min.y + 0.05) continue;
+      const ovZ = b.min.z < qb.max.z - 0.05 && b.max.z > qb.min.z + 0.05;
+      const ovX = b.min.x < qb.max.x - 0.05 && b.max.x > qb.min.x + 0.05;
+      const cand = [];
+      if (ovZ) cand.push({ axis: 'x', d: qb.max.x - b.min.x }, { axis: 'x', d: qb.min.x - b.max.x });
+      if (ovX) cand.push({ axis: 'z', d: qb.max.z - b.min.z }, { axis: 'z', d: qb.min.z - b.max.z });
+      for (const c of cand) if (Math.abs(c.d) <= S && (!best || Math.abs(c.d) < Math.abs(best.d))) best = { ...c, q };
+    }
+    if (!best) return null;
+    const out = { x, z }; out[best.axis] += best.d;
+    const other = best.axis === 'x' ? 'z' : 'x';
+    best.q.box.getCenter(magC);
+    if (Math.abs(out[other] - magC[other]) < 0.4) out[other] = magC[other];   // mittig ausrichten, wenn fast mittig
+    return out;
   }
 
   function boxNormal(b, pt) {
@@ -125,6 +149,7 @@ export function createBuilder(scene, pieces, world) {
       }
     } else if (gd < Infinity) {
       x = snap(origin.x + dir.x * gd); z = snap(origin.z + dir.z * gd);
+      if (def.machine) { const m = magnet(def, origin.x + dir.x * gd, 0, origin.z + dir.z * gd, rot); if (m) { x = m.x; z = m.z; } }
       y = world.ground(x, z) - 0.02;
     } else { st.valid = false; st.reason = 'Zu weit weg'; return; }
     st.curRot = rot;

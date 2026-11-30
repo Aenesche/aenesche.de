@@ -1,12 +1,13 @@
 import * as THREE from './three.js';
 import { THROW, MECH, NODE_ITEM, ITEMS } from './data.js';
+import { fillSlots, slotRoom, takeFirst } from './inventory.js';
 
 // Laufzeit der Spielbauten: Mechanik-Netze, Förderbänder, Miner, Verarbeitung, Kisten, Waffen
 export function createMachines(scene, world, pieces, combat, audio, drops, renderer) {
   const _c = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
   const tmpBox = new THREE.Box3();
 
-  const state = p => (p.m ??= { t: 0, speed: 0, anim: 0, items: [], in: {}, out: null, ammo: {}, store: {}, mode: 'near', reload: 1, target: null, retarget: 0, yaw: null, ratioI: 1, net: null, spin: 0 });
+  const state = p => (p.m ??= { slots: p.def.slots ? Array(p.def.slots).fill(null) : null, t: 0, speed: 0, anim: 0, items: [], in: {}, out: null, ammo: {}, store: {}, mode: 'near', reload: 1, target: null, retarget: 0, yaw: null, ratioI: 1, net: null, spin: 0 });
   const center = (p, out = _c) => p.box.getCenter(out);
   const fwd = (p, out = _f) => { const r = p.rot * Math.PI / 180; return out.set(-Math.sin(r), 0, -Math.cos(r)); };
   const mine = () => pieces.list.filter(p => p.owner === 'me' && p.def.machine);
@@ -66,6 +67,38 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
     }
   }
 
+  // Alle Teile im selben Netz wie p (zum Hervorheben)
+  function networkOf(p) {
+    if (graphVersion !== pieces.version) rebuildGraph();
+    if (!adj.has(p)) return [];
+    const seen = new Set([p]), stack = [p];
+    while (stack.length) {
+      const u = stack.pop();
+      for (const v of adj.get(u)) if (!seen.has(v) && (transmits(u) || transmits(v))) { seen.add(v); stack.push(v); }
+    }
+    return [...seen];
+  }
+  // Vorschau beim Bauen: womit würde das neue Teil verbunden, wie sähe das Netz danach aus?
+  const NAMES_SHORT = p => p.def.name;
+  function preview(def, box) {
+    if (!def.mech) return null;
+    if (graphVersion !== pieces.version) rebuildGraph();
+    tmpBox.copy(box).expandByScalar(MECH.connectDist);
+    const links = [...adj.keys()].filter(q => tmpBox.intersectsBox(q.box) && !(def.mech === 'consumer' && q.def.mech === 'consumer'));
+    if (!links.length) return { links, ok: false, text: def.mech === 'consumer' ? 'keine Verbindung - an Welle, Getriebe oder Kraftquelle stellen' : 'noch keine Verbindung' };
+    const nets = new Set(links.map(q => state(q).net).filter(Boolean));
+    let cap = 0, dem = 0;
+    for (const n of nets) { cap += n.capacity; dem += n.demand; }
+    if (def.mech === 'source') cap += def.capacity;
+    if (def.mech === 'consumer') {
+      const sp = Math.max(...links.map(q => (q.def.mech === 'gearbox' ? (state(q).speed || 1) * ratioOf(q) : state(q).speed || 1)));
+      dem += def.stress * sp;
+    }
+    const names = [...new Set(links.map(NAMES_SHORT))].join(', ');
+    const over = dem > cap + 1e-6;
+    return { links, ok: !over && cap > 0, text: `verbindet mit ${names} · Netz danach ${fmt(dem)}/${fmt(cap)} Kraft${over ? ' - ÜBERLAST' : cap === 0 ? ' - noch keine Kraftquelle' : ''}` };
+  }
+
   // ---------- Items weitergeben ----------
   function frontTarget(p) {
     center(p, _p); fwd(p);
@@ -76,11 +109,20 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
     }
     return null;
   }
+  function backTarget(p) {
+    center(p, _p); fwd(p);
+    _p.addScaledVector(_f, -(p.def.size[2] / 2 + 0.3)); _p.y = p.box.min.y + 0.2;
+    for (const q of pieces.list) {
+      if (q === p || q.owner !== 'me' || q.def.kind !== 'chest') continue;
+      if (tmpBox.copy(q.box).expandByScalar(0.3).containsPoint(_p)) return q;
+    }
+    return null;
+  }
   function accepts(q, type) {
     const m = state(q), d = q.def;
     switch (d.kind) {
       case 'belt': return m.items.length < 2 && (!m.items.length || m.items[m.items.length - 1].t > 0.5);
-      case 'chest': return sum(m.store) < d.cap;
+      case 'chest': return slotRoom(m.slots, type) > 0;
       case 'processor': return type in d.recipe.in && (m.in[type] || 0) < d.cap;
       case 'weapon': return type in d.ammo && sum(m.ammo) < d.ammoCap;
     }
@@ -89,7 +131,7 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
   function insert(q, type) {
     const m = state(q), d = q.def;
     if (d.kind === 'belt') m.items.push({ type, t: 0 });
-    else if (d.kind === 'chest') m.store[type] = (m.store[type] || 0) + 1;
+    else if (d.kind === 'chest') fillSlots(m.slots, type, 1);
     else if (d.kind === 'processor') m.in[type] = (m.in[type] || 0) + 1;
     else if (d.kind === 'weapon') m.ammo[type] = (m.ammo[type] || 0) + 1;
   }
@@ -225,6 +267,13 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
         }
         case 'belt': {
           const its = m.items;
+          // Steht hinter dem Band eine Kiste, holt es Items heraus
+          m.pullT = (m.pullT || 0) - dt;
+          if (m.pullT <= 0 && accepts(p, null)) {
+            m.pullT = 0.6;
+            const back = backTarget(p);
+            if (back && back.def.kind === 'chest') { const type = takeFirst(state(back).slots); if (type) insert(p, type); }
+          }
           for (let i = 0; i < its.length; i++) its[i].t = Math.min(its[i].t + d.speed * dt, i === 0 ? 1 : its[i - 1].t - 0.5);
           if (its.length && its[0].t >= 1 && output(p, its[0].type)) its.shift();   // weitergeben oder vorne herunterfallen
           break;
@@ -297,22 +346,7 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
         }
         return got.length ? `Geladen: ${got.join(', ')}` : (room <= 0 ? `${d.name} ist voll` : `Munition: ${Object.keys(d.ammo).map(name).join(', ')}`);
       }
-      case 'chest': {
-        if (shift) {
-          const held = inv.held; if (!held) return 'Nimm das Item in die Hand, das rein soll';
-          const n = inv.take(held, Math.min(inv.count(held), d.cap - sum(m.store)));
-          m.store[held] = (m.store[held] || 0) + n;
-          return n ? `${n} ${name(held)} eingelagert` : 'Kiste ist voll';
-        }
-        const got = [];
-        for (const [k, v] of Object.entries(m.store)) {
-          if (!v) continue;
-          const left = inv.add(k, v);
-          if (left < v) got.push(`${v - left} ${name(k)}`);
-          m.store[k] = left;
-        }
-        return got.length ? `Genommen: ${got.join(', ')}` : (sum(m.store) ? 'Inventar voll' : 'Kiste ist leer');
-      }
+      case 'chest': return { openChest: m.slots };
     }
     return null;
   }
@@ -337,7 +371,7 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
       case 'miner': return `${d.name} · ${p.node ? name(NODE_ITEM[p.node.type]) : '-'} · braucht ${d.stress} Kraft je Tempo · ${powerText(p)}`;
       case 'processor': return `${d.name} · drin: ${items(m.in) || 'nichts'}${m.out ? ` · fertig: ${name(m.out)}` : ''} · ${powerText(p)} · F = füllen/nehmen`;
       case 'belt': return `Laufband · ${m.items.length} Teile`;
-      case 'chest': return `Kiste · ${items(m.store) || 'leer'} · F nehmen, Shift+F einlagern`;
+      case 'chest': return `Kiste · ${m.slots.filter(Boolean).length}/${m.slots.length} Slots belegt · F öffnen`;
       case 'weapon': return `${d.name} · ${items(m.ammo) || 'keine Munition'} · ${m.speed > 0 ? powerText(p) : 'F halten = bedienen'} · Ziel: ${m.mode === 'near' ? 'nächstes' : 'meiste HP'} (T)`;
     }
     return d.name;
@@ -347,11 +381,12 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
   function contents(p) {
     const m = state(p), out = {};
     const addAll = o => { for (const [k, v] of Object.entries(o)) if (v > 0) out[k] = (out[k] || 0) + v; };
-    addAll(m.ammo); addAll(m.in); addAll(m.store);
+    addAll(m.ammo); addAll(m.in);
+    if (m.slots) for (const sl of m.slots) if (sl) out[sl.type] = (out[sl.type] || 0) + sl.count;
     if (m.out) out[m.out] = (out[m.out] || 0) + 1;
     for (const it of m.items) out[it.type] = (out[it.type] || 0) + 1;
     return out;
   }
 
-  return { update, draw, interact, toggleMode, status, state, contents };
+  return { update, draw, interact, toggleMode, status, state, contents, networkOf, preview };
 }

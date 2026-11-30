@@ -166,7 +166,8 @@ export const toolFor = type => (type === 'wood' ? 'axe' : 'pick');
 // Braucht ein Netz mehr Kraft als da ist, bleibt das ganze Netz stehen.
 export const MECH = {
   gearRatios: [0.5, 1, 1.5, 2, 3],
-  connectDist: 0.12,        // so dicht müssen Teile beieinander sein, damit sie verbunden sind
+  connectDist: 0.2,         // so dicht müssen Teile beieinander sein, damit sie verbunden sind
+  snapDist: 0.6,            // beim Bauen rasten Maschinen bündig an Nachbarteile, wenn sie so nah sind
 };
 
 // ---------- Spielbauten ----------
@@ -188,7 +189,7 @@ export const MACHINES = [
   { id: 'combiner',   name: 'Kombinierer', kind: 'processor', mech: 'consumer', stress: 3, material: 'iron',  shape: 'combiner',  size: [1.6, 1.8, 1.6], hp: 80, recipe: { in: { ball: 1, tnt: 1 }, out: 'bomb', time: 3 }, cap: 8 },
   // Transport & Lager (Laufbänder laufen ohne Kraft)
   { id: 'belt',       name: 'Laufband',    kind: 'belt',  material: 'iron', shape: 'belt',  size: [1, 0.3, 1],     hp: 20, speed: 1.3 },
-  { id: 'chest',      name: 'Kiste',       kind: 'chest', material: 'wood', shape: 'chest', size: [1, 0.9, 1],     hp: 40, cap: 160 },
+  { id: 'chest',      name: 'Kiste',       kind: 'chest', material: 'wood', shape: 'chest', size: [1, 0.9, 1],     hp: 40, slots: 20 },
   // Waffen: laufen mit Kraft oder solange ein Spieler F hält
   { id: 'catapult',   name: 'Katapult',    kind: 'weapon', mech: 'consumer', stress: 4, material: 'wood', shape: 'catapult',  size: [2.4, 2.4, 2.4], hp: 120,
     range: [25, 100], reload: 4, aim: 'arc', angleDeg: 50, ammoCap: 20, operateDist: 3.2, launchY: 2.8,
@@ -203,45 +204,32 @@ export const MACHINES = [
 for (const m of MACHINES) m.machine = true;
 export const machineById = Object.fromEntries(MACHINES.map(m => [m.id, m]));
 
-// Shop (Gebäude, mit F öffnen): Kaufen mit Münzen. Baupläne schalten Rezepte im Inventar frei. (Preise sind Platzhalter)
+// Shop (Gebäude, mit F öffnen): Werkzeuge und Maschinen kaufen mit Münzen (Preise sind Platzhalter)
 export const SHOP = [
   { group: 'Werkzeuge', name: 'Steinaxt',        price: 25,  give: { item: 'stone_axe' },  info: 'Holz 2x schneller' },
   { group: 'Werkzeuge', name: 'Steinspitzhacke', price: 25,  give: { item: 'stone_pick' }, info: 'Stein, Erz, Schwefel 2x schneller' },
   { group: 'Werkzeuge', name: 'Eisenaxt',        price: 90,  give: { item: 'iron_axe' },   info: 'Holz 3,5x schneller' },
   { group: 'Werkzeuge', name: 'Eisenspitzhacke', price: 90,  give: { item: 'iron_pick' },  info: 'Stein, Erz, Schwefel 3,5x schneller' },
-  { group: 'Mechanik',  name: 'Windrad',         price: 30,  give: { plan: 'windmill' },   info: 'Kraft 4' },
-  { group: 'Mechanik',  name: 'Wasserrad',       price: 60,  give: { plan: 'waterwheel' }, info: 'Kraft 10, nur im Fluss' },
-  { group: 'Mechanik',  name: 'Welle + Getriebe', price: 40, give: { plan: 'mech' },       info: 'Kraft übertragen, Tempo 0,5-3x' },
-  { group: 'Maschinen', name: 'Miner',           price: 100, give: { plan: 'miner' },      info: 'neben Fels, Erz oder Schwefel' },
-  { group: 'Maschinen', name: 'Holzfäller',      price: 80,  give: { plan: 'lumberjack' }, info: 'neben einem Baum' },
-  { group: 'Maschinen', name: 'Schmelzofen',     price: 50,  give: { plan: 'furnace' },    info: 'Eisenerz zu Eisen' },
-  { group: 'Maschinen', name: 'Compactor',       price: 80,  give: { plan: 'compactor' },  info: '3 Steine = 1 Steinkugel' },
-  { group: 'Maschinen', name: 'TNT-Mischer',     price: 120, give: { plan: 'tntmixer' },   info: '2 Schwefel + 1 Holz = TNT' },
-  { group: 'Maschinen', name: 'Kombinierer',     price: 100, give: { plan: 'combiner' },   info: 'Steinkugel + TNT = Sprengkugel' },
-  { group: 'Maschinen', name: 'Laufband + Kiste', price: 40, give: { plan: 'logistics' },  info: 'transportieren und lagern' },
-  { group: 'Waffen',    name: 'Katapult',        price: 120, give: { plan: 'catapult' },   info: 'Bogen, 25-100 m' },
-  { group: 'Waffen',    name: 'Ballista',        price: 150, give: { plan: 'ballista' },   info: 'flach, Bolzen, 8-90 m' },
-  { group: 'Waffen',    name: 'Trebuchet',       price: 220, give: { plan: 'trebuchet' },  info: 'riesig, 50-140 m' },
+  { group: 'Kraft',     name: 'Windrad',         price: 40,  give: { item: 'windmill' },   info: 'liefert 4 Kraft' },
+  { group: 'Kraft',     name: 'Wasserrad',       price: 90,  give: { item: 'waterwheel' }, info: 'liefert 10 Kraft, nur im Fluss' },
+  { group: 'Kraft',     name: '4 Wellen',        price: 20,  give: { item: 'shaft', count: 4 }, info: 'übertragen Kraft' },
+  { group: 'Kraft',     name: 'Getriebebox',     price: 40,  give: { item: 'gearbox' },    info: 'Tempo 0,5-3x (F)' },
+  { group: 'Maschinen', name: 'Miner',           price: 100, give: { item: 'miner' },      info: 'neben Fels, Erz oder Schwefel · 4 Kraft' },
+  { group: 'Maschinen', name: 'Holzfäller',      price: 80,  give: { item: 'lumberjack' }, info: 'neben einem Baum · 3 Kraft' },
+  { group: 'Maschinen', name: 'Schmelzofen',     price: 50,  give: { item: 'furnace' },    info: 'Eisenerz zu Eisen · 3 Kraft' },
+  { group: 'Maschinen', name: 'Compactor',       price: 80,  give: { item: 'compactor' },  info: '3 Steine = 1 Steinkugel · 3 Kraft' },
+  { group: 'Maschinen', name: 'TNT-Mischer',     price: 120, give: { item: 'tntmixer' },   info: '2 Schwefel + 1 Holz = TNT · 3 Kraft' },
+  { group: 'Maschinen', name: 'Kombinierer',     price: 100, give: { item: 'combiner' },   info: 'Steinkugel + TNT = Sprengkugel · 3 Kraft' },
+  { group: 'Logistik',  name: '4 Laufbänder',    price: 30,  give: { item: 'belt', count: 4 }, info: 'laufen ohne Kraft' },
+  { group: 'Logistik',  name: 'Kiste',           price: 25,  give: { item: 'chest' },      info: '20 Slots, Bänder rein und raus' },
 ];
-// Rezepte im Inventar (E). plan = braucht den Bauplan aus dem Shop. Kosten kommen aus dem Inventar.
+// Herstellen im Inventar (E): Waffen und Munition aus Material
 export const CRAFT = [
-  { name: 'Armbrust',      cost: { wood: 4, iron: 3 }, give: { item: 'crossbow', count: 1 } },
-  { name: '5 Bolzen',      cost: { wood: 2, iron: 1 }, give: { item: 'bolt', count: 5 } },
-  { name: 'Windrad',       plan: 'windmill',   cost: { wood: 10 },                   give: { item: 'windmill', count: 1 } },
-  { name: 'Wasserrad',     plan: 'waterwheel', cost: { wood: 12, stone: 4 },         give: { item: 'waterwheel', count: 1 } },
-  { name: '4 Wellen',      plan: 'mech',       cost: { wood: 2 },                    give: { item: 'shaft', count: 4 } },
-  { name: 'Getriebebox',   plan: 'mech',       cost: { wood: 2, iron: 2 },           give: { item: 'gearbox', count: 1 } },
-  { name: 'Miner',         plan: 'miner',      cost: { wood: 4, stone: 4, iron: 4 }, give: { item: 'miner', count: 1 } },
-  { name: 'Holzfäller',    plan: 'lumberjack', cost: { wood: 4, iron: 3 },           give: { item: 'lumberjack', count: 1 } },
-  { name: 'Schmelzofen',   plan: 'furnace',    cost: { stone: 10 },                  give: { item: 'furnace', count: 1 } },
-  { name: 'Compactor',     plan: 'compactor',  cost: { stone: 6, iron: 4 },          give: { item: 'compactor', count: 1 } },
-  { name: 'TNT-Mischer',   plan: 'tntmixer',   cost: { wood: 4, stone: 4, iron: 4 }, give: { item: 'tntmixer', count: 1 } },
-  { name: 'Kombinierer',   plan: 'combiner',   cost: { wood: 4, iron: 6 },           give: { item: 'combiner', count: 1 } },
-  { name: '4 Laufbänder',  plan: 'logistics',  cost: { wood: 4, stone: 4 },          give: { item: 'belt', count: 4 } },
-  { name: 'Kiste',         plan: 'logistics',  cost: { wood: 6 },                    give: { item: 'chest', count: 1 } },
-  { name: 'Katapult',      plan: 'catapult',   cost: { wood: 12, iron: 4 },          give: { item: 'catapult', count: 1 } },
-  { name: 'Ballista',      plan: 'ballista',   cost: { wood: 8, iron: 6 },           give: { item: 'ballista', count: 1 } },
-  { name: 'Trebuchet',     plan: 'trebuchet',  cost: { wood: 20, stone: 10, iron: 6 }, give: { item: 'trebuchet', count: 1 } },
+  { name: 'Armbrust',  cost: { wood: 4, iron: 3 },             give: { item: 'crossbow', count: 1 } },
+  { name: '5 Bolzen',  cost: { wood: 2, iron: 1 },             give: { item: 'bolt', count: 5 } },
+  { name: 'Katapult',  cost: { wood: 12, iron: 4 },            give: { item: 'catapult', count: 1 } },
+  { name: 'Ballista',  cost: { wood: 8, iron: 6 },             give: { item: 'ballista', count: 1 } },
+  { name: 'Trebuchet', cost: { wood: 20, stone: 10, iron: 6 }, give: { item: 'trebuchet', count: 1 } },
 ];
 
 export const CROSSBOW = { speed: 55, damage: 8, reload: 1.1, radius: 0.05 };

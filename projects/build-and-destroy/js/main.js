@@ -4,7 +4,7 @@ import { getIcons } from './icons.js';
 import { createInventoryUI } from './invui.js';
 import { createMachines } from './machines.js';
 import { createWorld } from './world.js';
-import { createPieces } from './pieces.js';
+import { createPieces, pieceBox } from './pieces.js';
 import { createPlayer } from './player.js';
 import { createBuilder } from './build.js';
 import { createCombat } from './combat.js';
@@ -126,7 +126,7 @@ function renderShop() {
     }
     body.append(sec);
   }
-  const tip = el('div', 'shop-inv', 'Baupläne schalten Rezepte frei - herstellen kannst du im Inventar (E).');
+  const tip = el('div', 'shop-inv', 'Waffen und Munition baust du selbst aus Material im Inventar (E).');
   shopEl.replaceChildren(head, body, tip);
 }
 
@@ -142,18 +142,18 @@ const invUI = createInventoryUI({
 });
 
 // Fenster öffnen/schließen (Shop oder Inventar). Die Maus wird dafür freigegeben.
-const uiEls = { shop: shopEl, inv: invEl };
-function openUI(name) {
+const uiEls = { shop: shopEl, inv: invEl, chest: invEl };
+function openUI(name, data = null) {
   if (game.ui) closeUI(null);
   game.ui = name; uiEls[name].hidden = false;
   player.keys.clear(); game.mouseDown = false; combat.clear(); builder.hideAll();
-  if (name === 'shop') renderShop(); else invUI.render();
+  if (name === 'shop') renderShop(); else { chestSlots = data; chestSig = JSON.stringify(data); invUI.open(name, data); }
   audio.select();
   if (document.pointerLockElement) document.exitPointerLock();
 }
 function closeUI(relock) {
   if (!game.ui) return;
-  if (game.ui === 'inv') invUI.cancel();
+  if (game.ui !== 'shop') invUI.cancel();
   uiEls[game.ui].hidden = true; game.ui = null; audio.select();
   if (relock) requestLock(); else if (relock === false && !game.fallbackLook) pause();
 }
@@ -164,7 +164,7 @@ function buy(it) {
   if (g.plan && game.plans.has(g.plan)) return;
   cst.coins -= it.price;
   if (g.plan) { game.plans.add(g.plan); hud.toast(`Bauplan ${it.name} gekauft - im Inventar (E) herstellen`); }
-  if (g.item) { combat.give(g.item, 1, feetDrop()); hud.toast(`${it.name} gekauft`); }
+  if (g.item) { combat.give(g.item, g.count || 1, feetDrop()); hud.toast(`${it.name} gekauft`); }
   audio.buy(); renderShop();
 }
 function craft(it) {
@@ -262,7 +262,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Tab') e.preventDefault();
   if (player.keys.has(e.code) && e.repeat) return;
   if (game.ui) {
-    if ((e.code === 'KeyF' && game.ui === 'shop') || ((e.code === 'KeyE' || e.code === 'Tab') && game.ui === 'inv')) closeUI(true);
+    if ((e.code === 'KeyF' && game.ui !== 'inv') || ((e.code === 'KeyE' || e.code === 'Tab') && game.ui !== 'shop')) closeUI(true);
     else if (e.code === 'Escape') closeUI(false);
     return;
   }
@@ -309,7 +309,11 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyF') {
     if (lookedShop()) return openUI('shop');
     const m = lookedMachine();
-    if (m) { const msg = machines.interact(m, inv, combat.give, e.shiftKey); if (msg) { audio.load(); hud.toast(msg); } }
+    if (m) {
+      const msg = machines.interact(m, inv, combat.give, e.shiftKey);
+      if (msg && msg.openChest) return openUI('chest', msg.openChest);
+      if (msg) { audio.load(); hud.toast(msg); }
+    }
     else combat.pickApple(camera);
   }
   if (e.code === 'KeyT') {
@@ -343,12 +347,29 @@ function updateHud() {
     const held = inv.held, pd = placeDef();
     if (pd) {
       const s = builder.state;
-      hud.set('target', s.place ? (s.valid ? `${pd.name} bauen · ${s.curRot ?? s.rot}°` : s.reason) : (s.reason || ''));
+      hud.set('target', s.place ? (s.valid ? `${pd.name} bauen · ${s.curRot ?? s.rot}°${mechPreview ? ' · ' + mechPreview.text : ''}` : s.reason) : (s.reason || ''));
       hud.set('inv', `${pd.name} · Linksklick bauen · R drehen${pd.mech === 'consumer' ? ` · braucht ${pd.stress} Kraft (über Wellen von Wind-/Wasserrad)` : pd.mech === 'source' ? ` · liefert ${pd.capacity} Kraft` : ''}`);
     } else hud.set('inv', held === 'crossbow' ? `Armbrust · ${inv.count('bolt')} Bolzen` : held ? `${ITEMS[held].name}${ITEMS[held].throw ? ' · halten = weiter werfen' : ITEMS[held].tool ? ' · Linksklick halten = abbauen' : ''} · Q wegwerfen` : 'Hand · Linksklick halten = abbauen');
     hud.set('hint', '1-5 Hotbar · E Inventar + Herstellen · Q wegwerfen · F benutzen (Getriebe, Maschine, Kiste, Shop) · F halten = Waffe bedienen · X einpacken · T Ziel · G Test-Geld');
   }
   hud.el('charge').style.width = `${Math.round((cst.charging ? cst.charge : cst.mining ? cst.mineProgress : 0) * 100)}%`;
+}
+
+// ---------- Mechanik sichtbar machen ----------
+// Beim Bauen: Teile hervorheben, mit denen das neue Teil verbunden wäre. Sonst: das Netz des angeschauten Teils.
+let mechPreview = null;
+function updateMechHighlight() {
+  for (const p of pieces.list) p.hl = false;
+  mechPreview = null;
+  if (game.phase !== 'battle' || game.ui) return;
+  const pd = placeDef(), s = builder.state;
+  if (pd && pd.mech && s.place) {
+    mechPreview = machines.preview(pd, pieceBox(pd, s.place.x, s.place.y, s.place.z, s.place.rot));
+    for (const q of mechPreview.links) q.hl = true;
+  } else if (!pd) {
+    const look = lookedMachine(8);
+    if (look?.def.mech) for (const q of machines.networkOf(look)) q.hl = true;
+  }
 }
 
 // ---------- Schritte, Landen, Klettern ----------
@@ -381,7 +402,7 @@ function operatedCatapult() {
 
 // ---------- Schleife ----------
 const clock = new THREE.Clock();
-let fpsT = 0, frames = 0, shopT = 0;
+let fpsT = 0, frames = 0, shopT = 0, chestSlots = null, chestSig = '';
 function loop() {
   requestAnimationFrame(loop);
   const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
@@ -408,7 +429,7 @@ function loop() {
 
       const operating = operatedCatapult();
       machines.update(dt, t, operating);
-      drops.update(dt, t, player.state, game.ui === 'inv' ? null : inv, (type, n) => { audio.pickup(); hud.floatText(player.state.pos.clone().setY(player.state.pos.y + 1.2), `+${n} ${ITEMS[type].name}`, '#e8f0e0'); });
+      drops.update(dt, t, player.state, game.ui === 'inv' || game.ui === 'chest' ? null : inv, (type, n) => { audio.pickup(); hud.floatText(player.state.pos.clone().setY(player.state.pos.y + 1.2), `+${n} ${ITEMS[type].name}`, '#e8f0e0'); });
       const { mineInfo, aim } = combat.update(dt, camera, game.mouseDown && !pd && !game.ui, player.state.pos.z);
       if (!pd && !game.ui) {
         const own = lookedMachine(6), shop = lookedShop();
@@ -424,8 +445,9 @@ function loop() {
         }
       }
       if (!pieces.core('enemy')) game.over = true;
-      if (game.ui === 'shop') { shopT -= dt; if (shopT <= 0) { shopT = 0.5; renderShop(); } }
+      if (game.ui === 'shop' || game.ui === 'chest') { shopT -= dt; if (shopT <= 0) { shopT = 0.5; if (game.ui === 'shop') renderShop(); else { const sig = JSON.stringify(chestSlots); if (sig !== chestSig) { chestSig = sig; invUI.render(); } } } }
     }
+    updateMechHighlight();
     updateHud();
   }
   const ps = player.state;

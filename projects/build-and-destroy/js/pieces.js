@@ -239,8 +239,14 @@ export function createPieces(scene) {
     return p.hp <= 0;
   }
 
+  const hlColor = new THREE.Color(0x1f6fb5);
   function update(dt, t) {
     for (const p of list) {
+      // Hervorhebung (z. B. verbundene Mechanik-Teile)
+      if (!!p.hl !== !!p._hl) {
+        p._hl = !!p.hl;
+        for (const m of p.meshes) if (m.material.vertexColors) m.material.emissive?.copy(p._hl ? hlColor : _c.set(0));
+      }
       if (p.group.userData.crystal) {
         p.group.userData.crystal.rotation.y = t * 0.6;
         p.group.userData.crystal.position.y = 2.25 + Math.sin(t * 1.4) * 0.12;

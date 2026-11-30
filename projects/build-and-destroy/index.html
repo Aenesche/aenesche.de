@@ -89,6 +89,8 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .inv-head h2 { margin: 0; font-size: 26px; }
 .inv-tip { font-size: 12px; color: var(--dim); margin-right: auto; flex: 1 1 260px; }
 .inv-body { display: grid; grid-template-columns: auto minmax(220px, 1fr); gap: 20px; align-items: start; }
+.inv-body.chest { grid-template-columns: auto auto; justify-content: center; gap: 28px; }
+#invui:has(.inv-body.chest) { width: min(940px, calc(100vw - 24px)); }
 .inv-left h3, .inv-craft h3 { margin: 0 0 6px; font-size: 14px; color: var(--dim); font-weight: 600; }
 .inv-left h3 + .inv-grid { margin-bottom: 14px; }
 .inv-grid { display: grid; grid-template-columns: repeat(5, 76px); gap: 6px; }

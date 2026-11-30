@@ -1,4 +1,5 @@
 import * as THREE from './three.js';
+import { mergeGeometries } from './three.js';
 
 // 3D-Modelle der Spielbauten. Bewegliche Teile landen in group.userData (turret, arm, drill, press, rotor, wheel, lamp).
 // Ursprung unten in der Mitte, Vorderseite/Ausgang = -z.
@@ -6,12 +7,25 @@ const COL = { wood: 0xa8743f, dark: 0x6b4a2e, iron: 0x8d97a2, stone: 0xb8b2a6, b
 
 export function buildMachineVisual(def, ghostMat) {
   const g = new THREE.Group(), meshes = [], ud = g.userData;
-  const mats = {};
-  const mat = c => ghostMat || (mats[c] ??= new THREE.MeshStandardMaterial({ color: COL[c], roughness: c === 'iron' ? 0.45 : 0.9, metalness: c === 'iron' ? 0.25 : 0, flatShading: true }));
+  // Alle Teile mit Grundfarbe werden pro Gruppe (fest / jedes bewegliche Teil) zu einem Mesh zusammengefasst = wenige Draw Calls
+  const batches = new Map();
+  const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1), _col = new THREE.Color();
   const add = (geo, c, x = 0, y = 0, z = 0, parent = g, rx = 0, ry = 0, rz = 0) => {
-    const m = new THREE.Mesh(geo, typeof c === 'string' ? mat(c) : c);
-    m.position.set(x, y, z); m.rotation.set(rx, ry, rz);
-    parent.add(m); meshes.push(m); return m;
+    if (typeof c !== 'string') {   // eigenes Material (Lampe, Feuer): bleibt ein einzelnes Mesh
+      const m = new THREE.Mesh(geo, c);
+      m.position.set(x, y, z); m.rotation.set(rx, ry, rz);
+      parent.add(m); meshes.push(m); return m;
+    }
+    const gg = geo.index ? geo.toNonIndexed() : geo.clone();
+    gg.applyMatrix4(_m.compose(_v.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), _one));
+    const n = gg.attributes.position.count, col = new Float32Array(n * 3);
+    _col.set(COL[c]);
+    for (let i = 0; i < n; i++) col.set([_col.r, _col.g, _col.b], i * 3);
+    gg.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    if (!gg.attributes.uv) gg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+    if (!batches.has(parent)) batches.set(parent, []);
+    batches.get(parent).push(gg);
+    return null;
   };
   const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
   const cyl = (r1, r2, h, s = 8) => new THREE.CylinderGeometry(r1, r2, h, s);
@@ -27,7 +41,7 @@ export function buildMachineVisual(def, ghostMat) {
       add(box(0.84, 0.05, 1), 'black', 0, 0.27, 0);
       for (const z of [-0.35, 0, 0.35]) add(cyl(0.07, 0.07, 0.84, 8), 'iron', 0, 0.17, z, g, 0, 0, Math.PI / 2);
       const arrow = new THREE.ConeGeometry(0.13, 0.26, 3); arrow.rotateX(-Math.PI / 2); arrow.scale(1, 0.2, 1);
-      add(arrow, ghostMat || new THREE.MeshStandardMaterial({ color: COL.amber, roughness: 0.6 }), 0, 0.305, 0.05);
+      add(arrow, 'amber', 0, 0.305, 0.05);
       break;
     }
     case 'miner': {
@@ -49,7 +63,7 @@ export function buildMachineVisual(def, ghostMat) {
       for (const sx of [-0.62, 0.62]) for (const sz of [-0.62, 0.62]) add(box(0.18, 1.55, 0.18), 'iron', sx, 1.05, sz);
       add(box(1.5, 0.25, 1.5), 'iron', 0, 1.78, 0);
       add(box(0.95, 0.3, 0.95), 'stone', 0, 0.45, 0);
-      ud.press = add(box(0.9, 0.35, 0.9), 'black', 0, 1.35, 0);
+      ud.press = sub(0, 1.35, 0); add(box(0.9, 0.35, 0.9), 'black', 0, 0, 0, ud.press);
       add(cyl(0.5, 0.18, 0.45, 4), 'iron', 0, 1.15, 0.55, g, 0, Math.PI / 4, 0);
       add(box(0.45, 0.08, 0.45), 'black', 0, 0.34, -0.72);
       lamp(0.6, 1.98, -0.6);
@@ -152,7 +166,7 @@ export function buildMachineVisual(def, ghostMat) {
       add(box(1.2, 0.5, 1.2), 'iron', 0, 0.55, 0);
       for (const sx of [-0.55, 0.55]) add(box(0.14, 1.2, 0.14), 'dark', sx, 1.3, 0.3);
       add(box(1.25, 0.15, 0.2), 'dark', 0, 1.85, 0.3);
-      ud.press = add(box(0.5, 0.25, 0.5), 'black', 0, 1.45, 0.1);
+      ud.press = sub(0, 1.45, 0.1); add(box(0.5, 0.25, 0.5), 'black', 0, 0, 0, ud.press);
       for (const sx of [-0.45, 0.45]) add(cyl(0.25, 0.1, 0.35, 6), sx < 0 ? 'stone' : 'red', sx, 1.0, 0.55);
       add(box(0.45, 0.08, 0.45), 'black', 0, 0.34, -0.72);
       lamp(-0.65, 1.0, -0.6);
@@ -224,6 +238,11 @@ export function buildMachineVisual(def, ghostMat) {
       }
       break;
     }
+  }
+  const shared = ghostMat || new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.1, flatShading: true });
+  for (const [parent, list] of batches) {
+    const m = new THREE.Mesh(mergeGeometries(list), shared);
+    parent.add(m); meshes.push(m);
   }
   for (const m of meshes) { m.castShadow = !ghostMat; m.receiveShadow = !ghostMat; }
   return { group: g, meshes };
