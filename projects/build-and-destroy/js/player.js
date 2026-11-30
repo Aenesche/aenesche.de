@@ -10,6 +10,7 @@ export function createPlayer(camera, ground) {
     onGround: true,
     radius: 0.35, height: 1.8, eye: 1.65,
     walk: 5.2, sprint: 8.5, jump: 6.2, gravity: 20,
+    climbing: false, climbT: 0, landSpeed: 0, surface: 'ground',
   };
   const keys = new Set();
   const box = new THREE.Box3();
@@ -35,7 +36,7 @@ export function createPlayer(camera, ground) {
     for (const c of colliders) {
       if (!overlaps(box, c)) continue;
       const step = c.max.y - p.pos.y;
-      if (p.onGround && step > 0 && step <= 0.55) {
+      if ((p.onGround || p.climbT > 0) && step > 0 && step <= 0.55) {
         // Probieren, ob oben Platz ist
         playerBox(p.pos.x, c.max.y + 0.01, p.pos.z, tmp);
         if (!colliders.some(o => o !== c && overlaps(tmp, o))) { p.pos.y = c.max.y + 0.01; playerBox(p.pos.x, p.pos.y, p.pos.z); continue; }
@@ -46,7 +47,8 @@ export function createPlayer(camera, ground) {
   }
   const tmp = new THREE.Box3();
 
-  function update(dt, colliders, minZ) {
+  const near = new THREE.Box3(), toL = new THREE.Vector3();
+  function update(dt, colliders, minZ, climbables = []) {
     fwd.set(-Math.sin(p.yaw), 0, -Math.cos(p.yaw));
     right.set(-fwd.z, 0, fwd.x);
     wish.set(0, 0, 0);
@@ -59,23 +61,44 @@ export function createPlayer(camera, ground) {
     const accel = p.onGround ? 14 : 4;
     p.vel.x += (wish.x - p.vel.x) * Math.min(accel * dt, 1);
     p.vel.z += (wish.z - p.vel.z) * Math.min(accel * dt, 1);
-    if (keys.has('Space') && p.onGround) { p.vel.y = p.jump; p.onGround = false; }
-    p.vel.y -= p.gravity * dt;
+    // Leitern: nah dran + darauf zuschauen + W = hoch, S = runter, Leertaste = abspringen
+    playerBox(p.pos.x, p.pos.y, p.pos.z, near).expandByVector(toL.set(0.3, 0, 0.3));
+    const ladder = climbables.find(c => near.intersectsBox(c) && p.pos.y < c.max.y - 0.05);
+    p.climbing = false;
+    if (ladder && !keys.has('Space')) {
+      toL.set((ladder.min.x + ladder.max.x) / 2 - p.pos.x, 0, (ladder.min.z + ladder.max.z) / 2 - p.pos.z).normalize();
+      const facing = fwd.dot(toL) > 0.2;
+      if (keys.has('KeyW') && facing) { p.vel.y = 3.4; p.climbing = true; }
+      else if (keys.has('KeyS') && !p.onGround) { p.vel.y = -3.4; p.climbing = true; }
+      else if (!p.onGround) { p.vel.y = 0; p.climbing = true; }
+      if (p.climbing) { p.climbT = 0.35; p.vel.x *= 0.5; p.vel.z *= 0.5; }
+    }
+    p.climbT = Math.max(0, p.climbT - dt);
+    if (keys.has('Space') && (p.onGround || p.climbing)) { p.vel.y = p.jump; p.onGround = false; p.climbing = false; }
+    if (!p.climbing) p.vel.y -= p.gravity * dt;
 
     moveAxis('x', p.vel.x * dt, colliders);
     moveAxis('z', p.vel.z * dt, colliders);
 
     // Senkrecht: Boden oder Oberseite eines Teils
     p.pos.y += p.vel.y * dt;
-    let floor = ground(p.pos.x, p.pos.z);
+    let floor = ground(p.pos.x, p.pos.z), floorC = null;
     playerBox(p.pos.x, p.pos.y, p.pos.z);
     for (const c of colliders) {
       if (!overlaps(box, c)) continue;
-      if (p.vel.y <= 0 && p.pos.y >= c.max.y - 0.6) floor = Math.max(floor, c.max.y);
+      if (p.vel.y <= 0 && p.pos.y >= c.max.y - 0.6) { if (c.max.y > floor) { floor = c.max.y; floorC = c; } }
       else if (p.vel.y > 0) { p.pos.y = c.min.y - p.height - 0.001; p.vel.y = 0; }
     }
-    if (p.pos.y <= floor) { p.pos.y = floor; p.vel.y = 0; p.onGround = true; }
+    // Wenn man knapp über etwas steht, zählt es auch als Untergrund (für Schritt-Geräusche)
+    if (!floorC) {
+      playerBox(p.pos.x, p.pos.y - 0.06, p.pos.z, tmp);
+      floorC = colliders.find(c => overlaps(tmp, c) && c.max.y <= p.pos.y + 0.01) || null;
+    }
+    const wasOnGround = p.onGround;
+    p.landSpeed = 0;
+    if (p.pos.y <= floor) { if (!wasOnGround) p.landSpeed = -p.vel.y; p.pos.y = floor; p.vel.y = 0; p.onGround = true; }
     else p.onGround = p.pos.y - floor < 0.05;
+    p.surface = floorC ? (floorC.def?.material || floorC.owner?.def?.material || 'stone') : 'ground';
 
     // Grenzen der eigenen Hälfte
     const W2 = MAP.width / 2 - 0.4;

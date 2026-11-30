@@ -8,7 +8,7 @@ export function createBuilder(scene, pieces, world) {
   const ghostBad = new THREE.MeshBasicMaterial({ color: 0xff6b5b, transparent: true, opacity: 0.42, depthWrite: false });
   const ghosts = new Map();
   const st = { index: 0, rot: 0, valid: false, reason: '', target: null, place: null, lookPiece: null };
-  const ray = new THREE.Ray(), hit = new THREE.Vector3(), tmpBox = new THREE.Box3(), shrink = new THREE.Box3();
+  const ray = new THREE.Ray(), hit = new THREE.Vector3(), tmpBox = new THREE.Box3(), shrink = new THREE.Box3(), probe = new THREE.Box3();
   const snap = v => Math.round(v / BUILD.grid) * BUILD.grid;
 
   function ghostFor(def) {
@@ -46,14 +46,17 @@ export function createBuilder(scene, pieces, world) {
   }
 
   // Nächstes Bauteil auf dem Strahl (eigene + gegnerische)
-  function pickPiece(origin, dir, maxD, filter = null) {
+  const padBox = new THREE.Box3(), padV = new THREE.Vector3();
+  function pickPiece(origin, dir, maxD, filter = null, floorPad = 0) {
     ray.set(origin, dir);
     let best = null, bestD = maxD;
     for (const p of pieces.list) {
       if (filter && !filter(p)) continue;
-      if (ray.intersectBox(p.box, hit)) {
+      // Dünne Böden lassen sich mit der Treppe leichter treffen
+      const bx = floorPad && p.def.shape === 'floor' ? padBox.copy(p.box).expandByVector(padV.set(0, floorPad, 0)) : p.box;
+      if (ray.intersectBox(bx, hit)) {
         const d = hit.distanceTo(origin);
-        if (d < bestD) { bestD = d; best = { piece: p, point: hit.clone(), dist: d }; }
+        if (d < bestD) { bestD = d; best = { piece: p, point: hit.clone(), dist: d, box: bx.clone() }; }
       }
     }
     return best;
@@ -67,28 +70,65 @@ export function createBuilder(scene, pieces, world) {
     const origin = camera.position, dir = new THREE.Vector3();
     camera.getWorldDirection(dir);
 
-    const ph = pickPiece(origin, dir, MAP.buildReach, p => p.owner === 'me');
+    const ph = pickPiece(origin, dir, MAP.buildReach, p => p.owner === 'me', def.shape === 'stairs' ? 0.35 : 0);
     const gd = rayGround(origin, dir, MAP.buildReach);
     st.lookPiece = ph?.piece || null;
 
-    let x, y, z;
-    const probe = pieceBox(def, 0, 0, 0, st.rot, tmpBox);
-    const ex = probe.max.x, ez = probe.max.z;
+    let x, y, z, rot = st.rot;
+    const autoRot = n => (n.x > 0 ? 90 : n.x < 0 ? 270 : n.z > 0 ? 0 : 180);   // Treppe/Leiter zeigt zur Wand
     if (ph && ph.dist < gd) {
-      const b = ph.piece.box, n = boxNormal(b, ph.point);
-      if (n.y > 0.5) { x = snap(ph.point.x); z = snap(ph.point.z); y = b.max.y; }
-      else if (n.y < -0.5) { st.valid = false; st.reason = 'Nicht unter ein Teil'; return show(def, ph.point.x, b.min.y - def.size[1], ph.point.z, false); }
-      else {
+      const hp = ph.piece, b = hp.box, n = boxNormal(ph.box, ph.point);
+      const hc = b.getCenter(new THREE.Vector3()), pt = ph.point;
+      const hs = b.getSize(new THREE.Vector3());
+      if ((def.shape === 'ladder' || def.shape === 'stairs') && Math.abs(n.y) < 0.5) rot = autoRot(n);
+      const ext = pieceBox(def, 0, 0, 0, rot, probe).max;          // halbe Breite/Tiefe des neuen Teils
+      const relSnap = (axis) => hc[axis] + Math.round((pt[axis] - hc[axis]) / BUILD.grid) * BUILD.grid;
+      const thinAxis = hs.x < hs.z ? 'x' : 'z';
+      const sameShape = def.shape === hp.def.shape && def.size.every((v, i) => v === hp.def.size[i]);
+
+      if (n.y > 0.5) {
+        // Oben drauf
+        y = b.max.y;
+        if (def.shape === 'floor' && hp.def.shape === 'wall') {
+          // Boden auf einer Wand: ragt in Blickrichtung über die Wand hinaus (1. Etage)
+          const other = thinAxis === 'x' ? 'z' : 'x', s = Math.sign(dir[thinAxis]) || 1;
+          const c = { x: 0, z: 0 }; c[thinAxis] = hc[thinAxis] + s * ext[thinAxis]; c[other] = hc[other];
+          x = c.x; z = c.z;
+        } else if (sameShape) { x = hc.x; z = hc.z; rot = hp.rot; }
+        else { x = snap(pt.x); z = snap(pt.z); }
+      } else if (n.y < -0.5) {
+        st.valid = false; st.reason = 'Nicht unter ein Teil'; return show(def, pt.x, b.min.y - def.size[1], pt.z, false);
+      } else {
+        // Seitlich: bündig an die getroffene Fläche
+        const axis = n.x !== 0 ? 'x' : 'z', other = axis === 'x' ? 'z' : 'x', sgn = n[axis];
+        const face = sgn > 0 ? b.max[axis] : b.min[axis];
+        const c = { x: 0, z: 0 };
         y = b.min.y;
-        if (n.x !== 0) { x = (n.x > 0 ? b.max.x : b.min.x) + n.x * ex; z = snap(ph.point.z); }
-        else { z = (n.z > 0 ? b.max.z : b.min.z) + n.z * ez; x = snap(ph.point.x); }
+        if (def.shape === 'stairs' && hp.def.shape === 'floor') {
+          // Treppe an eine Bodenkante: oberste Stufe endet unter dem Boden
+          c[axis] = face + sgn * ext[axis]; c[other] = hc[other];
+          y = Math.max(b.min.y - def.size[1], world.ground(c.x, c.z) - 0.02);
+        } else if (def.shape === 'floor' && hp.def.shape === 'wall') {
+          // Boden an der Wand: Oberkante der Wand, halb aufliegend (1. Etage)
+          c[axis] = axis === thinAxis ? hc[axis] + sgn * ext[axis] : face + sgn * ext[axis];
+          c[other] = hc[other];
+          y = b.max.y;
+        } else {
+          c[axis] = face + sgn * ext[axis];
+          if (def.shape === 'ladder') c[other] = Math.min(Math.max(relSnap(other), b.min[other] + ext[other]), b.max[other] - ext[other]);
+          else if (hs[other] <= ext[other] * 2 * 1.01 || def.shape === 'stairs' || sameShape) c[other] = hc[other];
+          else c[other] = relSnap(other);
+          if (def.shape === 'floor' && hp.def.shape === 'floor') y = b.max.y - def.size[1];
+        }
+        x = c.x; z = c.z;
       }
     } else if (gd < Infinity) {
       x = snap(origin.x + dir.x * gd); z = snap(origin.z + dir.z * gd);
       y = world.ground(x, z) - 0.02;
     } else { st.valid = false; st.reason = 'Zu weit weg'; return; }
+    st.curRot = rot;
 
-    const b = pieceBox(def, x, y, z, st.rot, tmpBox);
+    const b = pieceBox(def, x, y, z, rot, tmpBox);
     let reason = '';
     const W2 = MAP.width / 2 - 0.3;
     if (b.min.z < MAP.barrierZ || b.max.z > MAP.buildMaxZ || b.min.x < -W2 || b.max.x > W2) reason = 'Nur auf deiner Hälfte';
@@ -102,15 +142,15 @@ export function createBuilder(scene, pieces, world) {
       else if (playerBox().intersectsBox(shrink)) reason = 'Du stehst im Weg';
     }
     st.valid = !reason; st.reason = reason;
-    st.place = { def, x, y, z, rot: st.rot };
-    show(def, x, y, z, st.valid);
+    st.place = { def, x, y, z, rot };
+    show(def, x, y, z, st.valid, rot);
   }
 
-  function show(def, x, y, z, ok) {
+  function show(def, x, y, z, ok, rot = st.rot) {
     const g = ghostFor(def);
     g.group.visible = true;
     g.group.position.set(x, y, z);
-    g.group.rotation.y = st.rot * Math.PI / 180;
+    g.group.rotation.y = rot * Math.PI / 180;
     for (const m of g.meshes) m.material = ok ? ghostOk : ghostBad;
   }
 

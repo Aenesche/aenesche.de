@@ -6,6 +6,7 @@ import { createPlayer } from './player.js';
 import { createBuilder } from './build.js';
 import { createCombat } from './combat.js';
 import { createHud } from './hud.js';
+import { createAudio } from './audio.js';
 
 // ---------- Grundgerüst ----------
 const canvas = document.getElementById('game');
@@ -25,11 +26,12 @@ addEventListener('resize', () => {
 });
 
 const hud = createHud();
+const audio = createAudio();
 const world = createWorld(scene);
 const pieces = createPieces(scene);
 const player = createPlayer(camera, world.ground);
 const builder = createBuilder(scene, pieces, world);
-const combat = createCombat(scene, world, pieces, hud);
+const combat = createCombat(scene, world, pieces, hud, audio);
 
 // Dummy-Basis des Gegners (gespiegelt auf z < 0)
 for (const e of DUMMY_BASE) {
@@ -54,6 +56,7 @@ function startBattle(auto) {
   game.phase = 'battle'; game.time = 0;
   builder.hideAll();
   world.sinkWall(PHASE.wallSinkSeconds);
+  audio.wallRumble(PHASE.wallSinkSeconds);
   hud.toast(lost > 0 ? `Kampf! ${lost} Start-Coins verfallen` : 'Kampf! Die Mauer versinkt');
 }
 
@@ -76,6 +79,7 @@ function requestLock() {
   setTimeout(() => { if (!game.paused && document.pointerLockElement !== canvas) enableFallback(); }, 600);
 }
 hud.el('play').addEventListener('click', () => {
+  audio.unlock();
   game.paused = false; overlay.hidden = true;   // Spiel startet immer, auch ohne Maus-Fang
   requestLock();
 });
@@ -97,9 +101,9 @@ canvas.addEventListener('mousedown', e => {
   game.mouseDown = true;
   if (game.phase === 'prep') {
     const def = PIECES[builder.state.index];
-    if (!builder.state.valid) return hud.toast(builder.state.reason || 'Hier geht das nicht');
+    if (!builder.state.valid) { audio.error(); return hud.toast(builder.state.reason || 'Hier geht das nicht'); }
     const p = builder.place();
-    if (p) game.startCoins -= def.price;
+    if (p) { game.startCoins -= def.price; audio.place(def.material); }
   } else if (combat.state.slot > 0) combat.startCharge();
 });
 addEventListener('mouseup', e => {
@@ -113,25 +117,27 @@ addEventListener('wheel', e => {
   const d = Math.sign(e.deltaY);
   if (game.phase === 'prep') builder.select(builder.state.index + d);
   else combat.state.slot = (combat.state.slot + d + 3) % 3;
+  audio.select();
 }, { passive: true });
 addEventListener('keydown', e => {
   player.keys.add(e.code);
   if ((e.code === 'Escape' || e.code === 'KeyP') && game.fallbackLook && !game.paused) return pause();
   if (game.paused || game.over) return;
-  const digit = /^Digit(\d)$/.exec(e.code);
-  if (digit) {
-    const n = (Number(digit[1]) + 9) % 10;   // 1 -> 0, ..., 0 -> 9
-    if (game.phase === 'prep') builder.select(n);
-    else if (n < 3) { combat.state.slot = n; combat.clear(); }
-  }
+  if (e.code === 'KeyM') hud.toast(audio.toggleMute() ? 'Ton aus' : 'Ton an');
   if (game.phase === 'prep') {
-    if (e.code === 'KeyR') builder.rotate(e.shiftKey ? -1 : 1);
+    const idx = PIECES.findIndex(p => p.key === e.code);
+    if (idx >= 0) { builder.select(idx); audio.select(); }
+    if (e.code === 'KeyR') { builder.rotate(e.shiftKey ? -1 : 1); audio.rotate(); }
     if (e.code === 'KeyX') {
       const p = builder.removeLooked(camera);
-      if (p) { game.startCoins += p.def.price; hud.toast(`${p.def.name} abgerissen, +${p.def.price} Start-Coins`); }
+      if (p) { game.startCoins += p.def.price; audio.remove(); hud.toast(`${p.def.name} abgerissen, +${p.def.price} Start-Coins`); }
     }
     if (e.code === 'Enter') startBattle(false);
-  } else if (e.code === 'KeyF') combat.pickApple(camera);
+  } else {
+    const digit = /^Digit([1-3])$/.exec(e.code);
+    if (digit) { combat.state.slot = Number(digit[1]) - 1; combat.clear(); audio.select(); }
+    if (e.code === 'KeyF') combat.pickApple(camera);
+  }
 });
 addEventListener('keyup', e => player.keys.delete(e.code));
 addEventListener('blur', () => { player.keys.clear(); game.mouseDown = false; });
@@ -155,16 +161,31 @@ function updateHud(dt) {
   hud.set('inv', prep ? '' : `Stein ${combat.inv.stone} · Holz ${combat.inv.wood} · Eisen ${combat.inv.iron} · Schwefel ${combat.inv.sulfur} · Äpfel ${combat.inv.apple}`);
 
   if (prep) {
-    hud.hotbar(PIECES.map((p, i) => ({ key: String((i + 1) % 10), name: p.name, sub: p.unique ? (pieces.core('me') ? 'steht' : 'gratis') : `${p.price}`, disabled: p.price > game.startCoins || (!!p.unique && !!pieces.core('me')) })), builder.state.index);
+    hud.hotbar(PIECES.map(p => ({ key: p.label, name: p.name, sub: p.unique ? (pieces.core('me') ? 'steht' : 'gratis') : `${p.price}`, disabled: p.price > game.startCoins || (!!p.unique && !!pieces.core('me')) })), builder.state.index);
     const def = PIECES[builder.state.index];
     const s = builder.state;
-    hud.set('target', s.place ? (s.valid ? `${def.name} · ${def.price} Coins · ${def.hp ?? def.price} HP · ${s.rot}°` : s.reason) : (s.reason || ''));
-    hud.set('hint', 'Linksklick platzieren · R / Shift+R drehen · X abreißen · Enter: Kampf starten');
+    hud.set('target', s.place ? (s.valid ? `${def.name} · ${def.price} Coins · ${def.hp ?? def.price} HP · ${s.curRot ?? s.rot}°` : s.reason) : (s.reason || ''));
+    hud.set('hint', 'Linksklick platzieren · R drehen · X abreißen · Boden an Wand zielen = 1. Etage · Enter: Kampf starten');
   } else {
     hud.hotbar(SLOTS(), combat.state.slot);
     hud.set('hint', '1 Hand: Linksklick halten = abbauen · 2/3 werfen: halten = weiter · F Apfel pflücken');
   }
   hud.el('charge').style.width = `${Math.round((combat.state.charging ? combat.state.charge : 0) * 100)}%`;
+}
+
+// ---------- Schritte, Landen, Klettern ----------
+let stepDist = 0, climbSnd = 0;
+function playerSounds(dt) {
+  const ps = player.state;
+  const sprint = player.keys.has('ShiftLeft') || player.keys.has('ShiftRight');
+  if (ps.landSpeed > 4) audio.land(ps.landSpeed);
+  if (ps.climbing && Math.abs(ps.vel.y) > 0.5) {
+    climbSnd -= dt;
+    if (climbSnd <= 0) { climbSnd = 0.33; audio.climb(); }
+  } else if (ps.onGround) {
+    stepDist += Math.hypot(ps.vel.x, ps.vel.z) * dt;
+    if (stepDist > (sprint ? 2.2 : 1.75)) { stepDist = 0; audio.step(ps.surface, sprint); }
+  }
 }
 
 // ---------- Schleife ----------
@@ -180,8 +201,10 @@ function loop() {
       if (game.time <= 0) { game.time = 0; startBattle(true); }
     } else if (!game.over) game.time += dt;
 
-    const colliders = world.colliders.concat(pieces.list);
-    player.update(dt, colliders, MAP.barrierZ);
+    const colliders = world.colliders.concat(...pieces.list.map(p => p.colliders));
+    const climbables = pieces.list.filter(p => p.def.climb).map(p => p.box);
+    player.update(dt, colliders, MAP.barrierZ, climbables);
+    playerSounds(dt);
 
     if (game.phase === 'prep') builder.update(camera, game.startCoins, player.playerBox, true);
     else {
@@ -197,6 +220,7 @@ function loop() {
     }
     updateHud(dt);
   }
+  audio.setListener(camera);
   world.update(dt, t, player.state.pos);
   pieces.update(dt, t);
   hud.update(dt, camera);
@@ -209,7 +233,7 @@ function loop() {
     frames = 0; fpsT = 0;
   }
 }
-player.update(0, world.colliders, MAP.barrierZ);
+player.update(0, world.colliders, MAP.barrierZ, []);
 updateHud(0);
 loop();
-window.__game = { game, world, pieces, player, builder, combat, camera, renderer };
+window.__game = { game, world, pieces, player, builder, combat, camera, renderer, audio };

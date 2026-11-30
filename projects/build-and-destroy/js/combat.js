@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { THROW, DAMAGE_MULT, ECONOMY, RESOURCES, START_INVENTORY } from './data.js';
 
 // Test-Kampf: abbauen, Äpfel pflücken, werfen (halten = weiter), Schaden & Münzen
-export function createCombat(scene, world, pieces, hud) {
+export function createCombat(scene, world, pieces, hud, audio) {
   const inv = { ...START_INVENTORY };
-  const st = { slot: 1, charging: false, charge: 0, cooldown: 0, coins: 0, mineT: 0, mineNode: null, throws: 0, hits: 0, damage: 0 };
+  const st = { slot: 1, charging: false, charge: 0, cooldown: 0, coins: 0, mineT: 0, mineSnd: 0, mineNode: null, throws: 0, hits: 0, damage: 0 };
   const projectiles = [];
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), dir = new THREE.Vector3();
   const ray = new THREE.Ray(), hitP = new THREE.Vector3(), tmpBox = new THREE.Box3();
@@ -64,6 +64,7 @@ export function createCombat(scene, world, pieces, hud) {
     scene.add(mesh);
     projectiles.push({ type, pos: start, vel: dir.clone().multiplyScalar(speedFor(t, st.charge)), mesh, age: 0, spin: new THREE.Vector3(Math.random() * 8, Math.random() * 8, 0) });
     inv[type]--; st.cooldown = THROW.cooldown; st.throws++;
+    audio.throwWhoosh(st.charge);
   }
 
   function throwStart(camera) {
@@ -101,6 +102,7 @@ export function createCombat(scene, world, pieces, hud) {
         const coins = dmg * ECONOMY.coinsPerDamage;
         st.coins += coins; st.hits++; st.damage += dmg;
         hud.floatText(h.point, `-${dmg}`, '#ffd08a');
+        if (pr.type === 'apple') audio.splat(h.point); else audio.hit(p.def.material, h.point);
         burst(h.point, p.def.material === 'wood' ? 0xa8743f : p.def.material === 'iron' ? 0x7b8590 : 0x9c988f, 5, 3, 0.7);
         if (dead) {
           const bonus = Math.round(p.maxHp * ECONOMY.destroyBonus);
@@ -109,11 +111,18 @@ export function createCombat(scene, world, pieces, hud) {
           burst(c, p.def.material === 'wood' ? 0xa8743f : 0x9c988f, 26, 6, 1.6);
           hud.floatText(c, `${p.def.name} zerstört +${bonus}`, '#ffb347');
           const wasCore = p.def.shape === 'core';
+          audio.destroy(p.def.material, c);
           pieces.remove(p);
-          if (wasCore) hud.victory(st);
+          if (wasCore) { hud.victory(st); audio.victory(); }
         }
-      } else hud.floatText(h.point, 'eigenes Teil', '#cfd6dd');
-    } else burst(h.point, pr.type === 'apple' ? 0xc8312b : 0x8f8b84, pr.type === 'apple' ? 8 : 3, 2.5, 0.6);
+      } else { hud.floatText(h.point, 'eigenes Teil', '#cfd6dd'); if (pr.type === 'apple') audio.splat(h.point); else audio.hit(p.def.material, h.point); }
+    } else {
+      if (pr.type === 'apple') audio.splat(h.point);
+      else if (h.kind === 'rock' || h.kind === 'wall') audio.hit('stone', h.point);
+      else if (h.kind === 'tree') audio.hit('wood', h.point);
+      else audio.thud(h.point);
+      burst(h.point, pr.type === 'apple' ? 0xc8312b : 0x8f8b84, pr.type === 'apple' ? 8 : 3, 2.5, 0.6);
+    }
   }
 
   // Flugbahn vorausberechnen (gleiche Physik wie echte Würfe)
@@ -159,6 +168,7 @@ export function createCombat(scene, world, pieces, hud) {
     if (!l.node.tree.apples) return hud.toast('Das ist kein Apfelbaum');
     if (!world.pickApple(l.node.tree)) return hud.toast('Keine Äpfel mehr - wachsen nach');
     inv.apple++;
+    audio.apple();
     hud.floatText(l.point, '+1 Apfel', '#ff8a7a');
   }
 
@@ -175,9 +185,12 @@ export function createCombat(scene, world, pieces, hud) {
         if (st.mineNode !== l.node) { st.mineNode = l.node; st.mineT = 0; }
         const need = RESOURCES[l.node.type].mineTime;
         st.mineT += dt;
+        st.mineSnd -= dt;
+        if (st.mineSnd <= 0) { st.mineSnd = 0.32; audio.mine(l.node.type, l.point); }
         if (Math.random() < dt * 10) burst(l.point, l.node.type === 'wood' ? 0x6b4a2e : l.node.type === 'iron' ? 0xd9823b : l.node.type === 'sulfur' ? 0xe3cf3a : 0x9a958c, 1, 2, 0.5);
         if (st.mineT >= need) {
           st.mineT = 0; inv[l.node.type]++;
+          audio.pickup();
           hud.floatText(l.point, `+1 ${RESOURCES[l.node.type].name}`, '#e8f0e0');
         }
         mineInfo = { name: RESOURCES[l.node.type].name, progress: st.mineT / need };
