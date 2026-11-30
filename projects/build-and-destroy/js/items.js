@@ -66,7 +66,23 @@ const BUILDERS = {
     part(box(0.46, 0.006, 0.006), 0xe8e2d0, { z: -0.16 }),
     part(box(0.02, 0.05, 0.03), 0x8d97a2, { y: -0.05, z: 0.04 }),
   ],
+  iron_ore: () => [part(jitter(new THREE.DodecahedronGeometry(0.13, 0), 0.45), 0x5f5752), part(new THREE.OctahedronGeometry(0.05, 0), 0xd9823b, { x: 0.08, y: 0.05 }), part(new THREE.OctahedronGeometry(0.04, 0), 0xd9823b, { x: -0.06, y: 0.07, z: 0.05 })],
+  tnt: () => [
+    ...[-0.06, 0.06].flatMap(x => [-0.05, 0.05].map(z => part(cyl(0.05, 0.05, 0.28, 8), 0xc8312b, { x, z }))),
+    part(box(0.24, 0.05, 0.22), 0xf1e6cc, { y: 0.02 }),
+    part(cyl(0.008, 0.008, 0.12, 4), 0x333333, { y: 0.19, rz: 0.3 }),
+  ],
+  bomb: () => [part(new THREE.SphereGeometry(0.18, 12, 9), 0x2f2f33), part(cyl(0.19, 0.19, 0.05, 12), 0xc8312b), part(cyl(0.01, 0.01, 0.1, 4), 0x8a6a3a, { y: 0.21 })],
   // Bausätze als Mini-Modelle (ca. 40 cm)
+  shaft: () => [part(cyl(0.035, 0.035, 0.44, 8), 0xa8743f, { rx: Math.PI / 2 }), part(box(0.1, 0.12, 0.06), 0x8d97a2, { z: 0.16 }), part(box(0.1, 0.12, 0.06), 0x8d97a2, { z: -0.16 })],
+  gearbox: () => [part(box(0.3, 0.26, 0.3), 0x51555c), part(cyl(0.09, 0.09, 0.03, 12), 0xf2b84b, { z: 0.16, rx: Math.PI / 2, x: -0.04 }), part(cyl(0.06, 0.06, 0.03, 10), 0xf2b84b, { z: 0.16, rx: Math.PI / 2, x: 0.08, y: -0.05 })],
+  lumberjack: () => [part(box(0.32, 0.06, 0.32), 0xb8b2a6, { y: -0.12 }), part(box(0.24, 0.22, 0.24), 0xa8743f, { y: 0.02 }), part(cyl(0.11, 0.11, 0.015, 14), 0x8d97a2, { z: -0.17, rz: Math.PI / 2 })],
+  furnace: () => [part(box(0.32, 0.05, 0.32), 0xb8b2a6, { y: -0.14 }), part(cyl(0.12, 0.15, 0.26, 8), 0xb8b2a6, { y: 0 }), part(box(0.1, 0.08, 0.02), 0xff7a1a, { y: -0.05, z: -0.14 }), part(cyl(0.04, 0.05, 0.14, 6), 0x51555c, { y: 0.18, x: 0.05 })],
+  tntmixer: () => [part(box(0.32, 0.05, 0.32), 0xb8b2a6, { y: -0.14 }), part(cyl(0.1, 0.1, 0.26, 10), 0x8d97a2, { rz: Math.PI / 2 }), part(cyl(0.105, 0.105, 0.03, 10), 0xc8453b, { rz: Math.PI / 2 })],
+  combiner: () => [part(box(0.32, 0.05, 0.32), 0xb8b2a6, { y: -0.14 }), part(box(0.24, 0.1, 0.24), 0x8d97a2, { y: -0.06 }), part(box(0.1, 0.06, 0.1), 0x51555c, { y: 0.1 }), part(box(0.24, 0.03, 0.04), 0x6b4a2e, { y: 0.15 })],
+  chest: () => [part(box(0.3, 0.2, 0.26), 0xa8743f), part(box(0.31, 0.06, 0.27), 0x6b4a2e, { y: 0.12 }), part(box(0.04, 0.05, 0.02), 0xf2b84b, { y: 0.06, z: -0.14 })],
+  ballista: () => [part(box(0.06, 0.05, 0.42), 0xa8743f), part(box(0.2, 0.03, 0.04), 0x6b4a2e, { x: 0.09, z: -0.14, ry: 0.45 }), part(box(0.2, 0.03, 0.04), 0x6b4a2e, { x: -0.09, z: -0.14, ry: -0.45 }), part(cyl(0.04, 0.06, 0.14, 6), 0x6b4a2e, { y: -0.1 })],
+  trebuchet: () => [part(box(0.34, 0.04, 0.34), 0x6b4a2e, { y: -0.2 }), part(box(0.03, 0.38, 0.03), 0xa8743f, { x: 0.08, rx: 0.2 }), part(box(0.03, 0.38, 0.03), 0xa8743f, { x: -0.08, rx: 0.2 }), part(box(0.03, 0.03, 0.42), 0xa8743f, { y: 0.17, rx: -0.4 }), part(box(0.08, 0.08, 0.08), 0xb8b2a6, { y: 0.1, z: -0.12 })],
   catapult: () => [
     part(box(0.36, 0.06, 0.44), 0x6b4a2e, { y: -0.08 }),
     ...[-0.17, 0.17].flatMap(x => [-0.14, 0.14].map(z => part(cyl(0.05, 0.05, 0.03, 8), 0x5a3b20, { x, z, y: -0.09, rz: Math.PI / 2 }))),

@@ -78,12 +78,15 @@ export const ECONOMY = {
 export const RESOURCES = {
   wood:    { name: 'Holz',     mineTime: 0.9 },
   stone:   { name: 'Stein',    mineTime: 0.7 },
-  iron:    { name: 'Eisen',    mineTime: 1.4 },
+  iron:    { name: 'Eisenerz', mineTime: 1.4 },
   sulfur:  { name: 'Schwefel', mineTime: 1.6 },
   apple:   { name: 'Apfel' },
 };
 
 
+
+// Welches Item ein Rohstoff-Vorkommen liefert (Hand und Maschinen)
+export const NODE_ITEM = { wood: 'wood', stone: 'stone', iron: 'iron_ore', sulfur: 'sulfur' };
 
 export const APPLES = { perTree: 3, regrowSeconds: 120, appleTreeShare: 0.45 };
 
@@ -119,14 +122,17 @@ export const DUMMY_BASE = [
 // ---------- Kampfphase: Werkzeuge, Waffen, Maschinen ----------
 
 // ---------- Items & Inventar ----------
-// max = höchstens so viele pro Slot. throw = kann man werfen, tool = Werkzeug (speed = Abbau-Faktor).
+// max = höchstens so viele pro Slot. throw = kann man werfen, tool = Werkzeug (speed = Abbau-Faktor), place = Bausatz.
 export const ITEMS = {
   stone:      { name: 'Stein',           max: 32, throw: 'stone' },
   wood:       { name: 'Holz',            max: 32 },
+  iron_ore:   { name: 'Eisenerz',        max: 32 },
   iron:       { name: 'Eisen',           max: 32 },
   sulfur:     { name: 'Schwefel',        max: 32 },
   apple:      { name: 'Apfel',           max: 8,  throw: 'apple' },
   ball:       { name: 'Steinkugel',      max: 16, throw: 'ball' },
+  tnt:        { name: 'TNT',             max: 8,  throw: 'tnt' },
+  bomb:       { name: 'Sprengkugel',     max: 8 },
   bolt:       { name: 'Bolzen',          max: 32 },
   stone_axe:  { name: 'Steinaxt',        max: 1, tool: 'axe',  speed: 2 },
   stone_pick: { name: 'Steinspitzhacke', max: 1, tool: 'pick', speed: 2 },
@@ -134,78 +140,128 @@ export const ITEMS = {
   iron_pick:  { name: 'Eisenspitzhacke', max: 1, tool: 'pick', speed: 3.5 },
   crossbow:   { name: 'Armbrust',        max: 1, weapon: 'crossbow' },
   // Bausätze: werden im Inventar gecraftet und aus der Hotbar platziert
-  catapult:   { name: 'Katapult',        max: 1,  place: 'catapult' },
-  miner:      { name: 'Stein-Miner',     max: 1,  place: 'miner' },
-  belt:       { name: 'Laufband',        max: 32, place: 'belt' },
-  compactor:  { name: 'Compactor',       max: 1,  place: 'compactor' },
+  shaft:      { name: 'Welle',           max: 64, place: 'shaft' },
+  gearbox:    { name: 'Getriebebox',     max: 8,  place: 'gearbox' },
   windmill:   { name: 'Windrad',         max: 1,  place: 'windmill' },
   waterwheel: { name: 'Wasserrad',       max: 1,  place: 'waterwheel' },
+  miner:      { name: 'Miner',           max: 1,  place: 'miner' },
+  lumberjack: { name: 'Holzfäller',      max: 1,  place: 'lumberjack' },
+  furnace:    { name: 'Schmelzofen',     max: 1,  place: 'furnace' },
+  compactor:  { name: 'Compactor',       max: 1,  place: 'compactor' },
+  tntmixer:   { name: 'TNT-Mischer',     max: 1,  place: 'tntmixer' },
+  combiner:   { name: 'Kombinierer',     max: 1,  place: 'combiner' },
+  belt:       { name: 'Laufband',        max: 32, place: 'belt' },
+  chest:      { name: 'Kiste',           max: 4,  place: 'chest' },
+  catapult:   { name: 'Katapult',        max: 1,  place: 'catapult' },
+  ballista:   { name: 'Ballista',        max: 1,  place: 'ballista' },
+  trebuchet:  { name: 'Trebuchet',       max: 1,  place: 'trebuchet' },
 };
 // 0-4 = Hotbar, 5-14 = Rucksack
 export const INVENTORY = { slots: 15, hotbar: 5, pickupDist: 1.4, magnetDist: 2.6 };
 export const START_ITEMS = [{ type: 'stone', count: 20 }];
 export const toolFor = type => (type === 'wood' ? 'axe' : 'pick');
 
-// Spielbauten (nur in der Kampfphase, kosten Material). Front = lokale -z-Richtung (Ausgang).
+// ---------- Mechanik ----------
+// Kraftquellen liefern Kraft (bei Tempo 1). Jede Maschine braucht Kraft = stress x Tempo.
+// Braucht ein Netz mehr Kraft als da ist, bleibt das ganze Netz stehen.
+export const MECH = {
+  gearRatios: [0.5, 1, 1.5, 2, 3],
+  connectDist: 0.12,        // so dicht müssen Teile beieinander sein, damit sie verbunden sind
+};
+
+// ---------- Spielbauten ----------
+// Front = lokale -z-Richtung (Ausgang). kind bestimmt das Verhalten.
+// Waffen: ammo = erlaubte Munition (use = Stück pro Schuss), aim 'arc' (Bogen) oder 'flat' (flach, feste Geschwindigkeit).
 export const MACHINES = [
-  { id: 'catapult',   name: 'Katapult',   machine: true, material: 'wood',  shape: 'catapult',   size: [2.4, 2.4, 2.4], hp: 120, cost: { wood: 12, iron: 4 },
-    range: [25, 100], reload: 4, angleDeg: 50, ammoCap: 20, operateDist: 3.2 },
-  { id: 'miner',      name: 'Stein-Miner', machine: true, material: 'iron', shape: 'miner',      size: [1.6, 2.2, 1.6], hp: 80,  cost: { wood: 4, stone: 4, iron: 4 },
-    rate: 3, nodeDist: 3.5, bufferCap: 20, needsPower: true },
-  { id: 'belt',       name: 'Laufband',   machine: true, material: 'iron',  shape: 'belt',       size: [1, 0.3, 1],     hp: 20,  cost: { wood: 1, stone: 1 },
-    speed: 1.3 },
-  { id: 'compactor',  name: 'Compactor',  machine: true, material: 'stone', shape: 'compactor',  size: [1.6, 1.9, 1.6], hp: 100, cost: { stone: 6, iron: 4 },
-    rate: 2.5, stonesPerBall: 3, bufferCap: 12, needsPower: true },
-  { id: 'windmill',   name: 'Windrad',    machine: true, material: 'wood',  shape: 'windmill',   size: [1.4, 6, 1.4],   hp: 60,  cost: { wood: 8, iron: 2 },
-    power: 5.5 },
-  { id: 'waterwheel', name: 'Wasserrad',  machine: true, material: 'wood',  shape: 'waterwheel', size: [2.4, 2.6, 1.0], hp: 60,  cost: { wood: 6 },
-    power: 5.5, inRiver: true },
+  // Kraft & Übertragung
+  { id: 'windmill',   name: 'Windrad',     kind: 'source',  mech: 'source', capacity: 4,  material: 'wood',  shape: 'windmill',   size: [1.4, 6, 1.4],   hp: 60 },
+  { id: 'waterwheel', name: 'Wasserrad',   kind: 'source',  mech: 'source', capacity: 10, material: 'wood',  shape: 'waterwheel', size: [2.4, 2.6, 1.0], hp: 60, inRiver: true },
+  { id: 'shaft',      name: 'Welle',       kind: 'shaft',   mech: 'shaft',  material: 'wood',  shape: 'shaft',   size: [0.5, 0.8, 1],   hp: 15, riverOk: true },
+  { id: 'gearbox',    name: 'Getriebebox', kind: 'gearbox', mech: 'gearbox', material: 'iron', shape: 'gearbox', size: [1, 1, 1],       hp: 40, riverOk: true },
+  // Abbau
+  { id: 'miner',      name: 'Miner',       kind: 'miner', mech: 'consumer', stress: 4, material: 'iron', shape: 'miner',      size: [1.6, 2.2, 1.6], hp: 80, nodes: ['stone', 'iron', 'sulfur'], time: 3, nodeDist: 3.5 },
+  { id: 'lumberjack', name: 'Holzfäller',  kind: 'miner', mech: 'consumer', stress: 3, material: 'wood', shape: 'lumberjack', size: [1.6, 2.0, 1.6], hp: 70, nodes: ['wood'], time: 3, nodeDist: 3.5 },
+  // Verarbeitung: in = Zutaten pro Durchgang, out = Ergebnis
+  { id: 'furnace',    name: 'Schmelzofen', kind: 'processor', mech: 'consumer', stress: 3, material: 'stone', shape: 'furnace',   size: [1.6, 2.0, 1.6], hp: 90, recipe: { in: { iron_ore: 1 }, out: 'iron', time: 3 }, cap: 16 },
+  { id: 'compactor',  name: 'Compactor',   kind: 'processor', mech: 'consumer', stress: 3, material: 'stone', shape: 'compactor', size: [1.6, 1.9, 1.6], hp: 100, recipe: { in: { stone: 3 }, out: 'ball', time: 2.5 }, cap: 16 },
+  { id: 'tntmixer',   name: 'TNT-Mischer', kind: 'processor', mech: 'consumer', stress: 3, material: 'iron',  shape: 'tntmixer',  size: [1.6, 1.8, 1.6], hp: 70, recipe: { in: { sulfur: 2, wood: 1 }, out: 'tnt', time: 4 }, cap: 16 },
+  { id: 'combiner',   name: 'Kombinierer', kind: 'processor', mech: 'consumer', stress: 3, material: 'iron',  shape: 'combiner',  size: [1.6, 1.8, 1.6], hp: 80, recipe: { in: { ball: 1, tnt: 1 }, out: 'bomb', time: 3 }, cap: 8 },
+  // Transport & Lager (Laufbänder laufen ohne Kraft)
+  { id: 'belt',       name: 'Laufband',    kind: 'belt',  material: 'iron', shape: 'belt',  size: [1, 0.3, 1],     hp: 20, speed: 1.3 },
+  { id: 'chest',      name: 'Kiste',       kind: 'chest', material: 'wood', shape: 'chest', size: [1, 0.9, 1],     hp: 40, cap: 160 },
+  // Waffen: laufen mit Kraft oder solange ein Spieler F hält
+  { id: 'catapult',   name: 'Katapult',    kind: 'weapon', mech: 'consumer', stress: 4, material: 'wood', shape: 'catapult',  size: [2.4, 2.4, 2.4], hp: 120,
+    range: [25, 100], reload: 4, aim: 'arc', angleDeg: 50, ammoCap: 20, operateDist: 3.2, launchY: 2.8,
+    ammo: { bomb: { use: 1, damage: 30, projectile: 'bomb' }, ball: { use: 1, damage: 30, projectile: 'ball' }, stone: { use: 2, damage: 14, projectile: 'rubble' } } },
+  { id: 'ballista',   name: 'Ballista',    kind: 'weapon', mech: 'consumer', stress: 3, material: 'wood', shape: 'ballista',  size: [1.8, 1.6, 2.2], hp: 90,
+    range: [8, 90], reload: 2.5, aim: 'flat', speed: 42, ammoCap: 24, operateDist: 3, launchY: 1.3,
+    ammo: { bolt: { use: 1, damage: 35, projectile: 'bigbolt' } } },
+  { id: 'trebuchet',  name: 'Trebuchet',   kind: 'weapon', mech: 'consumer', stress: 6, material: 'wood', shape: 'trebuchet', size: [3, 6, 3],       hp: 160,
+    range: [50, 140], reload: 8, aim: 'arc', angleDeg: 45, ammoCap: 12, operateDist: 3.8, launchY: 6,
+    ammo: { bomb: { use: 1, damage: 70, projectile: 'bomb' }, ball: { use: 1, damage: 60, projectile: 'ball' } } },
 ];
+for (const m of MACHINES) m.machine = true;
 export const machineById = Object.fromEntries(MACHINES.map(m => [m.id, m]));
 
-// Shop (Gebäude, mit F öffnen): Kaufen mit Münzen. Baupläne schalten das Rezept im Inventar frei.
+// Shop (Gebäude, mit F öffnen): Kaufen mit Münzen. Baupläne schalten Rezepte im Inventar frei. (Preise sind Platzhalter)
 export const SHOP = [
   { group: 'Werkzeuge', name: 'Steinaxt',        price: 25,  give: { item: 'stone_axe' },  info: 'Holz 2x schneller' },
-  { group: 'Werkzeuge', name: 'Steinspitzhacke', price: 25,  give: { item: 'stone_pick' }, info: 'Stein, Eisen, Schwefel 2x schneller' },
+  { group: 'Werkzeuge', name: 'Steinspitzhacke', price: 25,  give: { item: 'stone_pick' }, info: 'Stein, Erz, Schwefel 2x schneller' },
   { group: 'Werkzeuge', name: 'Eisenaxt',        price: 90,  give: { item: 'iron_axe' },   info: 'Holz 3,5x schneller' },
-  { group: 'Werkzeuge', name: 'Eisenspitzhacke', price: 90,  give: { item: 'iron_pick' },  info: 'Stein, Eisen, Schwefel 3,5x schneller' },
-  { group: 'Baupläne',  name: 'Katapult',        price: 120, give: { plan: 'catapult' },   info: 'zielt selbst, 25-100 m' },
-  { group: 'Baupläne',  name: 'Stein-Miner',     price: 100, give: { plan: 'miner' },      info: 'baut neben Fels/Erz ab' },
-  { group: 'Baupläne',  name: 'Laufband',        price: 30,  give: { plan: 'belt' },       info: 'transportiert Items' },
-  { group: 'Baupläne',  name: 'Compactor',       price: 80,  give: { plan: 'compactor' },  info: '3 Steine = 1 Steinkugel' },
-  { group: 'Baupläne',  name: 'Windrad',         price: 60,  give: { plan: 'windmill' },   info: 'Strom im Umkreis 5,5 m' },
-  { group: 'Baupläne',  name: 'Wasserrad',       price: 40,  give: { plan: 'waterwheel' }, info: 'Strom, nur im Fluss' },
+  { group: 'Werkzeuge', name: 'Eisenspitzhacke', price: 90,  give: { item: 'iron_pick' },  info: 'Stein, Erz, Schwefel 3,5x schneller' },
+  { group: 'Mechanik',  name: 'Windrad',         price: 30,  give: { plan: 'windmill' },   info: 'Kraft 4' },
+  { group: 'Mechanik',  name: 'Wasserrad',       price: 60,  give: { plan: 'waterwheel' }, info: 'Kraft 10, nur im Fluss' },
+  { group: 'Mechanik',  name: 'Welle + Getriebe', price: 40, give: { plan: 'mech' },       info: 'Kraft übertragen, Tempo 0,5-3x' },
+  { group: 'Maschinen', name: 'Miner',           price: 100, give: { plan: 'miner' },      info: 'neben Fels, Erz oder Schwefel' },
+  { group: 'Maschinen', name: 'Holzfäller',      price: 80,  give: { plan: 'lumberjack' }, info: 'neben einem Baum' },
+  { group: 'Maschinen', name: 'Schmelzofen',     price: 50,  give: { plan: 'furnace' },    info: 'Eisenerz zu Eisen' },
+  { group: 'Maschinen', name: 'Compactor',       price: 80,  give: { plan: 'compactor' },  info: '3 Steine = 1 Steinkugel' },
+  { group: 'Maschinen', name: 'TNT-Mischer',     price: 120, give: { plan: 'tntmixer' },   info: '2 Schwefel + 1 Holz = TNT' },
+  { group: 'Maschinen', name: 'Kombinierer',     price: 100, give: { plan: 'combiner' },   info: 'Steinkugel + TNT = Sprengkugel' },
+  { group: 'Maschinen', name: 'Laufband + Kiste', price: 40, give: { plan: 'logistics' },  info: 'transportieren und lagern' },
+  { group: 'Waffen',    name: 'Katapult',        price: 120, give: { plan: 'catapult' },   info: 'Bogen, 25-100 m' },
+  { group: 'Waffen',    name: 'Ballista',        price: 150, give: { plan: 'ballista' },   info: 'flach, Bolzen, 8-90 m' },
+  { group: 'Waffen',    name: 'Trebuchet',       price: 220, give: { plan: 'trebuchet' },  info: 'riesig, 50-140 m' },
 ];
 // Rezepte im Inventar (E). plan = braucht den Bauplan aus dem Shop. Kosten kommen aus dem Inventar.
 export const CRAFT = [
   { name: 'Armbrust',      cost: { wood: 4, iron: 3 }, give: { item: 'crossbow', count: 1 } },
   { name: '5 Bolzen',      cost: { wood: 2, iron: 1 }, give: { item: 'bolt', count: 5 } },
-  { name: 'Katapult',      plan: 'catapult',   cost: { wood: 12, iron: 4 },          give: { item: 'catapult', count: 1 } },
-  { name: 'Stein-Miner',   plan: 'miner',      cost: { wood: 4, stone: 4, iron: 4 }, give: { item: 'miner', count: 1 } },
-  { name: '4 Laufbänder',  plan: 'belt',       cost: { wood: 4, stone: 4 },          give: { item: 'belt', count: 4 } },
+  { name: 'Windrad',       plan: 'windmill',   cost: { wood: 10 },                   give: { item: 'windmill', count: 1 } },
+  { name: 'Wasserrad',     plan: 'waterwheel', cost: { wood: 12, stone: 4 },         give: { item: 'waterwheel', count: 1 } },
+  { name: '4 Wellen',      plan: 'mech',       cost: { wood: 2 },                    give: { item: 'shaft', count: 4 } },
+  { name: 'Getriebebox',   plan: 'mech',       cost: { wood: 2, iron: 2 },           give: { item: 'gearbox', count: 1 } },
+  { name: 'Miner',         plan: 'miner',      cost: { wood: 4, stone: 4, iron: 4 }, give: { item: 'miner', count: 1 } },
+  { name: 'Holzfäller',    plan: 'lumberjack', cost: { wood: 4, iron: 3 },           give: { item: 'lumberjack', count: 1 } },
+  { name: 'Schmelzofen',   plan: 'furnace',    cost: { stone: 10 },                  give: { item: 'furnace', count: 1 } },
   { name: 'Compactor',     plan: 'compactor',  cost: { stone: 6, iron: 4 },          give: { item: 'compactor', count: 1 } },
-  { name: 'Windrad',       plan: 'windmill',   cost: { wood: 8, iron: 2 },           give: { item: 'windmill', count: 1 } },
-  { name: 'Wasserrad',     plan: 'waterwheel', cost: { wood: 6 },                    give: { item: 'waterwheel', count: 1 } },
+  { name: 'TNT-Mischer',   plan: 'tntmixer',   cost: { wood: 4, stone: 4, iron: 4 }, give: { item: 'tntmixer', count: 1 } },
+  { name: 'Kombinierer',   plan: 'combiner',   cost: { wood: 4, iron: 6 },           give: { item: 'combiner', count: 1 } },
+  { name: '4 Laufbänder',  plan: 'logistics',  cost: { wood: 4, stone: 4 },          give: { item: 'belt', count: 4 } },
+  { name: 'Kiste',         plan: 'logistics',  cost: { wood: 6 },                    give: { item: 'chest', count: 1 } },
+  { name: 'Katapult',      plan: 'catapult',   cost: { wood: 12, iron: 4 },          give: { item: 'catapult', count: 1 } },
+  { name: 'Ballista',      plan: 'ballista',   cost: { wood: 8, iron: 6 },           give: { item: 'ballista', count: 1 } },
+  { name: 'Trebuchet',     plan: 'trebuchet',  cost: { wood: 20, stone: 10, iron: 6 }, give: { item: 'trebuchet', count: 1 } },
 ];
 
 export const CROSSBOW = { speed: 55, damage: 8, reload: 1.1, radius: 0.05 };
 
-// Katapult-Munition: Steinkugel (aus dem Compactor) oder 2 lose Steine
-export const CATAPULT_AMMO = {
-  ball:  { use: 1, damage: 30, projectile: 'ball' },
-  stone: { use: 2, damage: 14, projectile: 'rubble' },
-};
-
-// Zusätzliche Projektile (Schaden kommt vom Abschuss)
+// Projektile (Schaden kommt vom Abschuss). explode = Flächenschaden mit Radius.
 export const PROJECTILES = {
-  bolt:   { radius: 0.05, color: 0x7a5a38 },
-  ball:   { radius: 0.24, color: 0x6f6a62 },
-  rubble: { radius: 0.2,  color: 0x8f8b84 },
+  bolt:    { radius: 0.05, color: 0x7a5a38 },
+  bigbolt: { radius: 0.1,  color: 0x6b4a2e },
+  ball:    { radius: 0.24, color: 0x6f6a62 },
+  rubble:  { radius: 0.2,  color: 0x8f8b84 },
+  bomb:    { radius: 0.26, color: 0x2f2f33, explode: { radius: 3.2, damage: 25, knock: 9 } },
+  tnt:     { radius: 0.15, color: 0xc8312b, explode: { radius: 3.0, damage: 30, knock: 10 } },
 };
-DAMAGE_MULT.bolt   = { wood: 1.2, stone: 0.3, iron: 0.2, core: 0.8 };
-DAMAGE_MULT.ball   = { wood: 1.0, stone: 0.7, iron: 0.4, core: 1.0 };
-DAMAGE_MULT.ball   = { wood: 1.0, stone: 0.7, iron: 0.4, core: 1.0 };
-DAMAGE_MULT.rubble = { wood: 1.0, stone: 0.7, iron: 0.4, core: 1.0 };
+THROW.tnt = { name: 'TNT', minSpeed: 8, maxSpeed: 17, chargeTime: 1.2, damage: 10, radius: 0.15, color: 0xc8312b };
+DAMAGE_MULT.bolt    = { wood: 1.2, stone: 0.3, iron: 0.2, core: 0.8 };
+DAMAGE_MULT.bigbolt = { wood: 1.2, stone: 0.4, iron: 0.3, core: 0.8 };
+DAMAGE_MULT.ball    = { wood: 1.0, stone: 0.7, iron: 0.4, core: 1.0 };
+DAMAGE_MULT.rubble  = { wood: 1.0, stone: 0.7, iron: 0.4, core: 1.0 };
+DAMAGE_MULT.bomb    = { wood: 1.5, stone: 1.2, iron: 0.8, core: 1.2 };
+DAMAGE_MULT.tnt     = { wood: 1.5, stone: 1.2, iron: 0.8, core: 1.2 };
 
 // Test-Taste G: Münzen + Material (fällt vor die Füße) zum schnellen Ausprobieren (nur Prototyp)
-export const CHEAT = { coins: 500, items: { wood: 32, stone: 32, iron: 32 } };
+export const CHEAT = { coins: 800, items: { wood: 64, stone: 64, iron: 32 } };

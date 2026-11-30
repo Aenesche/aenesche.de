@@ -220,13 +220,13 @@ export function createPieces(scene) {
     p.colliders = def.shape === 'stairs' ? stepBoxes(def, x, y, z, rotDeg) : def.climb ? [] : [p];
     p.baseColors = meshes.map(m => m.material.color.clone());
     for (const m of meshes) m.userData.piece = p;
-    list.push(p);
+    list.push(p); api.version++;
     return p;
   }
 
   function remove(p) {
     const i = list.indexOf(p); if (i < 0) return;
-    list.splice(i, 1);
+    list.splice(i, 1); api.version++;
     scene.remove(p.group);
     for (const m of p.meshes) m.material.dispose();
   }
@@ -256,5 +256,6 @@ export function createPieces(scene) {
   const totalHp = owner => list.reduce((s, p) => s + (p.owner === owner && !p.def.machine && !p.def.scoreless ? p.hp : 0), 0);
   const core = owner => list.find(p => p.owner === owner && p.def.shape === 'core');
 
-  return { list, add, remove, damage, update, totalHp, core };
+  const api = { list, add, remove, damage, update, totalHp, core, version: 0 };
+  return api;
 }

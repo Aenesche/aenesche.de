@@ -46,6 +46,14 @@ const drops = createDrops(world, pieces, itemRenderer);
 const combat = createCombat(scene, world, pieces, hud, audio, inv, drops);
 const machines = createMachines(scene, world, pieces, combat, audio, drops, itemRenderer);
 const hand = createHand();
+// Explosionen schubsen den Spieler weg (nur lokal berechnet)
+combat.onExplosion = (at, spec) => {
+  const ps = player.state, c = ps.pos.clone().setY(ps.pos.y + 0.9);
+  const d = c.distanceTo(at), r = spec.radius * 1.8;
+  if (d > r) return;
+  const k = spec.knock * (1 - d / r), dir = c.sub(at).setY(0).normalize();
+  ps.vel.x += dir.x * k; ps.vel.z += dir.z * k; ps.vel.y = Math.max(ps.vel.y, k * 0.6); ps.onGround = false;
+};
 
 // Dummy-Basis des Gegners (gespiegelt auf z < 0)
 for (const e of DUMMY_BASE) {
@@ -126,7 +134,7 @@ function renderShop() {
 const invEl = hud.el('invui');
 const invUI = createInventoryUI({
   root: invEl, inv, icons, fmtCost,
-  recipes: () => CRAFT.map(r => ({ ...r, locked: !!r.plan && !game.plans.has(r.plan) })),
+  recipes: () => CRAFT.map(r => ({ ...r, locked: !!r.plan && !game.plans.has(r.plan) })).sort((a, b) => a.locked - b.locked),
   onCraft: craft,
   onDropOut: st => { const dir = new THREE.Vector3(); camera.getWorldDirection(dir); drops.spawn(st.type, st.count, camera.position.clone().addScaledVector(dir, 0.8), dir.multiplyScalar(2.5).setY(1.5), 1.5); audio.remove(); },
   onChange: () => audio.select(),
@@ -293,12 +301,7 @@ addEventListener('keydown', e => {
     if (p) {
       const at = p.box.getCenter(new THREE.Vector3());
       combat.give(p.def.id, 1, at);
-      const m = p.m;
-      if (m) {
-        for (const [k, v] of Object.entries(m.ammo)) if (v) drops.spawn(k, v, at);
-        for (const [k, v] of Object.entries(m.buffer)) if (v) drops.spawn(k, v, at);
-        for (const it of m.items) drops.spawn(it.type, 1, at);
-      }
+      for (const [k, v] of Object.entries(machines.contents(p))) drops.spawn(k, v, at);
       audio.remove(); hud.toast(`${p.def.name} eingepackt`);
     }
   }
@@ -306,12 +309,12 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyF') {
     if (lookedShop()) return openUI('shop');
     const m = lookedMachine();
-    if (m) { const msg = machines.interact(m, inv); if (msg) { audio.load(); hud.toast(msg); } }
+    if (m) { const msg = machines.interact(m, inv, combat.give, e.shiftKey); if (msg) { audio.load(); hud.toast(msg); } }
     else combat.pickApple(camera);
   }
   if (e.code === 'KeyT') {
     const m = lookedMachine(8);
-    if (m && m.def.id === 'catapult') { const mode = machines.toggleMode(m); audio.select(); hud.toast(`Ziel: ${mode === 'near' ? 'nächstes Bauwerk' : 'meiste HP'}`); }
+    if (m && m.def.kind === 'weapon') { const mode = machines.toggleMode(m); audio.select(); hud.toast(`Ziel: ${mode === 'near' ? 'nächstes Bauwerk' : 'meiste HP'}`); }
   }
 });
 addEventListener('keyup', e => player.keys.delete(e.code));
@@ -341,9 +344,9 @@ function updateHud() {
     if (pd) {
       const s = builder.state;
       hud.set('target', s.place ? (s.valid ? `${pd.name} bauen · ${s.curRot ?? s.rot}°` : s.reason) : (s.reason || ''));
-      hud.set('inv', `${pd.name} · Linksklick bauen · R drehen${pd.needsPower ? ' · braucht Strom (Windrad/Wasserrad)' : ''}`);
+      hud.set('inv', `${pd.name} · Linksklick bauen · R drehen${pd.mech === 'consumer' ? ` · braucht ${pd.stress} Kraft (über Wellen von Wind-/Wasserrad)` : pd.mech === 'source' ? ` · liefert ${pd.capacity} Kraft` : ''}`);
     } else hud.set('inv', held === 'crossbow' ? `Armbrust · ${inv.count('bolt')} Bolzen` : held ? `${ITEMS[held].name}${ITEMS[held].throw ? ' · halten = weiter werfen' : ITEMS[held].tool ? ' · Linksklick halten = abbauen' : ''} · Q wegwerfen` : 'Hand · Linksklick halten = abbauen');
-    hud.set('hint', '1-5 Hotbar · E Inventar + Herstellen · Q wegwerfen · F Shop/Katapult/Apfel · X Maschine einpacken · T Katapult-Ziel · G Test-Geld');
+    hud.set('hint', '1-5 Hotbar · E Inventar + Herstellen · Q wegwerfen · F benutzen (Getriebe, Maschine, Kiste, Shop) · F halten = Waffe bedienen · X einpacken · T Ziel · G Test-Geld');
   }
   hud.el('charge').style.width = `${Math.round((cst.charging ? cst.charge : cst.mining ? cst.mineProgress : 0) * 100)}%`;
 }
@@ -363,13 +366,13 @@ function playerSounds(dt) {
   }
 }
 
-// Katapult, das der Spieler gerade bedient (F gehalten und nah dran)
+// Waffe, die der Spieler gerade bedient (F gehalten und nah dran)
 function operatedCatapult() {
   if (!player.keys.has('KeyF') || game.ui) return null;
   let best = null, bd = Infinity;
   const pp = player.state.pos;
   for (const p of pieces.list) {
-    if (p.owner !== 'me' || p.def.id !== 'catapult') continue;
+    if (p.owner !== 'me' || p.def.kind !== 'weapon') continue;
     const c = p.box.getCenter(new THREE.Vector3()), d = Math.hypot(c.x - pp.x, c.z - pp.z);
     if (d < p.def.operateDist && d < bd) { bd = d; best = p; }
   }
@@ -411,7 +414,7 @@ function loop() {
         const own = lookedMachine(6), shop = lookedShop();
         if (mineInfo) hud.set('target', `${mineInfo.name} abbauen (${mineInfo.tool})`);
         else if (aim) hud.set('target', aim.piece && aim.piece.owner === 'enemy' ? `${aim.piece.def.name} · ${aim.piece.hp}/${aim.piece.maxHp} HP · ${Math.round(aim.dist)} m` : `ca. ${Math.round(aim.dist)} m`);
-        else if (operating) hud.set('target', `Du bedienst das Katapult · ${machines.status(operating)}`);
+        else if (operating) hud.set('target', `Du bedienst: ${machines.status(operating)}`);
         else if (shop) hud.set('target', 'Shop · F öffnen');
         else if (own) hud.set('target', machines.status(own));
         else {

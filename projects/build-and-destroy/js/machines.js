@@ -1,63 +1,144 @@
 import * as THREE from './three.js';
-import { CATAPULT_AMMO, THROW } from './data.js';
+import { THROW, MECH, NODE_ITEM, ITEMS } from './data.js';
 
-// Laufzeit der Spielbauten: Strom, Förderbänder, Miner, Compactor, Katapult
+// Laufzeit der Spielbauten: Mechanik-Netze, Förderbänder, Miner, Verarbeitung, Kisten, Waffen
 export function createMachines(scene, world, pieces, combat, audio, drops, renderer) {
-  const _c = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(1, 1, 1);
+  const _c = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
   const tmpBox = new THREE.Box3();
 
-  const state = p => (p.m ??= { buffer: { stone: 0, iron: 0, ball: 0 }, t: 0, ammo: { stone: 0, ball: 0 }, mode: 'near', reload: 1, anim: 0, items: [], powered: false, yaw: null, target: null, retarget: 0 });
+  const state = p => (p.m ??= { t: 0, speed: 0, anim: 0, items: [], in: {}, out: null, ammo: {}, store: {}, mode: 'near', reload: 1, target: null, retarget: 0, yaw: null, ratioI: 1, net: null, spin: 0 });
   const center = (p, out = _c) => p.box.getCenter(out);
   const fwd = (p, out = _f) => { const r = p.rot * Math.PI / 180; return out.set(-Math.sin(r), 0, -Math.cos(r)); };
   const mine = () => pieces.list.filter(p => p.owner === 'me' && p.def.machine);
+  const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
+  const ratioOf = p => MECH.gearRatios[state(p).ratioI];
 
-  // Was steht direkt vor dem Ausgang eines Teils?
+  // ---------- Mechanik: Netze aus verbundenen Teilen ----------
+  let graphVersion = -1, adj = new Map(), solveT = 0;
+  function rebuildGraph() {
+    const mech = pieces.list.filter(p => p.owner === 'me' && p.def.mech);
+    adj = new Map(mech.map(p => [p, []]));
+    for (let i = 0; i < mech.length; i++) {
+      tmpBox.copy(mech[i].box).expandByScalar(MECH.connectDist);
+      for (let j = i + 1; j < mech.length; j++) {
+        const a = mech[i], b = mech[j];
+        if (a.def.mech === 'consumer' && b.def.mech === 'consumer') continue;   // Maschinen geben keine Kraft weiter
+        if (tmpBox.intersectsBox(b.box)) { adj.get(a).push(b); adj.get(b).push(a); }
+      }
+    }
+    graphVersion = pieces.version;
+  }
+  const transmits = p => p.def.mech !== 'consumer';
+
+  function solve() {
+    if (graphVersion !== pieces.version) rebuildGraph();
+    const seen = new Set();
+    for (const start of adj.keys()) {
+      if (seen.has(start)) continue;
+      // Zusammenhängendes Netz einsammeln
+      const comp = [], stack = [start]; seen.add(start);
+      while (stack.length) {
+        const u = stack.pop(); comp.push(u);
+        for (const v of adj.get(u)) if (!seen.has(v) && (transmits(u) || transmits(v))) { seen.add(v); stack.push(v); }
+      }
+      const capacity = comp.reduce((s, p) => s + (p.def.mech === 'source' ? p.def.capacity : 0), 0);
+      // Tempo von den Quellen aus verteilen (Getriebe ändern es)
+      const speed = new Map(), queue = [];
+      for (const p of comp) if (p.def.mech === 'source') { speed.set(p, 1); queue.push(p); }
+      while (queue.length) {
+        const u = queue.shift(), su = speed.get(u);
+        if (!transmits(u)) continue;
+        for (const v of adj.get(u)) {
+          if (speed.has(v)) continue;
+          let sv = su;
+          if (u.def.mech === 'gearbox' && state(u).from !== v) sv = su * ratioOf(u);
+          if (v.def.mech === 'gearbox') state(v).from = u;
+          speed.set(v, sv); queue.push(v);
+        }
+      }
+      const demand = comp.reduce((s, p) => s + (p.def.mech === 'consumer' ? p.def.stress * (speed.get(p) || 0) : 0), 0);
+      const net = { capacity, demand, overloaded: demand > capacity + 1e-6 };
+      for (const p of comp) {
+        const m = state(p);
+        m.speed = net.overloaded ? 0 : (speed.get(p) || 0);
+        m.net = net;
+      }
+    }
+  }
+
+  // ---------- Items weitergeben ----------
   function frontTarget(p) {
     center(p, _p); fwd(p);
     _p.addScaledVector(_f, p.def.size[2] / 2 + 0.3); _p.y = p.box.min.y + 0.2;
     for (const q of pieces.list) {
-      if (q === p || q.owner !== 'me' || !q.def.machine) continue;
+      if (q === p || q.owner !== 'me' || !q.def.machine || !['belt', 'chest', 'processor', 'weapon'].includes(q.def.kind)) continue;
       if (tmpBox.copy(q.box).expandByScalar(0.3).containsPoint(_p)) return q;
     }
     return null;
   }
   function accepts(q, type) {
     const m = state(q), d = q.def;
-    if (d.id === 'belt') return m.items.length < 2 && (!m.items.length || m.items[m.items.length - 1].t > 0.5);
-    if (d.id === 'compactor') return type === 'stone' && m.buffer.stone < d.bufferCap;
-    if (d.id === 'catapult') return (type === 'stone' || type === 'ball') && m.ammo.stone + m.ammo.ball < d.ammoCap;
+    switch (d.kind) {
+      case 'belt': return m.items.length < 2 && (!m.items.length || m.items[m.items.length - 1].t > 0.5);
+      case 'chest': return sum(m.store) < d.cap;
+      case 'processor': return type in d.recipe.in && (m.in[type] || 0) < d.cap;
+      case 'weapon': return type in d.ammo && sum(m.ammo) < d.ammoCap;
+    }
     return false;
   }
   function insert(q, type) {
     const m = state(q), d = q.def;
-    if (d.id === 'belt') m.items.push({ type, t: 0 });
-    else if (d.id === 'compactor') m.buffer.stone++;
-    else if (d.id === 'catapult') m.ammo[type]++;
+    if (d.kind === 'belt') m.items.push({ type, t: 0 });
+    else if (d.kind === 'chest') m.store[type] = (m.store[type] || 0) + 1;
+    else if (d.kind === 'processor') m.in[type] = (m.in[type] || 0) + 1;
+    else if (d.kind === 'weapon') m.ammo[type] = (m.ammo[type] || 0) + 1;
   }
   // Ausgabe nach vorne: in die nächste Maschine/aufs Band, sonst auf den Boden (wenn dort noch Platz ist)
-  function frontPoint(p, out) {
-    center(p, out); fwd(p, _f);
-    out.addScaledVector(_f, p.def.size[2] / 2 + 0.35); out.y = p.box.min.y + 0.5;
-    return out;
-  }
   function output(p, type) {
     const q = frontTarget(p);
     if (q) { if (accepts(q, type)) { insert(q, type); return true; } return false; }
-    const at = frontPoint(p, new THREE.Vector3());
+    center(p, _p); fwd(p, _f);
+    const at = _p.clone().addScaledVector(_f, p.def.size[2] / 2 + 0.35); at.y = p.box.min.y + 0.5;
     if (drops.near(type, at, 2) >= 24) return false;
-    drops.spawn(type, 1, at, fwd(p, new THREE.Vector3()).multiplyScalar(1.2).setY(0.6), 0.3);
+    drops.spawn(type, 1, at, _f.clone().multiplyScalar(1.2).setY(0.6), 0.3);
     return true;
   }
   drops.setAccept((q, type) => (accepts(q, type) ? (insert(q, type), true) : false));
 
-  // Ziel fürs Katapult: nächstes gegnerisches Bauteil in Reichweite oder das mit den meisten HP
+  // ---------- Waffen ----------
+  // Abschuss-Geschwindigkeit zum Ziel: Bogen mit festem Winkel oder flach mit fester Geschwindigkeit
+  function aimVelocity(d, start, tc, jitter = true) {
+    const h = new THREE.Vector3(tc.x - start.x, 0, tc.z - start.z), dx = h.length(), dy = tc.y - start.y, g = THROW.gravity;
+    h.normalize();
+    let th, v;
+    if (d.aim === 'flat') {
+      v = d.speed;
+      const disc = v ** 4 - g * (g * dx * dx + 2 * dy * v * v);
+      if (disc < 0) return null;
+      th = Math.atan((v * v - Math.sqrt(disc)) / (g * dx));
+    } else {
+      th = d.angleDeg * Math.PI / 180;
+      let den = 2 * Math.cos(th) ** 2 * (dx * Math.tan(th) - dy);
+      if (den <= 0) { th = 1.2; den = 2 * Math.cos(th) ** 2 * (dx * Math.tan(th) - dy); }
+      v = Math.sqrt(g * dx * dx / den);
+    }
+    if (jitter) {
+      v *= 1 + (Math.random() - 0.5) * (d.aim === 'flat' ? 0.01 : 0.04);
+      h.applyAxisAngle(new THREE.Vector3(0, 1, 0), (Math.random() - 0.5) * 0.02);
+    }
+    const vel = h.multiplyScalar(v * Math.cos(th)); vel.y = v * Math.sin(th);
+    return vel;
+  }
+  const launchPoint = p => { const c = center(p, new THREE.Vector3()); return new THREE.Vector3(c.x, p.box.min.y + p.def.launchY, c.z); };
+
   function findTarget(p, mode) {
-    const c = center(p, new THREE.Vector3()), [r0, r1] = p.def.range;
+    const c = center(p, new THREE.Vector3()), [r0, r1] = p.def.range, start = launchPoint(p);
     let best = null, bestScore = -Infinity;
     for (const q of pieces.list) {
       if (q.owner !== 'enemy') continue;
-      const qc = q.box.getCenter(_p), d = Math.hypot(qc.x - c.x, qc.z - c.z);
+      const qc = q.box.getCenter(new THREE.Vector3()), d = Math.hypot(qc.x - c.x, qc.z - c.z);
       if (d < r0 || d > r1) continue;
+      if (p.def.aim === 'flat' && !aimVelocity(p.def, start, qc, false)) continue;
       const score = mode === 'hp' ? q.hp * 1000 - d : -d;
       if (score > bestScore) { bestScore = score; best = q; }
     }
@@ -66,100 +147,109 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
 
   function fire(p, target) {
     const m = state(p), d = p.def;
-    const kind = m.ammo.ball >= CATAPULT_AMMO.ball.use ? 'ball' : m.ammo.stone >= CATAPULT_AMMO.stone.use ? 'stone' : null;
+    const kind = Object.keys(d.ammo).find(k => (m.ammo[k] || 0) >= d.ammo[k].use);
     if (!kind) return false;
-    const ammo = CATAPULT_AMMO[kind];
+    const ammo = d.ammo[kind];
+    const start = launchPoint(p), tc = target.box.getCenter(new THREE.Vector3());
+    const vel = aimVelocity(d, start, tc);
+    if (!vel) return false;
     m.ammo[kind] -= ammo.use;
-    const c = center(p, new THREE.Vector3()), tc = target.box.getCenter(new THREE.Vector3());
-    const start = new THREE.Vector3(c.x, p.box.min.y + 2.8, c.z);
-    const h = new THREE.Vector3(tc.x - start.x, 0, tc.z - start.z);
-    const dx = h.length(); h.normalize();
-    start.addScaledVector(h, 0.4);
-    let th = d.angleDeg * Math.PI / 180, dy = tc.y - start.y;
-    let denom = 2 * Math.cos(th) ** 2 * (dx * Math.tan(th) - dy);
-    if (denom <= 0) { th = 1.2; denom = 2 * Math.cos(th) ** 2 * (dx * Math.tan(th) - dy); }
-    const v = Math.sqrt(THROW.gravity * dx * dx / denom) * (1 + (Math.random() - 0.5) * 0.04);
-    const yawJ = (Math.random() - 0.5) * 0.02;
-    h.applyAxisAngle(new THREE.Vector3(0, 1, 0), yawJ);
-    const vel = h.multiplyScalar(v * Math.cos(th)); vel.y = v * Math.sin(th);
     combat.spawn(ammo.projectile, start, vel, ammo.damage, p);
-    audio.catapultFire(c);
+    if (d.id === 'ballista') audio.ballista(start); else audio.catapultFire(start);
     m.anim = 1; m.reload = d.reload;
     return true;
   }
 
   const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+  const ARM = { catapult: [0, -1.75], trebuchet: [0.85, -1.9] };
 
+  // ---------- Pro Bild ----------
   function update(dt, t, operating) {
-    const list = mine();
-    const gens = list.filter(p => p.def.power);
-    for (const p of list) {
-      const m = state(p), d = p.def, ud = p.group.userData;
-      if (d.needsPower || d.id === 'catapult') {
-        const c = center(p, new THREE.Vector3());
-        m.powered = gens.some(g => { const gc = g.box.getCenter(_p); return Math.hypot(gc.x - c.x, gc.z - c.z) <= g.def.power; });
-      }
-      switch (d.id) {
-        case 'windmill': ud.rotor.rotation.z += dt * 1.7; break;
-        case 'waterwheel': ud.wheel.rotation.x -= dt * 1.1; break;
-        case 'miner': {
-          const type = p.node?.type === 'iron' ? 'iron' : 'stone';
-          if (m.buffer[type] > 0 && output(p, type)) m.buffer[type]--;
-          const working = m.powered && m.buffer[type] === 0;
-          if (working) {
-            m.t += dt;
-            ud.drill.rotation.y += dt * 14;
-            ud.drill.position.y = 0.75 + Math.sin(t * 22) * 0.04;
-            if (m.t >= d.rate) { m.t = 0; if (!output(p, type)) m.buffer[type]++; audio.minerTick(center(p, new THREE.Vector3())); }
-          }
-          ud.lamp?.material.emissive?.set(working ? 0x22cc55 : m.powered ? 0xcc8800 : 0x000000);
+    solveT -= dt;
+    if (solveT <= 0 || graphVersion !== pieces.version) { solveT = 0.25; solve(); }
+    for (const p of mine()) {
+      const m = state(p), d = p.def, ud = p.group.userData, sp = m.speed;
+      m.spin += dt * sp * 3;
+      switch (d.kind) {
+        case 'source':
+          if (ud.rotor) ud.rotor.rotation.z = m.spin * 0.6;
+          if (ud.wheel) ud.wheel.rotation.x = -m.spin * 0.4;
+          break;
+        case 'shaft': ud.spin.rotation.z = m.spin * 2; break;
+        case 'gearbox': {
+          const inS = m.from && pieces.list.includes(m.from) ? state(m.from).speed : sp;
+          m.gA = (m.gA || 0) + dt * inS * 4; m.gB = (m.gB || 0) - dt * sp * 6;
+          ud.gearA.rotation.z = m.gA; ud.gearB.rotation.z = m.gB;
           break;
         }
-        case 'compactor': {
-          if (m.buffer.ball > 0 && output(p, 'ball')) m.buffer.ball--;
-          const working = m.powered && m.buffer.stone >= d.stonesPerBall && m.buffer.ball === 0;
+        case 'miner': {
+          if (m.out && output(p, m.out)) m.out = null;
+          const working = sp > 0 && !m.out && p.node;
           if (working) {
-            m.t += dt;
-            const k = m.t / d.rate;
-            ud.press.position.y = 1.35 - 0.6 * Math.max(0, Math.sin(Math.min(k, 1) * Math.PI));
-            if (m.t >= d.rate) {
-              m.t = 0; m.buffer.stone -= d.stonesPerBall;
-              if (!output(p, 'ball')) m.buffer.ball++;
+            m.t += dt * sp;
+            if (ud.drill) { ud.drill.rotation.y += dt * 14 * sp; ud.drill.position.y = 0.75 + Math.sin(t * 22) * 0.04; }
+            if (ud.saw) ud.saw.rotation.x -= dt * 12 * sp;
+            if (m.t >= d.time) {
+              m.t = 0;
+              const type = NODE_ITEM[p.node.type];
+              if (!output(p, type)) m.out = type;
+              audio.minerTick(center(p, new THREE.Vector3()));
+            }
+          }
+          ud.lamp?.material.emissive?.set(working ? 0x22cc55 : sp > 0 ? 0xcc8800 : 0x000000);
+          break;
+        }
+        case 'processor': {
+          if (m.out && output(p, m.out)) m.out = null;
+          const r = d.recipe;
+          const ready = Object.entries(r.in).every(([k, v]) => (m.in[k] || 0) >= v);
+          const working = sp > 0 && !m.out && ready;
+          if (working) {
+            m.t += dt * sp;
+            const k = Math.min(m.t / r.time, 1);
+            if (ud.press) {
+              if (d.id === 'furnace') ud.press.scale.z = 1 - 0.4 * Math.abs(Math.sin(t * 4 * sp));
+              else ud.press.position.y = (d.id === 'combiner' ? 1.45 : 1.35) - 0.5 * Math.sin(k * Math.PI);
+            }
+            if (ud.drum) ud.drum.rotation.x += dt * 5 * sp;
+            if (m.t >= r.time) {
+              m.t = 0;
+              for (const [k2, v] of Object.entries(r.in)) m.in[k2] -= v;
+              if (!output(p, r.out)) m.out = r.out;
               audio.press(center(p, new THREE.Vector3()));
             }
-          } else ud.press.position.y = 1.35;
-          ud.lamp?.material.emissive?.set(working ? 0x22cc55 : m.powered ? 0xcc8800 : 0x000000);
+          }
+          if (ud.fire) ud.fire.material.emissive?.set(working ? 0xff5a00 : 0x000000);
+          ud.lamp?.material.emissive?.set(working ? 0x22cc55 : sp > 0 ? 0xcc8800 : 0x000000);
           break;
         }
         case 'belt': {
           const its = m.items;
-          for (let i = 0; i < its.length; i++) {
-            const limit = i === 0 ? 1 : its[i - 1].t - 0.5;
-            its[i].t = Math.min(its[i].t + d.speed * dt, limit);
-          }
+          for (let i = 0; i < its.length; i++) its[i].t = Math.min(its[i].t + d.speed * dt, i === 0 ? 1 : its[i - 1].t - 0.5);
           if (its.length && its[0].t >= 1 && output(p, its[0].type)) its.shift();   // weitergeben oder vorne herunterfallen
           break;
         }
-        case 'catapult': {
-          const active = m.powered || operating === p;
+        case 'weapon': {
+          const rate = sp > 0 ? sp : operating === p ? 1 : 0;
           m.retarget -= dt;
           if (m.retarget <= 0 || (m.target && !pieces.list.includes(m.target))) { m.target = findTarget(p, m.mode); m.retarget = 0.5; }
           const groupYaw = p.rot * Math.PI / 180;
+          let aligned = false;
           if (m.target) {
-            const c = center(p, new THREE.Vector3()), tc = m.target.box.getCenter(_p);
+            const c = center(p, new THREE.Vector3()), tc = m.target.box.getCenter(new THREE.Vector3());
             const want = Math.atan2(-(tc.x - c.x), -(tc.z - c.z)) - groupYaw;
             m.yaw = m.yaw ?? ud.turret.rotation.y;
             m.yaw += angDiff(want, m.yaw) * Math.min(1, dt * 3);
             ud.turret.rotation.y = m.yaw;
+            aligned = Math.abs(angDiff(want, m.yaw)) < 0.08;
           }
-          if (active) m.reload -= dt;
-          if (active && m.reload <= 0 && m.target && Math.abs(angDiff(ud.turret.rotation.y, Math.atan2(-(m.target.box.getCenter(_p).x - center(p).x), -(m.target.box.getCenter(_p).z - center(p).z)) - groupYaw)) < 0.08) {
-            if (!fire(p, m.target)) m.reload = 0.5;
-          }
-          // Wurfarm: schnell hoch, langsam zurück
+          if (rate > 0) m.reload -= dt * rate;
+          if (rate > 0 && m.reload <= 0 && m.target && aligned && !fire(p, m.target)) m.reload = 0.5;
+          // Animation: Wurfarm schnell hoch, langsam zurück / Ballista-Bogen federt
           m.anim = Math.max(0, m.anim - dt * 0.9);
           const swing = m.anim > 0.82 ? (1 - m.anim) / 0.18 : m.anim / 0.82;
-          ud.arm.rotation.x = -1.75 * swing;
+          if (ARM[d.id] && ud.arm) ud.arm.rotation.x = ARM[d.id][0] + (ARM[d.id][1] - ARM[d.id][0]) * swing;
+          if (ud.bow) ud.bow.position.z = -0.7 + Math.max(0, m.anim - 0.7) * 0.6;
           break;
         }
       }
@@ -167,9 +257,9 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
   }
 
   // Bandgegenstände an den Item-Renderer geben
-  function draw(t) {
+  function draw() {
     for (const p of pieces.list) {
-      if (p.owner !== 'me' || p.def.id !== 'belt') continue;
+      if (p.owner !== 'me' || p.def.kind !== 'belt') continue;
       const m = state(p);
       center(p, _c); fwd(p, _f);
       m.items.forEach((it, i) => {
@@ -180,39 +270,88 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
     }
   }
 
-  // F an einer Maschine: Compactor mit Steinen füllen, Katapult laden
-  function interact(p, inv) {
-    const m = state(p), d = p.def;
-    if (d.id === 'compactor') {
-      const n = inv.take('stone', d.bufferCap - m.buffer.stone);
-      m.buffer.stone += n;
-      return n ? `${n} Steine eingefüllt` : (m.buffer.stone >= d.bufferCap ? 'Compactor ist voll' : 'Keine Steine im Inventar');
+  // ---------- F an einer Maschine ----------
+  const name = k => ITEMS[k].name;
+  function interact(p, inv, give, shift) {
+    const m = state(p), d = p.def, at = center(p, new THREE.Vector3());
+    switch (d.kind) {
+      case 'gearbox':
+        m.ratioI = (m.ratioI + 1) % MECH.gearRatios.length; solveT = 0;
+        return `Getriebe: ${ratioOf(p)}x`;
+      case 'processor': {
+        const msg = [];
+        if (m.out) { give(m.out, 1, at); msg.push(`${name(m.out)} genommen`); m.out = null; }
+        for (const k of Object.keys(d.recipe.in)) {
+          const n = inv.take(k, d.cap - (m.in[k] || 0));
+          if (n) { m.in[k] = (m.in[k] || 0) + n; msg.push(`${n} ${name(k)} eingefüllt`); }
+        }
+        return msg.join(', ') || `Braucht: ${Object.entries(d.recipe.in).map(([k, v]) => `${v} ${name(k)}`).join(' + ')}`;
+      }
+      case 'miner':
+        if (m.out) { const n = name(m.out); give(m.out, 1, at); m.out = null; return `${n} genommen`; }
+        return 'Gibt vorne aus (Laufband, Kiste oder Boden)';
+      case 'weapon': {
+        let room = d.ammoCap - sum(m.ammo); const got = [];
+        for (const k of Object.keys(d.ammo)) {
+          const n = inv.take(k, room); if (n) { m.ammo[k] = (m.ammo[k] || 0) + n; room -= n; got.push(`${n} ${name(k)}`); }
+        }
+        return got.length ? `Geladen: ${got.join(', ')}` : (room <= 0 ? `${d.name} ist voll` : `Munition: ${Object.keys(d.ammo).map(name).join(', ')}`);
+      }
+      case 'chest': {
+        if (shift) {
+          const held = inv.held; if (!held) return 'Nimm das Item in die Hand, das rein soll';
+          const n = inv.take(held, Math.min(inv.count(held), d.cap - sum(m.store)));
+          m.store[held] = (m.store[held] || 0) + n;
+          return n ? `${n} ${name(held)} eingelagert` : 'Kiste ist voll';
+        }
+        const got = [];
+        for (const [k, v] of Object.entries(m.store)) {
+          if (!v) continue;
+          const left = inv.add(k, v);
+          if (left < v) got.push(`${v - left} ${name(k)}`);
+          m.store[k] = left;
+        }
+        return got.length ? `Genommen: ${got.join(', ')}` : (sum(m.store) ? 'Inventar voll' : 'Kiste ist leer');
+      }
     }
-    if (d.id === 'catapult') {
-      let room = d.ammoCap - m.ammo.stone - m.ammo.ball;
-      const balls = inv.take('ball', room); m.ammo.ball += balls; room -= balls;
-      const stones = inv.take('stone', room); m.ammo.stone += stones;
-      return balls + stones ? `Geladen: ${balls} Kugeln, ${stones} Steine` : (room <= 0 ? 'Katapult ist voll' : 'Keine Steine oder Kugeln im Inventar');
-    }
-    if (d.id === 'miner') return 'Der Miner gibt vorne aus (Laufband oder Boden)';
     return null;
   }
 
   function toggleMode(p) { const m = state(p); m.mode = m.mode === 'near' ? 'hp' : 'near'; m.retarget = 0; return m.mode; }
 
+  const fmt = x => (Math.round(x * 10) / 10).toString().replace('.', ',');
+  function powerText(p) {
+    const m = state(p), n = m.net;
+    if (!n || n.capacity === 0) return 'keine Kraft';
+    if (n.overloaded) return `ÜBERLASTET ${fmt(n.demand)}/${fmt(n.capacity)} - steht still`;
+    return `Tempo ${fmt(m.speed)}x · Netz ${fmt(n.demand)}/${fmt(n.capacity)} Kraft`;
+  }
+
   function status(p) {
     const m = state(p), d = p.def;
-    const pw = m.powered ? 'mit Strom' : 'ohne Strom';
-    switch (d.id) {
-      case 'catapult': return `Katapult · ${m.ammo.ball} Kugeln, ${m.ammo.stone} Steine · ${m.powered ? 'läuft mit Strom' : 'F halten = bedienen'} · Ziel: ${m.mode === 'near' ? 'nächstes' : 'meiste HP'} (T) · F tippen = laden`;
-      case 'miner': return `Stein-Miner · baut ${p.node?.type === 'iron' ? 'Eisen' : 'Stein'} ab · ${pw}${m.buffer.stone + m.buffer.iron ? ' · Ausgang voll' : ''}`;
-      case 'compactor': return `Compactor · ${m.buffer.stone} Steine drin · ${pw} · F = Steine einfüllen`;
+    const items = o => Object.entries(o).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${name(k)}`).join(', ');
+    switch (d.kind) {
+      case 'source': return `${d.name} · liefert ${d.capacity} Kraft · ${powerText(p)}`;
+      case 'shaft': return `Welle · ${powerText(p)}`;
+      case 'gearbox': return `Getriebe ${ratioOf(p)}x (F ändern) · ${powerText(p)}`;
+      case 'miner': return `${d.name} · ${p.node ? name(NODE_ITEM[p.node.type]) : '-'} · braucht ${d.stress} Kraft je Tempo · ${powerText(p)}`;
+      case 'processor': return `${d.name} · drin: ${items(m.in) || 'nichts'}${m.out ? ` · fertig: ${name(m.out)}` : ''} · ${powerText(p)} · F = füllen/nehmen`;
       case 'belt': return `Laufband · ${m.items.length} Teile`;
-      case 'windmill': return `Windrad · versorgt Maschinen im Umkreis von ${d.power} m`;
-      case 'waterwheel': return `Wasserrad · versorgt Maschinen im Umkreis von ${d.power} m`;
+      case 'chest': return `Kiste · ${items(m.store) || 'leer'} · F nehmen, Shift+F einlagern`;
+      case 'weapon': return `${d.name} · ${items(m.ammo) || 'keine Munition'} · ${m.speed > 0 ? powerText(p) : 'F halten = bedienen'} · Ziel: ${m.mode === 'near' ? 'nächstes' : 'meiste HP'} (T)`;
     }
     return d.name;
   }
 
-  return { update, draw, interact, toggleMode, status, state };
+  // Inhalt einer Maschine (fällt beim Einpacken heraus)
+  function contents(p) {
+    const m = state(p), out = {};
+    const addAll = o => { for (const [k, v] of Object.entries(o)) if (v > 0) out[k] = (out[k] || 0) + v; };
+    addAll(m.ammo); addAll(m.in); addAll(m.store);
+    if (m.out) out[m.out] = (out[m.out] || 0) + 1;
+    for (const it of m.items) out[it.type] = (out[it.type] || 0) + 1;
+    return out;
+  }
+
+  return { update, draw, interact, toggleMode, status, state, contents };
 }

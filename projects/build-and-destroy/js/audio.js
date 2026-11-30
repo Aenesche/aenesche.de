@@ -195,6 +195,17 @@ export function createAudio() {
       tone({ type: 'sine', freq: 110, freqEnd: 50, dur: 0.2, gain: 0.4, pos, delay: 0.22 });
       noise({ type: 'bandpass', freq: 400, freqEnd: 1400, q: 1.2, dur: 0.4, gain: 0.25, pos, delay: 0.2 });
     },
+    explosion(pos) {
+      noise({ type: 'lowpass', freq: 1800, freqEnd: 60, dur: 1.4, gain: 1.0, attack: 0.005, pos });
+      noise({ type: 'bandpass', freq: 3000, freqEnd: 500, q: 0.7, dur: 0.35, gain: 0.6, pos });
+      tone({ type: 'sine', freq: 60, freqEnd: 24, dur: 0.9, gain: 0.7, pos });
+      for (let i = 0; i < 5; i++) noise({ type: 'bandpass', freq: rnd(600, 2400), q: 2, dur: 0.06, gain: 0.3, pos, delay: 0.15 + i * rnd(0.05, 0.12) });
+    },
+    ballista(pos) {
+      tone({ type: 'triangle', freq: 180, freqEnd: 70, dur: 0.25, gain: 0.4, pos });
+      noise({ type: 'lowpass', freq: 600, dur: 0.12, gain: 0.6, pos });
+      noise({ type: 'bandpass', freq: 700, freqEnd: 2600, q: 2, dur: 0.25, gain: 0.25, pos, delay: 0.03 });
+    },
     minerTick(pos) { tone({ type: 'square', freq: rnd(160, 190), freqEnd: 120, dur: 0.06, gain: 0.05, pos }); noise({ type: 'bandpass', freq: 2600, q: 2, dur: 0.05, gain: 0.2, pos }); },
     press(pos) { noise({ type: 'lowpass', freq: 260, dur: 0.15, gain: 0.6, pos }); tone({ type: 'sine', freq: 75, freqEnd: 45, dur: 0.15, gain: 0.35, pos }); },
     buy() { [880, 1320].forEach((f, i) => tone({ type: 'triangle', freq: f, dur: 0.12, gain: 0.14, delay: i * 0.07 })); },

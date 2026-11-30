@@ -1,5 +1,5 @@
 import * as THREE from './three.js';
-import { THROW, DAMAGE_MULT, ECONOMY, RESOURCES, ITEMS, toolFor, CROSSBOW, PROJECTILES } from './data.js';
+import { THROW, DAMAGE_MULT, ECONOMY, RESOURCES, ITEMS, toolFor, CROSSBOW, PROJECTILES, NODE_ITEM } from './data.js';
 
 // Kampf: abbauen, Äpfel pflücken, werfen (halten = weiter), Armbrust, Schaden & Münzen.
 // Was passiert, hängt vom Item im gewählten Inventar-Slot ab.
@@ -19,8 +19,29 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
     bolt: new THREE.CylinderGeometry(0.02, 0.02, 0.6, 6),
     ball: new THREE.SphereGeometry(PROJECTILES.ball.radius, 12, 9),
     rubble: new THREE.DodecahedronGeometry(PROJECTILES.rubble.radius, 0),
+    bigbolt: new THREE.CylinderGeometry(0.05, 0.05, 1.6, 6),
+    bomb: new THREE.SphereGeometry(PROJECTILES.bomb.radius, 12, 9),
+    tnt: new THREE.CylinderGeometry(0.1, 0.1, 0.3, 8),
   };
-  const projMat = { stone: mat(THROW.stone.color), apple: mat(THROW.apple.color, 0.45), bolt: mat(PROJECTILES.bolt.color), ball: mat(PROJECTILES.ball.color), rubble: mat(PROJECTILES.rubble.color) };
+  const projMat = {};
+  for (const k of Object.keys(projGeo)) projMat[k] = mat((THROW[k] || PROJECTILES[k]).color, k === 'apple' ? 0.45 : 0.85);
+  let onExplosion = () => {};
+
+  // Explosion: Flächenschaden an gegnerischen Bauteilen (weniger am Rand) + Knockback für Spieler in der Nähe
+  const flash = new THREE.PointLight(0xffa040, 0, 18, 2); scene.add(flash);
+  function explode(at, spec, type, skip = null) {
+    for (const p of [...pieces.list]) {
+      if (p.owner !== 'enemy' || p === skip) continue;
+      const d = p.box.distanceToPoint(at);
+      if (d > spec.radius) continue;
+      const dmg = Math.max(1, Math.round(spec.damage * (1 - d / spec.radius) * (DAMAGE_MULT[type][p.def.material] ?? 1)));
+      hitPiece(p, dmg, p.box.clampPoint(at, new THREE.Vector3()), true);
+    }
+    burst(at, 0xff8a2a, 22, 8, 1.2); burst(at, 0x2a2622, 18, 6, 1.6);
+    flash.position.copy(at).y += 1; flash.intensity = 60;
+    audio.explosion(at);
+    onExplosion(at, spec);
+  }
   const radiusOf = type => (THROW[type] || PROJECTILES[type]).radius;
   const _up = new THREE.Vector3(0, 1, 0);
 
@@ -85,7 +106,7 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
     if (!type || inv.held !== type || !inv.take(type, 1)) return;
     const t = THROW[type];
     camera.getWorldDirection(dir);
-    spawn(type, throwStart(camera), dir.clone().multiplyScalar(speedFor(t, st.charge)), t.damage, null, type === 'apple' ? null : type);
+    spawn(type, throwStart(camera), dir.clone().multiplyScalar(speedFor(t, st.charge)), t.damage, null, type === 'apple' || type === 'tnt' ? null : type);
     st.cooldown = THROW.cooldown; st.throws++; st.throwAnim = 1;
     audio.throwWhoosh(st.charge);
   }
@@ -125,35 +146,47 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
     return best;
   }
 
+  // Schaden an einem gegnerischen Teil, Münzen, ggf. Zerstörung
+  function hitPiece(p, dmg, at, quiet = false) {
+    if (!pieces.list.includes(p)) return;
+    const dead = pieces.damage(p, dmg);
+    st.coins += dmg * ECONOMY.coinsPerDamage; st.hits++; st.damage += dmg;
+    hud.floatText(at, `-${dmg}`, quiet ? '#ff9a5a' : '#ffd08a');
+    if (dead) {
+      const bonus = Math.round(p.maxHp * ECONOMY.destroyBonus);
+      st.coins += bonus;
+      const c = p.box.getCenter(new THREE.Vector3());
+      burst(c, p.def.material === 'wood' ? 0xa8743f : 0x9c988f, 26, 6, 1.6);
+      hud.floatText(c, `${p.def.name} zerstört +${bonus}`, '#ffb347');
+      const wasCore = p.def.shape === 'core';
+      audio.destroy(p.def.material, c);
+      pieces.remove(p);
+      if (wasCore) { hud.victory(st); audio.victory(); }
+    }
+  }
+
   function impact(pr, h) {
     const heavy = pr.type === 'ball' || pr.type === 'rubble';
     if (h.kind === 'piece') {
       const p = h.piece;
       if (p.owner === 'enemy') {
         const dmg = Math.max(1, Math.round(pr.damage * (DAMAGE_MULT[pr.type][p.def.material] ?? 1)));
-        const dead = pieces.damage(p, dmg);
-        st.coins += dmg * ECONOMY.coinsPerDamage; st.hits++; st.damage += dmg;
-        hud.floatText(h.point, `-${dmg}`, '#ffd08a');
         if (pr.type === 'apple') audio.splat(h.point); else audio.hit(p.def.material, h.point);
         burst(h.point, p.def.material === 'wood' ? 0xa8743f : p.def.material === 'iron' ? 0x7b8590 : 0x9c988f, heavy ? 14 : 5, heavy ? 5 : 3, heavy ? 1.2 : 0.7);
         if (heavy) audio.heavyHit(h.point);
-        if (dead) {
-          const bonus = Math.round(p.maxHp * ECONOMY.destroyBonus);
-          st.coins += bonus;
-          const c = p.box.getCenter(new THREE.Vector3());
-          burst(c, p.def.material === 'wood' ? 0xa8743f : 0x9c988f, 26, 6, 1.6);
-          hud.floatText(c, `${p.def.name} zerstört +${bonus}`, '#ffb347');
-          const wasCore = p.def.shape === 'core';
-          audio.destroy(p.def.material, c);
-          pieces.remove(p);
-          if (wasCore) { hud.victory(st); audio.victory(); }
-        }
+        hitPiece(p, dmg, h.point);
+        const ex = PROJECTILES[pr.type]?.explode;
+        if (ex) explode(h.point, ex, pr.type, p);
       } else {
+        const ex = PROJECTILES[pr.type]?.explode;
+        if (ex) return explode(h.point, ex, pr.type);
         hud.floatText(h.point, 'eigenes Teil', '#cfd6dd');
         if (pr.type === 'apple') audio.splat(h.point); else audio.hit(p.def.material, h.point);
         if (pr.item) drops.spawn(pr.item, 1, h.point, pr.vel.clone().multiplyScalar(-0.15));
       }
     } else {
+      const ex = PROJECTILES[pr.type]?.explode;
+      if (ex) return explode(h.point, ex, pr.type);
       if (pr.type === 'apple') audio.splat(h.point);
       else if (h.kind === 'rock' || h.kind === 'wall') audio.hit('stone', h.point);
       else if (h.kind === 'tree') audio.hit('wood', h.point);
@@ -216,6 +249,7 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
     st.boltReload = Math.max(0, st.boltReload - dt);
     st.recoil = Math.max(0, st.recoil - dt * 4);
     st.throwAnim = Math.max(0, st.throwAnim - dt * 3);
+    flash.intensity *= Math.max(0, 1 - dt * 8);
     if (st.charging && inv.held !== st.chargeType) st.charging = false;   // Slot gewechselt
     if (st.charging) st.charge = Math.min(1, st.charge + dt / THROW[st.chargeType].chargeTime);
 
@@ -237,9 +271,10 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
         if (Math.random() < dt * 10) burst(l.point, l.node.type === 'wood' ? 0x6b4a2e : l.node.type === 'iron' ? 0xd9823b : l.node.type === 'sulfur' ? 0xe3cf3a : 0x9a958c, 1, 2, 0.5);
         if (st.mineT >= need) {
           st.mineT = 0;
-          give(l.node.type, 1, camera.position.clone().setY(camera.position.y - 1.2));
+          const item = NODE_ITEM[l.node.type];
+          give(item, 1, camera.position.clone().setY(camera.position.y - 1.2));
           audio.pickup();
-          hud.floatText(l.point, `+1 ${RESOURCES[l.node.type].name}`, '#e8f0e0');
+          hud.floatText(l.point, `+1 ${ITEMS[item].name}`, '#e8f0e0');
         }
         st.mineProgress = st.mineT / need;
         mineInfo = { name: RESOURCES[l.node.type].name, progress: st.mineProgress, tool: tool ? ITEMS[held].name : 'Hand' };
@@ -259,7 +294,7 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
         hitRes = sweep(v2, pr.pos, rad, pr.age < 0.6 ? pr.ignore : null);
       }
       pr.mesh.position.copy(pr.pos);
-      if (pr.type === 'bolt') pr.mesh.quaternion.setFromUnitVectors(_up, v1.copy(pr.vel).normalize());
+      if (pr.type === 'bolt' || pr.type === 'bigbolt') pr.mesh.quaternion.setFromUnitVectors(_up, v1.copy(pr.vel).normalize());
       else { pr.mesh.rotation.x += pr.spin.x * dt; pr.mesh.rotation.y += pr.spin.y * dt; }
       if (hitRes || pr.age > 10) {
         if (hitRes) impact(pr, hitRes);
@@ -290,5 +325,5 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
 
   function clear() { preview.visible = marker.visible = false; st.charging = false; }
 
-  return { state: st, startCharge, release, update, pickApple, clear, lookNode, spawn, give };
+  return { state: st, startCharge, release, update, pickApple, clear, lookNode, spawn, give, set onExplosion(fn) { onExplosion = fn; } };
 }
