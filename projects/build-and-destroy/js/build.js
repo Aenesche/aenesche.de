@@ -177,7 +177,7 @@ export function createBuilder(scene, pieces, world) {
       x = snap(origin.x + dir.x * gd); z = snap(origin.z + dir.z * gd);
       if (def.machine) { const m = magnet(def, origin.x + dir.x * gd, 0, origin.z + dir.z * gd, rot); if (m) { x = m.x; z = m.z; } }
       y = world.ground(x, z) - 0.02;
-    } else { st.valid = false; st.reason = 'Zu weit weg'; return; }
+    } else { st.valid = false; st.reason = ''; return; }
     st.curRot = rot;
 
     const b = pieceBox(def, x, y, z, rot, tmpBox);

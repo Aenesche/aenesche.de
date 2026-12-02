@@ -113,6 +113,8 @@ export const RESOURCES = {
   sulfur:  { name: 'Schwefel', mineTime: 1.6 },
   apple:   { name: 'Apfel' },
 };
+// Abbauen ohne passendes Werkzeug (mit der Hand) dauert so viel länger: Zeit / hand
+export const MINING = { hand: 0.4 };
 
 
 
@@ -233,7 +235,7 @@ export const MACHINES = [
   { id: 'miner',      name: 'Miner',       kind: 'miner', mech: 'consumer', stress: 4, material: 'iron', shape: 'miner',      size: [1.6, 2.2, 1.6], hp: 80, nodes: ['stone', 'iron', 'sulfur'], time: 3, nodeDist: 3.5 },
   { id: 'lumberjack', name: 'Holzfäller',  kind: 'miner', mech: 'consumer', stress: 3, material: 'wood', shape: 'lumberjack', size: [1.6, 2.0, 1.6], hp: 70, nodes: ['wood'], time: 3, nodeDist: 3.5 },
   // Verarbeitung: in = Zutaten pro Durchgang, out = Ergebnis
-  { id: 'furnace',    name: 'Schmelzofen', kind: 'processor', mech: 'consumer', stress: 3, material: 'stone', shape: 'furnace',   size: [1.6, 2.0, 1.6], hp: 90, cap: 16,
+  { id: 'furnace',    name: 'Schmelzofen', kind: 'processor', mech: 'consumer', stress: 3, material: 'stone', shape: 'furnace',   size: [1.6, 2.0, 1.6], hp: 90, cap: 16, operateDist: 2.6, manualRate: 0.3, manualText: 'pusten',
     recipes: [{ in: { iron_ore: 1 }, out: 'iron', time: 3 }, { in: { sugarcane: 1 }, out: 'paper', time: 4 }] },
   { id: 'compactor',  name: 'Compactor',   kind: 'processor', mech: 'consumer', stress: 3, material: 'stone', shape: 'compactor', size: [1.6, 1.9, 1.6], hp: 100, recipe: { in: { stone: 3 }, out: 'ball', time: 2.5 }, cap: 16 },
   { id: 'tntmixer',   name: 'TNT-Mischer', kind: 'processor', mech: 'consumer', stress: 3, material: 'iron',  shape: 'tntmixer',  size: [1.6, 1.8, 1.6], hp: 70, recipe: { in: { sulfur: 2, wood: 1 }, out: 'tnt', time: 4 }, cap: 16 },
@@ -304,18 +306,18 @@ export const BALLOON = { slots: 16, hp: 20, speed: 5, height: 12, dist: [15, 100
 export const CRAFT = [
   { group: 'Waffen',  name: 'Armbrust',  cost: { wood: 4, iron: 3 },             give: { item: 'crossbow', count: 1 } },
   { group: 'Waffen',  name: '5 Bolzen',  cost: { wood: 2, iron: 1 },             give: { item: 'bolt', count: 5 } },
-  { group: 'Waffen',  name: 'Katapult',  cost: { wood: 12, iron: 4 },            give: { item: 'catapult', count: 1 } },
-  { group: 'Waffen',  name: 'Ballista',  cost: { wood: 8, iron: 6 },             give: { item: 'ballista', count: 1 } },
-  { group: 'Waffen',  name: 'Ballon',    cost: { paper: 5, wood: 2 },            give: { item: 'balloon', count: 1 }, info: 'Rechtsklick = beladen' },
-  { group: 'Waffen',  name: 'Rauchbombe', cost: { sugarcane: 2, sulfur: 1 },  give: { item: 'smoke', count: 2 }, info: 'Maschinen sehen nicht hinein' },
-  { group: 'Waffen',  name: 'Späher-Drache', cost: { paper: 3, wood: 2 },      give: { item: 'kite', count: 1 }, info: 'Foto vom Gegner' },
-  { group: 'Waffen',  name: 'Fernrohr',  cost: { iron: 2, wood: 1, gold: 1 },  give: { item: 'telescope', count: 1 }, info: 'Rechtsklick = Zoom' },
-  { group: 'Waffen',  name: 'Trebuchet', cost: { wood: 20, stone: 10, iron: 6 }, give: { item: 'trebuchet', count: 1 } },
-  { group: 'Rüstung', name: 'Goldkitt',    cost: { gold: 2, iron: 1 }, give: { item: 'repair', count: 1 }, info: '+120 HP für ein eigenes Teil' },
-  { group: 'Rüstung', name: 'Kern-Attrappe', cost: { paper: 6, wood: 6, coins: 30 }, give: { item: 'decoy', count: 1 }, defense: true, info: 'lockt Maschinen an' },
-  { group: 'Rüstung', name: 'Palisade',    cost: { wood: 12, coins: 40 },  give: { item: 'def_palisade', count: 1 }, defense: true, info: '160 HP' },
-  { group: 'Rüstung', name: 'Steinwall',   cost: { stone: 24, coins: 80 }, give: { item: 'def_stone', count: 1 }, defense: true, info: '320 HP' },
-  { group: 'Rüstung', name: 'Eisenschild', cost: { iron: 10, coins: 120 }, give: { item: 'def_iron', count: 1 }, defense: true, info: '420 HP, dünn' },
+  { group: 'Waffen',  name: 'Katapult',  cost: { wood: 30, stone: 20, iron: 10 },            give: { item: 'catapult', count: 1 } },
+  { group: 'Waffen',  name: 'Ballista',  cost: { wood: 32, iron: 24, coins: 80 },             give: { item: 'ballista', count: 1 } },
+  { group: 'Waffen',  name: 'Ballon',    cost: { paper: 5, wood: 2 },            give: { item: 'balloon', count: 1 }, info: 'Rechtsklick = beladen (bis 16 Items, Abwurf und Strecke einstellen), Linksklick = in Blickrichtung starten.' },
+  { group: 'Waffen',  name: 'Rauchbombe', cost: { sugarcane: 2, sulfur: 1 },  give: { item: 'smoke', count: 2 }, info: 'Werfen: 20 s Rauchwolke. Maschinen zielen nicht hinein, Maschinen darin schießen nicht.' },
+  { group: 'Waffen',  name: 'Späher-Drache', cost: { paper: 3, wood: 2 },      give: { item: 'kite', count: 1 }, info: 'Linksklick: steigt in Blickrichtung auf und schickt über der gegnerischen Hälfte ein Foto von oben (V = groß/klein). 10 HP.' },
+  { group: 'Waffen',  name: 'Fernrohr',  cost: { iron: 2, wood: 1, gold: 1 },  give: { item: 'telescope', count: 1 }, info: 'Rechtsklick halten = Zoom mit Entfernung.' },
+  { group: 'Waffen',  name: 'Trebuchet', cost: { wood: 96, stone: 64, iron: 40, coins: 150 }, give: { item: 'trebuchet', count: 1 } },
+  { group: 'Rüstung', name: 'Goldkitt',    cost: { gold: 8, iron: 4, coins: 80 }, give: { item: 'repair', count: 1 }, info: 'Linksklick auf ein beschädigtes eigenes Teil: +120 HP.' },
+  { group: 'Rüstung', name: 'Kern-Attrappe', cost: { paper: 6, wood: 6, coins: 30 }, give: { item: 'decoy', count: 1 }, defense: true, info: 'Sieht für den Gegner aus wie ein Kerngebäude (1000 HP), hat aber nur 60. Maschinen im Modus „meiste HP“ zielen bevorzugt darauf.' },
+  { group: 'Rüstung', name: 'Palisade',    cost: { wood: 12, coins: 40 },  give: { item: 'def_palisade', count: 1 }, defense: true, info: '160 HP. Abwehr-Bauten zählen nicht zur HP-Wertung, jedes weitere kostet mehr.' },
+  { group: 'Rüstung', name: 'Steinwall',   cost: { stone: 24, coins: 80 }, give: { item: 'def_stone', count: 1 }, defense: true, info: '320 HP. Abwehr-Bauten zählen nicht zur HP-Wertung, jedes weitere kostet mehr.' },
+  { group: 'Rüstung', name: 'Eisenschild', cost: { iron: 10, coins: 120 }, give: { item: 'def_iron', count: 1 }, defense: true, info: '420 HP, dünn. Abwehr-Bauten zählen nicht zur HP-Wertung, jedes weitere kostet mehr.' },
 ];
 
 export const CROSSBOW = { speed: 55, damage: 8, reload: 1.1, radius: 0.05 };

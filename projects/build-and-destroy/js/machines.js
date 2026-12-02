@@ -292,15 +292,17 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
           if (!m.cur || !has(m.cur)) { m.cur = d.recipes.find(has) || null; if (!m.cur) m.t = 0; }
           const r = m.cur || d.recipes[0];
           const ready = !!m.cur;
-          const working = sp > 0 && !m.out && ready;
+          // Ohne Kraft: manche (Ofen) gehen auch langsam von Hand, solange jemand F hält
+          const rate = sp > 0 ? sp : d.manualRate && operating === p ? d.manualRate : 0;
+          const working = rate > 0 && !m.out && ready;
           if (working) {
-            m.t += dt * sp;
+            m.t += dt * rate;
             const k = Math.min(m.t / r.time, 1);
             if (ud.press) {
-              if (d.id === 'furnace') ud.press.scale.z = 1 - 0.4 * Math.abs(Math.sin(t * 4 * sp));
+              if (d.id === 'furnace') ud.press.scale.z = 1 - 0.4 * Math.abs(Math.sin(t * 4 * Math.max(rate, 0.6)));
               else ud.press.position.y = (d.id === 'combiner' ? 1.45 : 1.35) - 0.5 * Math.sin(k * Math.PI);
             }
-            if (ud.drum) ud.drum.rotation.x += dt * 5 * sp;
+            if (ud.drum) ud.drum.rotation.x += dt * 5 * rate;
             if (m.t >= r.time) {
               m.t = 0;
               for (const [k2, v] of Object.entries(r.in)) m.in[k2] -= v;
@@ -474,10 +476,10 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
       case 'gearbox': return `Getriebe ${ratioOf(p)}x · ${powerText(p)}`;
       case 'miner': return `${d.name} · ${p.node ? name(NODE_ITEM[p.node.type]) : '-'} · braucht ${d.stress} Kraft je Tempo · ${powerText(p)}`;
       case 'processor': return `${d.name} · drin: ${items(m.in) || 'nichts'}${m.out ? ` · fertig: ${name(m.out)}` : ''} · ${powerText(p)}`;
-      case 'sieve': return `Goldsieb · ${Math.round(m.t / d.time * 100)} %${m.out ? ' · Gold liegt bereit' : ''} · ${m.speed > 0 ? powerText(p) : 'F halten = sieben'}`;
-      case 'belt': return `${d.name} · ${m.items.length} Teile${d.split ? ' · verteilt reihum vorne/links/rechts' : ''}`;
-      case 'chest': return `Kiste · ${m.slots.filter(Boolean).length}/${m.slots.length} Slots belegt · F öffnen`;
-      case 'weapon': return `${d.name} · ${items(m.ammo) || 'keine Munition'} · ${m.speed > 0 ? powerText(p) : 'F halten = bedienen'} · Ziel: ${m.mode === 'near' ? 'nächstes' : 'meiste HP'} (T)`;
+      case 'sieve': return `Goldsieb · ${Math.round(m.t / d.time * 100)} %${m.out ? ' · Gold liegt bereit' : ''} · ${powerText(p)}`;
+      case 'belt': return `${d.name} · ${m.items.length} Teile`;
+      case 'chest': return `Kiste · ${m.slots.filter(Boolean).length}/${m.slots.length} Slots belegt`;
+      case 'weapon': return `${d.name} · ${items(m.ammo) || 'keine Munition'} · ${powerText(p)} · Ziel: ${m.mode === 'near' ? 'nächstes' : 'meiste HP'}`;
     }
     return d.name;
   }

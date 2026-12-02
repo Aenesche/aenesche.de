@@ -1,4 +1,5 @@
 import { MATCH_OPTIONS, defaultSettings } from './data.js';
+import { infoBtn } from './ui.js';
 import { supabaseTransport, localTransport, createLink, lobbyList, newCode } from './net.js';
 
 // Startmenü: Einstellungen, Solo-Test, Online-Match erstellen / beitreten.
@@ -50,8 +51,9 @@ export function runMenu(root) {
     function render(msg = '') {
       const c = [];
       c.push(el('h1', null, 'Build and Destroy'));
-      c.push(el('p', 'sub', 'Prototyp · 1v1 Bau- und Belagerungsspiel'));
-      c.push(el('p', null, 'Erst baust du mit Start-Coins dein Kerngebäude und die Verteidigung. Dann versinkt die Mauer: abbauen, Maschinen kaufen, Waffen bauen, den Kern des Gegners zerstören.'));
+      const ib = infoBtn('menu', 'Erst baust du mit Start-Coins dein Kerngebäude und die Verteidigung. Dann versinkt die Mauer: abbauen, Maschinen kaufen, Waffen bauen, den Kern des Gegners zerstören.');
+      const sub = el('p', 'sub', '1v1 Bau- und Belagerungsspiel '); sub.append(ib.btn);
+      c.push(sub, ib.pop);
       c.push(settingsBlock(true));
 
       const acts = el('div', 'menu-acts');

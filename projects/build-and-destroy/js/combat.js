@@ -1,5 +1,5 @@
 import * as THREE from './three.js';
-import { THROW, DAMAGE_MULT, ECONOMY, RESOURCES, ITEMS, toolFor, CROSSBOW, PROJECTILES, NODE_ITEM, SMOKE } from './data.js';
+import { THROW, DAMAGE_MULT, ECONOMY, RESOURCES, ITEMS, toolFor, CROSSBOW, PROJECTILES, NODE_ITEM, SMOKE, MINING } from './data.js';
 
 // Kampf: abbauen, Äpfel pflücken, werfen (halten = weiter), Armbrust, Schaden & Münzen.
 // Was passiert, hängt vom Item im gewählten Inventar-Slot ab.
@@ -337,7 +337,7 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
         st.mining = true;
         if (st.mineNode !== l.node) { st.mineNode = l.node; st.mineT = 0; }
         const tool = ITEMS[held]?.tool === toolFor(l.node.type) ? ITEMS[held] : null;
-        const need = RESOURCES[l.node.type].mineTime / (tool ? tool.speed : 1);
+        const need = RESOURCES[l.node.type].mineTime / (tool ? tool.speed : MINING.hand);
         st.mineT += dt;
         st.mineSnd -= dt;
         if (st.mineSnd <= 0) { st.mineSnd = 0.32; audio.mine(l.node.type, l.point); }

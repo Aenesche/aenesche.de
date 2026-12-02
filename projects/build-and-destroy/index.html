@@ -138,6 +138,15 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .slot .ic { width: 40px; height: 40px; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .slot.has-ic .s { position: absolute; right: 7px; bottom: 4px; color: var(--ink); font-weight: 700; text-shadow: 0 1px 2px #000; }
 @media (max-width: 700px) { .inv-body { grid-template-columns: 1fr; } .inv-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } .islot { width: auto; aspect-ratio: 1; height: auto; } }
+/* (i)-Knöpfe */
+.irow { display: grid; grid-template-columns: 1fr auto; gap: 4px; align-items: stretch; }
+.irow > .ipop { grid-column: 1 / -1; }
+.ibtn { width: 26px; min-height: 26px; padding: 0; border-radius: 50%; background: #2a2f37; color: var(--dim); font: 700 13px 'Sora', sans-serif; align-self: center; border: 1px solid var(--line); }
+.ibtn:hover, .ibtn[aria-expanded="true"] { color: #1b1307; background: var(--amber); border-color: var(--amber); }
+.ipop { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--dim); background: #1b1f25; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+.ipop[hidden] { display: none; }
+.shop-head .ibtn, .inv-head .ibtn { margin-right: auto; }
+.balloon-set .ibtn { margin-left: 4px; }
 /* Ballon-Einstellungen */
 .balloon-set { display: grid; gap: 10px; margin-top: 14px; max-width: 320px; }
 .balloon-set label { display: flex; align-items: center; gap: 8px; font-size: 14px; }

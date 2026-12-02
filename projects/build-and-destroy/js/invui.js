@@ -1,5 +1,6 @@
 import { ITEMS } from './data.js';
 import { fillSlots } from './inventory.js';
+import { infoRow, infoBtn } from './ui.js';
 
 // Inventar-Fenster (mit Crafting) und Kisten-Fenster (Kiste + eigenes Inventar).
 // Ziehen = Stapel nehmen · Rechtsklick = halben Stapel nehmen · Shift-Klick = schnell verschieben · aus dem Fenster ziehen = wegwerfen
@@ -29,8 +30,8 @@ export function createInventoryUI({ root, inv, icons, recipes, onCraft, onDropOu
   function render() {
     if (root.hidden) return;
     const head = el('div', 'inv-head');
-    head.append(el('h2', null, mode === 'chest' ? opts.title || 'Kiste' : 'Inventar'),
-      el('span', 'inv-tip', mode === 'chest' ? 'Ziehen = verschieben · Rechtsklick = halber Stapel · Shift-Klick = zwischen Kiste und Inventar · rausziehen = wegwerfen' : 'Ziehen = verschieben · Rechtsklick = halber Stapel · Shift-Klick = Hotbar/Rucksack · rausziehen = wegwerfen'));
+    const ib = infoBtn('inv:' + mode, mode === 'chest' ? 'Ziehen = verschieben · Rechtsklick = halber Stapel · Shift-Klick = zwischen hier und Inventar · rausziehen = wegwerfen' : 'Ziehen = verschieben · Rechtsklick = halber Stapel · Shift-Klick = Hotbar/Rucksack · rausziehen = wegwerfen');
+    head.append(el('h2', null, mode === 'chest' ? opts.title || 'Kiste' : 'Inventar'), ib.btn);
     const close = el('button', 'shop-close', mode === 'chest' ? 'Schließen (F)' : 'Schließen (E)'); close.type = 'button';
     close.addEventListener('click', onClose);
     head.append(close);
@@ -54,13 +55,13 @@ export function createInventoryUI({ root, inv, icons, recipes, onCraft, onDropOu
         const b = el('button', 'craft-item' + (r.locked ? ' locked' : '')); b.type = 'button';
         b.disabled = r.locked || !(r.afford ?? inv.has(r.cost));
         if (icons[r.give.item]) { const img = el('img'); img.src = icons[r.give.item]; img.alt = ''; b.append(img); }
-        b.append(el('span', 'n', r.info ? `${r.name} · ${r.info}` : r.name), el('span', 'p', r.locked ? 'gesperrt' : fmtCost(r.cost)));
+        b.append(el('span', 'n', r.name), el('span', 'p', r.locked ? 'gesperrt' : fmtCost(r.cost)));
         b.addEventListener('click', () => { onCraft(r); render(); });
-        right.append(b);
+        right.append(infoRow(b, 'craft:' + r.name, r.info || ''));
       }
       body.append(right);
     }
-    root.replaceChildren(head, body);
+    root.replaceChildren(head, ib.pop, body);
   }
 
   // ---------- Ziehen & Ablegen ----------

@@ -272,7 +272,7 @@ export function createPieces(scene) {
       const k = p.hl || 0;
       if (Math.abs(k - (p._hl || 0)) > 0.01 || (k === 0 && p._hl)) {
         p._hl = k;
-        for (const m of p.meshes) if (m.material.vertexColors) m.material.emissive?.copy(hlColor).multiplyScalar(k * 0.22);
+        for (const m of p.meshes) if (m.material.vertexColors) m.material.emissive?.copy(hlColor).multiplyScalar(k * 0.13);
       }
       if (p.group.userData.crystal) {
         p.group.userData.crystal.rotation.y = t * 0.6;

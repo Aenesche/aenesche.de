@@ -20,6 +20,7 @@ import { createDrops } from './drops.js';
 import { createHand } from './hand.js';
 import { createCane } from './cane.js';
 import { createBalloons } from './balloon.js';
+import { infoRow, infoBtn } from './ui.js';
 
 // ---------- Grundgerüst ----------
 const canvas = document.getElementById('game');
@@ -204,9 +205,9 @@ function renderShop() {
       const b = el('button', 'shop-item' + (own ? ' own' : ''));
       const price = shopPrice(it);
       b.type = 'button'; b.disabled = own || cst.coins < price;
-      b.append(el('span', 'n', it.name), el('span', 'i', it.priceStep ? `${it.info} · jedes weitere +${it.priceStep}` : it.info), el('span', 'p', own ? 'gekauft' : `${price} Münzen`));
+      b.append(el('span', 'n', it.name), el('span', 'p', own ? 'gekauft' : `${price} Münzen`));
       b.addEventListener('click', () => buy(it));
-      sec.append(b);
+      sec.append(infoRow(b, 'shop:' + it.name, it.priceStep ? `${it.info} · jedes weitere +${it.priceStep} Münzen` : it.info));
     }
     body.append(sec);
   }
@@ -214,13 +215,14 @@ function renderShop() {
   for (const type of Object.keys(SELL)) {
     const n = inv.count(type), price = sellPrice(type);
     const b = el('button', 'shop-item'); b.type = 'button'; b.disabled = n === 0;
-    b.append(el('span', 'n', `${ITEMS[type].name} verkaufen`), el('span', 'i', `${n} im Inventar · ${price} Münzen pro Stück${type === 'gold' ? ' (sinkt mit jedem Goldsieb im Spiel)' : ''}`), el('span', 'p', n ? `+${n * price}` : '-'));
+    b.append(el('span', 'n', `${n} ${ITEMS[type].name} · ${price} pro Stück`), el('span', 'p', n ? `+${n * price}` : '-'));
     b.addEventListener('click', () => { const k = inv.take(type, n); if (!k) return; cst.coins += k * price; audio.buy(); hud.toast(`${k} ${ITEMS[type].name} verkauft, +${k * price} Münzen`); renderShop(); });
-    sell.append(b);
+    sell.append(infoRow(b, 'sell:' + type, type === 'gold' ? 'Der Goldpreis sinkt mit jedem Goldsieb, das im Spiel steht (bei beiden Spielern).' : ''));
   }
   body.append(sell);
-  const tip = el('div', 'shop-inv', 'Waffen, Munition und Abwehr-Bauten (Rüstung) baust du selbst im Inventar (E).');
-  shopEl.replaceChildren(head, body, tip);
+  const ib = infoBtn('shop', 'Werkzeuge und Maschinen kaufst du hier. Waffen, Munition und Rüstung baust du selbst im Inventar (E).');
+  head.insertBefore(ib.btn, close);
+  shopEl.replaceChildren(head, ib.pop, body);
 }
 
 // ---------- Inventar-Fenster ----------
@@ -248,15 +250,18 @@ function renderMachine() {
   head.append(el('h2', null, d.name));
   const close = el('button', 'shop-close', 'Schließen (F)'); close.type = 'button';
   close.addEventListener('click', () => closeUI(true));
-  head.append(close);
+  const tips = [];
   const body = el('div', 'mach-body');
-  body.append(el('p', 'mach-status', machines.status(p)));
+  body.append(el('p', 'mach-status', machines.status(p).replace(`${d.name} · `, '')));
   const icon = t => { const i = el('img'); i.src = icons[t] || ''; i.alt = ''; return i; };
   const btn = (txt, fn, off = false) => { const b = el('button', 'seg-b', txt); b.type = 'button'; b.disabled = off; b.addEventListener('click', () => { fn(); machSig = ''; renderMachine(); }); return b; };
   const fill = (t, n) => { const k = machines.putIn(p, t, Math.min(n, inv.count(t))); if (k) { inv.take(t, k); audio.load(); } };
   if (info?.inputs.length) {
     body.append(el('h3', null, d.kind === 'weapon' ? `Munition ${info.total}/${info.cap}` : 'Eingang'));
-    for (const it of info.inputs) {
+    const shownInputs = info.inputs.filter(it => it.count > 0 || inv.count(it.type) > 0);
+    if (!shownInputs.length) body.append(el('p', 'note', '-'));
+    tips.push(`Nimmt: ${info.inputs.map(it => ITEMS[it.type].name).join(', ')}.`);
+    for (const it of shownInputs) {
       const row = el('div', 'mach-row');
       const have = inv.count(it.type);
       row.append(icon(it.type), el('span', 'n', ITEMS[it.type].name), el('span', 'c', d.kind === 'weapon' ? String(it.count) : `${it.count}/${it.cap}`),
@@ -265,30 +270,37 @@ function renderMachine() {
       body.append(row);
     }
   }
-  if (info?.recipes) body.append(el('p', 'note', 'Rezepte: ' + info.recipes.map(r => `${Object.entries(r.in).map(([k, v]) => `${v} ${ITEMS[k].name}`).join(' + ')} → ${ITEMS[r.out].name}`).join(' · ')));
+  if (info?.recipes) tips.push('Rezepte: ' + info.recipes.map(r => `${Object.entries(r.in).map(([k, v]) => `${v} ${ITEMS[k].name}`).join(' + ')} → ${ITEMS[r.out].name}`).join(' · ') + '.');
   if (info && d.kind !== 'weapon') {
     body.append(el('h3', null, 'Fertig'));
     if (info.out.length) for (const o of info.out) {
       const row = el('div', 'mach-row');
       row.append(icon(o.type), el('span', 'n', ITEMS[o.type].name), el('span', 'c', String(o.count)), btn('Nehmen', () => { if (machines.takeOut(p, o.type, 1)) combat.give(o.type, 1, feetDrop()); }));
       body.append(row);
-    } else body.append(el('p', 'note', 'Noch nichts fertig. Fertiges gibt die Maschine vorne aus (Band, Kiste oder Boden).'));
+    } else body.append(el('p', 'note', '-'));
+    tips.push('Fertiges gibt die Maschine vorne aus (Band, Kiste oder Boden).');
   }
   if (d.kind === 'gearbox') {
     body.append(el('h3', null, 'Übersetzung'));
     const seg = el('div', 'seg');
     MECH.gearRatios.forEach((r, i) => { const b = btn(`${String(r).replace('.', ',')}x`, () => machines.setRatio(p, i)); b.setAttribute('aria-pressed', String(machines.ratioIndex(p) === i)); seg.append(b); });
-    body.append(seg, el('p', 'note', 'Schneller = mehr Ausstoß dahinter, aber auch mehr Last im Netz.'));
+    body.append(seg);
+    tips.push('Schneller = mehr Ausstoß dahinter, aber auch mehr Last im Netz.');
   }
   if (d.kind === 'weapon') {
     body.append(el('h3', null, 'Ziel'));
     const seg = el('div', 'seg'), mode = machines.state(p).mode;
     for (const [k, l] of [['near', 'Nächstes Bauwerk'], ['hp', 'Meiste HP']]) { const b = btn(l, () => machines.setMode(p, k)); b.setAttribute('aria-pressed', String(mode === k)); seg.append(b); }
-    body.append(seg, el('p', 'note', 'Mit Kraft schießt sie allein. Ohne Kraft: F gedrückt halten = selbst bedienen. T schaltet das Ziel auch ohne Fenster um.'));
+    body.append(seg);
+    tips.push('Mit Kraft schießt sie allein. Ohne Kraft: F gedrückt halten = selbst bedienen. T schaltet das Ziel auch ohne Fenster um.');
   }
-  if (d.kind === 'sieve') body.append(el('p', 'note', 'Ohne Kraft: F gedrückt halten = von Hand sieben.'));
-  if (info) body.append(el('p', 'note', 'Tipp: Rechtsklick auf die Maschine mit einem Item in der Hand füllt es direkt ein.'));
-  machEl.replaceChildren(head, body);
+  if (d.kind === 'sieve') tips.push('Ohne Kraft: F gedrückt halten = von Hand sieben.');
+  if (d.manualRate) tips.push(`Ohne Kraft: F gedrückt halten = ${d.manualText} (etwa ${Math.round(1 / d.manualRate)}x langsamer).`);
+  if (info) tips.push('Rechtsklick auf die Maschine mit einem Item in der Hand füllt es direkt ein.');
+  const ib = tips.length ? infoBtn('mach:' + d.id, tips.join(' ')) : null;
+  if (ib) head.append(ib.btn);
+  head.append(close);
+  machEl.replaceChildren(...[head, ib?.pop, body].filter(Boolean));
 }
 
 // ---------- Ballon ----------
@@ -316,15 +328,16 @@ function balloonSettings() {
   dl.append(dv, rg);
   cb.addEventListener('change', () => { b.auto = cb.checked; });
   rg.addEventListener('input', () => { b.dist = +rg.value; dv.textContent = `Strecke: ${b.dist} m`; });
-  box.append(auto, dl, el('p', 'note', b.auto ? 'Fliegt geradeaus und wirft nach der Strecke ab: Steine, Kugeln, Bomben, TNT, Apfelkuchen fallen als Geschoss, alles andere als Item.' : 'Fliegt geradeaus und schwebt nach der Strecke, bis ihn jemand von Hand abschießt (20 HP). Dann fällt die Ladung als Items herunter.'));
-  cb.addEventListener('change', () => { box.lastChild.textContent = cb.checked ? 'Fliegt geradeaus und wirft nach der Strecke ab: Steine, Kugeln, Bomben, TNT, Apfelkuchen fallen als Geschoss, alles andere als Item.' : 'Fliegt geradeaus und schwebt nach der Strecke, bis ihn jemand von Hand abschießt (20 HP). Dann fällt die Ladung als Items herunter.'; });
+  const ib = infoBtn('balloon', 'Linksklick startet den Ballon in Blickrichtung. Mit Abwurf: nach der Strecke fallen Steine, Kugeln, Bomben, TNT und Apfelkuchen als Geschoss, alles andere als Item. Ohne Abwurf: er schwebt, bis ihn jemand von Hand abschießt (20 HP), dann fällt alles als Item herunter.');
+  auto.append(ib.btn);
+  box.append(auto, ib.pop, dl);
   return box;
 }
 // ---------- Späher-Drache, Foto ----------
 function launchKite() {
   if (!inv.take('kite', 1)) return;
   balloons.launchKite(camera.position, player.state.yaw);
-  hud.toast('Späher-Drache steigt auf - Foto kommt über der gegnerischen Hälfte');
+  hud.toast('Drache gestartet');
   audio.throw?.();
 }
 // Foto von oben: einmal mit einer Kamera über dem Drachen ins Bild zeichnen und sofort ein Quadrat ausschneiden
@@ -344,21 +357,40 @@ function takePhoto(pos, hide = null) {
   game.photo = out.toDataURL('image/jpeg', 0.85);
   const ph = hud.el('photo');
   ph.querySelector('img').src = game.photo;
-  ph.querySelector('.cap').textContent = `Späher-Foto · ${fmtTime(game.time)} · V = groß/klein`;
+  ph.querySelector('.cap').textContent = `Späher-Foto · ${fmtTime(game.time)}`;
   ph.hidden = false; ph.classList.add('big');
   clearTimeout(takePhoto.t); takePhoto.t = setTimeout(() => ph.classList.remove('big'), 7000);
-  audio.shutter?.(); hud.toast('Foto vom Späher-Drachen ist da');
+  audio.shutter?.();
 }
 
 // ---------- Zuckerrohr pflanzen ----------
-const _ray = new THREE.Raycaster();
+// Wo trifft der Blick den Boden? Schrittweise am Höhenfeld entlang (viel billiger als ein Raycast gegen das Gelände)
+const _gd = new THREE.Vector3(), _gp = new THREE.Vector3();
+function groundHit(maxD) {
+  camera.getWorldDirection(_gd);
+  const step = maxD > 20 ? 0.5 : 0.1;
+  let prev = 0;
+  for (let d = step; d <= maxD; d += step) {
+    _gp.copy(camera.position).addScaledVector(_gd, d);
+    if (_gp.y <= world.ground(_gp.x, _gp.z)) {
+      // genauer: zwischen letztem und diesem Schritt halbieren
+      let a = prev, b = d;
+      for (let i = 0; i < 6; i++) { const m = (a + b) / 2; _gp.copy(camera.position).addScaledVector(_gd, m); if (_gp.y <= world.ground(_gp.x, _gp.z)) b = m; else a = m; }
+      return { x: _gp.x, z: _gp.z, distance: b };
+    }
+    prev = d;
+  }
+  return null;
+}
+let spotCache = null, spotFrame = -1, frameNo = 0;
 function plantSpot() {
-  _ray.setFromCamera({ x: 0, y: 0 }, camera); _ray.far = 5;
-  const h = _ray.intersectObject(world.terrain, false)[0];
-  if (!h) return null;
-  const { x, z } = h.point, b = new THREE.Box3(new THREE.Vector3(x - 0.6, -50, z - 0.6), new THREE.Vector3(x + 0.6, 50, z + 0.6));
+  if (spotFrame === frameNo) return spotCache;
+  spotFrame = frameNo;
+  const h = groundHit(5);
+  if (!h) return (spotCache = null);
+  const { x, z } = h, b = new THREE.Box3(new THREE.Vector3(x - 0.6, -50, z - 0.6), new THREE.Vector3(x + 0.6, 50, z + 0.6));
   const blocked = () => pieces.list.some(p => p.box.intersectsBox(b)) || world.colliders.some(c => c.tag && c.tag !== 'wall' && b.intersectsBox(c));
-  return { x, z, reason: cane.plantReason(x, z, blocked) };
+  return (spotCache = { x, z, reason: cane.plantReason(x, z, blocked) });
 }
 function plantCane() {
   const sp = plantSpot();
@@ -367,7 +399,7 @@ function plantCane() {
   if (!inv.take('sugarcane', 1)) return;
   cane.plant(sp.x, sp.z);
   audio.place('wood');
-  hud.toast('Zuckerrohr gepflanzt - wächst in 90 s');
+  hud.toast('Zuckerrohr gepflanzt');
 }
 
 // ---------- Goldkitt ----------
@@ -395,7 +427,7 @@ function launchBalloon() {
   const load = { slots: game.balloon.slots, auto: game.balloon.auto, dist: game.balloon.dist };
   balloons.launch(player.state.pos, player.state.yaw, load);
   game.balloon.slots = Array(8).fill(null);
-  hud.toast(load.auto ? `Ballon gestartet · Abwurf nach ${load.dist} m` : `Ballon gestartet · schwebt nach ${load.dist} m`);
+  hud.toast('Ballon gestartet');
   audio.throw?.();
 }
 
@@ -590,6 +622,7 @@ addEventListener('keydown', e => {
   if ((e.code === 'Escape' || e.code === 'KeyP') && game.fallbackLook && !game.paused) return pause();
   if (game.paused || game.over) return;
   if (e.code === 'KeyM') hud.toast(audio.toggleMute() ? 'Ton aus' : 'Ton an');
+  if (e.code === 'KeyH') game.help = !game.help;
 
   if (game.phase === 'prep') {
     const idx = PIECES.findIndex(p => p.key === e.code);
@@ -639,7 +672,7 @@ addEventListener('keydown', e => {
     if (m) {
       if (m.def.kind === 'chest') return openUI('chest', machines.state(m).slots);
       // Waffe/Goldsieb: kurz tippen = Fenster, gedrückt halten = selbst bedienen
-      if (m.def.operateDist) { if (!e.repeat) game.fTap = { p: m, t: performance.now() }; return; }
+      if (m.def.operateDist) { if (!e.repeat) game.fTap = { p: m, held: 0 }; return; }
       return openMachine(m);
     }
     else {
@@ -656,8 +689,8 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => {
   player.keys.delete(e.code);
   if (e.code === 'KeyF' && game.fTap) {
-    const { p, t } = game.fTap; game.fTap = null;
-    if (performance.now() - t < 280 && !game.ui && pieces.list.includes(p)) openMachine(p);
+    const { p, held } = game.fTap; game.fTap = null;
+    if (held < 0.3 && !game.ui && pieces.list.includes(p)) openMachine(p);   // Spielzeit, nicht Uhrzeit (bei wenig FPS)
   }
   if (e.code === 'KeyV' && game.photo) hud.el('photo').classList.toggle('big');
 });
@@ -684,16 +717,16 @@ function updateHud() {
     hud.hotbar(PIECES.map(p => ({ key: p.label, name: p.name, sub: p.unique && pieces.list.some(q => q.owner === 'me' && q.def === p) ? 'steht' : p.price ? `${p.price}` : 'gratis', disabled: p.price > game.startCoins || (!!p.unique && pieces.list.some(q => q.owner === 'me' && q.def === p)) })), builder.state.index);
     const def = builder.def, s = builder.state;
     hud.set('target', s.place ? (s.valid ? `${def.name} · ${def.price} Coins · ${def.hp ?? def.price} HP · ${s.curRot ?? s.rot}°` : s.reason) : (s.reason || ''));
-    hud.set('hint', `Linksklick platzieren · R drehen · X abreißen · Boden an Wand zielen = 1. Etage · 1 = Kern (Pflicht, im gelb markierten Bereich) · 2 = Shop · ${online ? 'Enter: bereit (Kampf startet, wenn beide bereit sind)' : 'Enter: Kampf starten'}`);
+    hud.set('hint', game.help ? `Linksklick platzieren · R drehen · X abreißen · Boden an Wand zielen = 1. Etage · 1 = Kern (Pflicht, im gelb markierten Bereich) · 2 = Shop · ${online ? 'Enter: bereit (Kampf startet, wenn beide bereit sind)' : 'Enter: Kampf starten'}` : 'H · Hilfe');
   } else {
     hud.hotbar(inv.slots.slice(0, inv.hotbar).map((s, i) => ({ key: String(i + 1), name: s ? ITEMS[s.type].name : 'leer', sub: s ? (ITEMS[s.type].max > 1 ? `${s.count}` : ' ') : ' ', icon: s ? icons[s.type] : null, disabled: !s })), inv.sel);
     const held = inv.held, pd = placeDef();
     if (pd) {
       const s = builder.state;
       hud.set('target', s.place ? (s.valid ? `${pd.name} bauen · ${s.curRot ?? s.rot}°${mechPreview ? ' · ' + mechPreview.text : ''}` : s.reason) : (s.reason || ''));
-      hud.set('inv', `${pd.name} · Linksklick bauen · R drehen${pd.defense ? ` · ${pd.hp} HP, zählt nicht zur HP-Wertung` : ''}${pd.mech === 'consumer' ? ` · braucht ${pd.stress} Kraft (über Wellen von Wind-/Wasserrad)` : pd.mech === 'source' ? ` · liefert ${pd.capacity} Kraft` : ''}`);
-    } else hud.set('inv', held === 'crossbow' ? `Armbrust · ${inv.count('bolt')} Bolzen` : held ? `${ITEMS[held].name}${ITEMS[held].throw ? ' · halten = weiter werfen' : ITEMS[held].tool ? ' · Linksklick halten = abbauen' : ''} · Q wegwerfen` : 'Hand · Linksklick halten = abbauen');
-    hud.set('hint', `1-5 Hotbar · E Inventar + Herstellen · Q wegwerfen · F = Maschine/Kiste/Shop öffnen · F halten = Waffe bedienen · Rechtsklick = Item in Maschine · X einpacken · T Ziel${online ? '' : ' · G Test-Geld'}`);
+      hud.set('inv', pd.name);
+    } else hud.set('inv', held === 'crossbow' ? `Armbrust · ${inv.count('bolt')} Bolzen` : held ? ITEMS[held].name : '');
+    hud.set('hint', game.help ? `1-5 Hotbar · E Inventar + Herstellen · Q wegwerfen · Linksklick halten = abbauen / weiter werfen · F = Maschine, Kiste, Shop · F halten = bedienen, ernten · Rechtsklick = Item in Maschine, Ballon beladen, Fernrohr · X einpacken · T Ziel · V Foto${online ? '' : ' · G Test-Geld'}` : 'H · Hilfe');
   }
   hud.el('charge').style.width = `${Math.round((cst.charging ? cst.charge : cst.mining ? cst.mineProgress : 0) * 100)}%`;
 }
@@ -739,7 +772,7 @@ function operatedCatapult() {
   let best = null, bd = Infinity;
   const pp = player.state.pos;
   for (const p of pieces.list) {
-    if (p.owner !== 'me' || !(p.def.kind === 'weapon' || (p.def.kind === 'sieve' && machines.state(p).speed === 0))) continue;
+    if (p.owner !== 'me' || !(p.def.kind === 'weapon' || (p.def.operateDist && machines.state(p).speed === 0))) continue;
     const c = p.box.getCenter(new THREE.Vector3()), d = Math.hypot(c.x - pp.x, c.z - pp.z);
     if (d < p.def.operateDist && d < bd) { bd = d; best = p; }
   }
@@ -778,6 +811,7 @@ function simulate(dt, t) {
       else builder.update(camera, () => '', player.playerBox, false);
 
       const operating = operatedCatapult();
+      if (game.fTap) game.fTap.held += dt;
       machines.update(dt, t, operating);
       drops.update(dt, t, player.state, game.ui === 'inv' || game.ui === 'chest' || game.ui === 'balloon' ? null : inv, (type, n) => { audio.pickup(); hud.floatText(player.state.pos.clone().setY(player.state.pos.y + 1.2), `+${n} ${ITEMS[type].name}`, '#e8f0e0'); });
       const { mineInfo, aim } = combat.update(dt, camera, game.mouseDown && !pd && !game.ui, player.state.pos.z);
@@ -797,21 +831,17 @@ function simulate(dt, t) {
       if (!pd && !game.ui) {
         const own = lookedMachine(6), shop = lookedShop(), cn = !mineInfo && !aim && cane.look(camera);
         if (game.harvest) hud.set('target', `Zuckerrohr ernten · ${Math.round(game.harvest.t / CANE.harvestSeconds * 100)} %`);
-        else if (cn) hud.set('target', cn.grown >= 1 ? 'Zuckerrohr · F halten = ernten' : `Zuckerrohr wächst nach · ${Math.round(cn.grown * 100)} %`);
+        else if (cn) hud.set('target', cn.grown >= 1 ? 'Zuckerrohr' : `Zuckerrohr · ${Math.round(cn.grown * 100)} %`);
         else if (mineInfo) hud.set('target', `${mineInfo.name} abbauen (${mineInfo.tool})`);
         else if (aim) hud.set('target', aim.piece && aim.piece.owner === 'enemy' ? pieceText(aim.piece, aim.dist) : `ca. ${Math.round(aim.dist)} m`);
         else if (operating) hud.set('target', `Du bedienst: ${machines.status(operating)}`);
-        else if (shop) hud.set('target', 'Shop · F öffnen');
+        else if (shop) hud.set('target', 'Shop');
         else if (own) hud.set('target', machines.status(own));
         else {
           const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
           const look = builder.pickPiece(camera.position, dir, 300, p => p.owner === 'enemy');
           let txt = look ? pieceText(look.piece, look.dist) : '';
-          if (!look && game.zoom) { _ray.setFromCamera({ x: 0, y: 0 }, camera); _ray.far = 400; const h = _ray.intersectObject(world.terrain, false)[0]; if (h) txt = `Entfernung ${Math.round(h.distance)} m`; }
-          if (!txt && inv.held === 'sugarcane') { const sp = plantSpot(); txt = sp ? (sp.reason || 'Linksklick = Zuckerrohr pflanzen') : 'Zuckerrohr: am Flussufer auf den Boden zielen'; }
-          if (!txt && inv.held === 'repair') txt = 'Goldkitt: Linksklick auf ein beschädigtes eigenes Teil';
-          if (!txt && inv.held === 'kite') txt = 'Linksklick = Drachen in Blickrichtung steigen lassen';
-          if (!txt && inv.held === 'telescope') txt = 'Rechtsklick halten = Zoom';
+          if (!look && game.zoom) { const h = groundHit(400); if (h) txt = `Entfernung ${Math.round(h.distance)} m`; }
           hud.set('target', txt);
         }
       }
@@ -835,6 +865,7 @@ function simulate(dt, t) {
 
 function loop() {
   requestAnimationFrame(loop);
+  frameNo++;
   const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
   const battle = game.phase === 'battle';
   if (simulating()) simulate(dt, t);
