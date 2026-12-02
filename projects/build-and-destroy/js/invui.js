@@ -4,7 +4,7 @@ import { fillSlots } from './inventory.js';
 // Inventar-Fenster (mit Crafting) und Kisten-Fenster (Kiste + eigenes Inventar).
 // Ziehen = Stapel nehmen · Rechtsklick = halben Stapel nehmen · Shift-Klick = schnell verschieben · aus dem Fenster ziehen = wegwerfen
 export function createInventoryUI({ root, inv, icons, recipes, onCraft, onDropOut, onChange, onClose, fmtCost }) {
-  let mode = 'inv', chest = null;
+  let mode = 'inv', chest = null, opts = {};       // opts (Kisten-Modus): title, label, extra() = Zusatz-Element
   let carried = null, from = null;                  // from = { k: 'inv' | 'chest', i }
   const arr = k => (k === 'chest' ? chest : inv.slots);
   const ghost = document.createElement('div');
@@ -29,7 +29,7 @@ export function createInventoryUI({ root, inv, icons, recipes, onCraft, onDropOu
   function render() {
     if (root.hidden) return;
     const head = el('div', 'inv-head');
-    head.append(el('h2', null, mode === 'chest' ? 'Kiste' : 'Inventar'),
+    head.append(el('h2', null, mode === 'chest' ? opts.title || 'Kiste' : 'Inventar'),
       el('span', 'inv-tip', mode === 'chest' ? 'Ziehen = verschieben · Rechtsklick = halber Stapel · Shift-Klick = zwischen Kiste und Inventar · rausziehen = wegwerfen' : 'Ziehen = verschieben · Rechtsklick = halber Stapel · Shift-Klick = Hotbar/Rucksack · rausziehen = wegwerfen'));
     const close = el('button', 'shop-close', mode === 'chest' ? 'Schließen (F)' : 'Schließen (E)'); close.type = 'button';
     close.addEventListener('click', onClose);
@@ -39,7 +39,8 @@ export function createInventoryUI({ root, inv, icons, recipes, onCraft, onDropOu
     const body = el('div', 'inv-body' + (mode === 'chest' ? ' chest' : ''));
     if (mode === 'chest') {
       const cl = el('div', 'inv-left');
-      cl.append(el('h3', null, 'Kiste'), grid('chest', 0, chest.length));
+      cl.append(el('h3', null, opts.label || 'Kiste'), grid('chest', 0, chest.length));
+      if (opts.extra) cl.append(opts.extra());
       body.append(cl);
     }
     left.append(el('h3', null, 'Rucksack'), grid('inv', inv.hotbar, inv.size), el('h3', null, 'Hotbar'), grid('inv', 0, inv.hotbar));
@@ -130,7 +131,7 @@ export function createInventoryUI({ root, inv, icons, recipes, onCraft, onDropOu
 
   return {
     render,
-    open(m, chestSlots = null) { mode = m; chest = chestSlots; render(); },
+    open(m, chestSlots = null, o = {}) { mode = m; chest = chestSlots; opts = o; render(); },
     cancel() { putBack(); showGhost(0, 0); },
     get mode() { return mode; },
   };

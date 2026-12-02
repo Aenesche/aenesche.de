@@ -108,6 +108,20 @@ const BUILDERS = {
   ],
   def_stone: () => [part(box(0.34, 0.22, 0.12), 0x9a958c), ...[-0.06, 0.06].map(y => part(box(0.36, 0.01, 0.13), 0x6f6a62, { y }))],
   def_iron: () => [part(box(0.32, 0.26, 0.03), 0x8d97a2), ...[-0.1, 0, 0.1].map(y => part(box(0.33, 0.03, 0.045), 0x6b737c, { y })), part(cyl(0.012, 0.012, 0.05, 6), 0xb9c2cb, { x: 0.12, y: 0.1, rx: Math.PI / 2 })],
+  sugarcane: () => [-0.04, 0, 0.04].flatMap((x, i) => [
+    part(cyl(0.02, 0.022, 0.42, 6), 0x8fae4a, { x, z: (i - 1) * 0.02, rz: (i - 1) * 0.08 }),
+    ...[-0.1, 0.04, 0.17].map(y => part(cyl(0.026, 0.026, 0.015, 6), 0xb7b061, { x: x + y * (i - 1) * 0.08, y, z: (i - 1) * 0.02 })),
+  ]),
+  paper: () => [
+    part(box(0.24, 0.012, 0.3), 0xeee6d2, { ry: 0.1 }),
+    part(box(0.24, 0.012, 0.3), 0xe4dac2, { y: 0.014, ry: -0.08 }),
+    part(box(0.24, 0.012, 0.3), 0xf2ecdc, { y: 0.028, ry: 0.03 }),
+  ],
+  balloon: () => [
+    ...Array.from({ length: 8 }, (_, k) => part(new THREE.SphereGeometry(0.15, 2, 8, k * Math.PI / 4, Math.PI / 4, 0, Math.PI * 0.82), k % 2 ? 0xe9dcc0 : 0xc0453a, { y: 0.12, s: [1, 1.25, 1] })),
+    part(cyl(0.05, 0.04, 0.06, 8), 0x9a6b3a, { y: -0.14 }),
+    ...[0, 1, 2, 3].map(k => part(cyl(0.004, 0.004, 0.12, 3), 0x4a3a2a, { x: Math.cos(k * 1.57 + 0.78) * 0.05, z: Math.sin(k * 1.57 + 0.78) * 0.05, y: -0.07 })),
+  ],
   // Bausätze als Mini-Modelle (ca. 40 cm)
   shaft: () => [part(cyl(0.035, 0.035, 0.44, 8), 0xa8743f, { rx: Math.PI / 2 }), part(box(0.1, 0.12, 0.06), 0x8d97a2, { z: 0.16 }), part(box(0.1, 0.12, 0.06), 0x8d97a2, { z: -0.16 })],
   gearbox: () => [part(box(0.3, 0.26, 0.3), 0x51555c), part(cyl(0.09, 0.09, 0.03, 12), 0xf2b84b, { z: 0.16, rx: Math.PI / 2, x: -0.04 }), part(cyl(0.06, 0.06, 0.03, 10), 0xf2b84b, { z: 0.16, rx: Math.PI / 2, x: 0.08, y: -0.05 })],

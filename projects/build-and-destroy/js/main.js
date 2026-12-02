@@ -1,6 +1,6 @@
 import * as THREE from './three.js';
 import { mergeGeometries } from './three.js';
-import { MAP, PIECES, DUMMY_BASE, pieceById, machineById, SHOP, CRAFT, CHEAT, ITEMS, START_KITS, defaultSettings, DEFENSES, DEFENSE_SCALE, SELL } from './data.js';
+import { MAP, PIECES, DUMMY_BASE, pieceById, machineById, SHOP, CRAFT, CHEAT, ITEMS, START_KITS, defaultSettings, DEFENSES, DEFENSE_SCALE, SELL, GOLD, CANE, BALLOON } from './data.js';
 import { runMenu, settingsText } from './lobby.js';
 import { createOnline } from './online.js';
 import { getIcons } from './icons.js';
@@ -17,6 +17,8 @@ import { createItemRenderer } from './items.js';
 import { createInventory } from './inventory.js';
 import { createDrops } from './drops.js';
 import { createHand } from './hand.js';
+import { createCane } from './cane.js';
+import { createBalloons } from './balloon.js';
 
 // ---------- Grundgerüst ----------
 const canvas = document.getElementById('game');
@@ -47,6 +49,10 @@ const itemRenderer = createItemRenderer(scene);
 const inv = createInventory();
 const drops = createDrops(world, pieces, itemRenderer);
 const combat = createCombat(scene, world, pieces, hud, audio, inv, drops);
+const cane = createCane(scene, world);
+const balloons = createBalloons({ scene, world, drops, combat, audio, hud, isOnline: () => !!online });
+combat.net.balloonHit = (a, b) => balloons.hitTest(a, b);
+combat.net.onBalloonHit = (b, dmg) => balloons.damage(b, dmg);
 const machines = createMachines(scene, world, pieces, combat, audio, drops, itemRenderer);
 const hand = createHand();
 // Explosionen schubsen den Spieler weg (nur lokal berechnet)
@@ -88,7 +94,8 @@ function buildDummy() {
 // mode 'solo' | 'online'. limit = Kampfzeit in s (0 = ohne Limit). Online läuft das Spiel auch in der Pause weiter.
 const S0 = defaultSettings();
 const game = { started: false, mode: 'solo', settings: S0, phase: 'prep', time: S0.prep, limit: S0.battle, startCoins: S0.coins, paused: true, over: false,
-  mouseDown: false, rmb: false, fallbackLook: false, ui: null, plans: new Set() };
+  mouseDown: false, rmb: false, fallbackLook: false, ui: null, plans: new Set(), bought: {},
+  balloon: { slots: Array(8).fill(null), auto: false, dist: BALLOON.defDist }, harvest: null };
 let online = null;
 const icons = getIcons();
 const cst = combat.state;
@@ -174,6 +181,10 @@ function endGame(win, why, hp = null) {
 // ---------- Shop-Fenster (Gebäude, mit F öffnen, mit der Maus bedienen) ----------
 const shopEl = hud.el('shop');
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+// Preis eines Shop-Eintrags: manche werden mit jedem Kauf teurer (priceStep)
+const shopPrice = it => it.price + (it.priceStep || 0) * (game.bought[it.name] || 0);
+// Verkaufswert: Gold verliert pro Goldsieb, das irgendwo steht (beide Spieler), an Wert
+const sellPrice = type => (type === 'gold' ? Math.max(GOLD.min, SELL.gold - GOLD.perSieve * pieces.list.filter(p => p.def.id === 'sieve').length) : SELL[type]);
 function renderShop() {
   const head = el('div', 'shop-head');
   head.append(el('h2', null, 'Shop'), el('span', 'shop-coins', `${cst.coins} Münzen`));
@@ -188,18 +199,19 @@ function renderShop() {
     for (const it of items) {
       const own = it.give.plan && game.plans.has(it.give.plan);
       const b = el('button', 'shop-item' + (own ? ' own' : ''));
-      b.type = 'button'; b.disabled = own || cst.coins < it.price;
-      b.append(el('span', 'n', it.name), el('span', 'i', it.info), el('span', 'p', own ? 'gekauft' : `${it.price} Münzen`));
+      const price = shopPrice(it);
+      b.type = 'button'; b.disabled = own || cst.coins < price;
+      b.append(el('span', 'n', it.name), el('span', 'i', it.priceStep ? `${it.info} · jedes weitere +${it.priceStep}` : it.info), el('span', 'p', own ? 'gekauft' : `${price} Münzen`));
       b.addEventListener('click', () => buy(it));
       sec.append(b);
     }
     body.append(sec);
   }
   const sell = el('section'); sell.append(el('h3', null, 'Verkaufen'));
-  for (const [type, price] of Object.entries(SELL)) {
-    const n = inv.count(type);
+  for (const type of Object.keys(SELL)) {
+    const n = inv.count(type), price = sellPrice(type);
     const b = el('button', 'shop-item'); b.type = 'button'; b.disabled = n === 0;
-    b.append(el('span', 'n', `${ITEMS[type].name} verkaufen`), el('span', 'i', `${n} im Inventar · ${price} Münzen pro Stück`), el('span', 'p', n ? `+${n * price}` : '-'));
+    b.append(el('span', 'n', `${ITEMS[type].name} verkaufen`), el('span', 'i', `${n} im Inventar · ${price} Münzen pro Stück${type === 'gold' ? ' (sinkt mit jedem Goldsieb im Spiel)' : ''}`), el('span', 'p', n ? `+${n * price}` : '-'));
     b.addEventListener('click', () => { const k = inv.take(type, n); if (!k) return; cst.coins += k * price; audio.buy(); hud.toast(`${k} ${ITEMS[type].name} verkauft, +${k * price} Münzen`); renderShop(); });
     sell.append(b);
   }
@@ -215,17 +227,57 @@ const invUI = createInventoryUI({
   recipes: craftList,
   onCraft: craft,
   onDropOut: st => { const dir = new THREE.Vector3(); camera.getWorldDirection(dir); drops.spawn(st.type, st.count, camera.position.clone().addScaledVector(dir, 0.8), dir.multiplyScalar(2.5).setY(1.5), 1.5); audio.remove(); },
-  onChange: () => audio.select(),
+  onChange: () => { audio.select(); if (game.ui === 'balloon') queueMicrotask(trimBalloon); },
   onClose: () => closeUI(true),
 });
 
+// ---------- Ballon ----------
+const balloonTotal = () => game.balloon.slots.reduce((s, x) => s + (x ? x.count : 0), 0);
+const balloonLabel = () => `Ladung ${balloonTotal()}/${BALLOON.slots} Items`;
+// Mehr als 16 Items: der Überschuss geht zurück ins Inventar
+function trimBalloon() {
+  const sl = game.balloon.slots;
+  let over = balloonTotal() - BALLOON.slots;
+  for (let i = sl.length - 1; i >= 0 && over > 0; i--) {
+    if (!sl[i]) continue;
+    const n = Math.min(over, sl[i].count);
+    combat.give(sl[i].type, n, feetDrop());
+    sl[i].count -= n; over -= n;
+    if (!sl[i].count) sl[i] = null;
+  }
+  if (game.ui === 'balloon') invUI.open('chest', sl, { title: 'Ballon beladen', label: balloonLabel(), extra: balloonSettings });
+}
+function balloonSettings() {
+  const b = game.balloon, box = el('div', 'balloon-set');
+  const auto = el('label', 'chk'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = b.auto;
+  auto.append(cb, ' Automatisch abwerfen');
+  const dl = el('label', 'rng'); const rg = el('input'); rg.type = 'range'; rg.min = BALLOON.dist[0]; rg.max = BALLOON.dist[1]; rg.step = 5; rg.value = b.dist;
+  const dv = el('span', null, `Strecke: ${b.dist} m`);
+  dl.append(dv, rg);
+  cb.addEventListener('change', () => { b.auto = cb.checked; });
+  rg.addEventListener('input', () => { b.dist = +rg.value; dv.textContent = `Strecke: ${b.dist} m`; });
+  box.append(auto, dl, el('p', 'note', b.auto ? 'Fliegt geradeaus und wirft nach der Strecke ab: Steine, Kugeln, Bomben, TNT, Apfelkuchen fallen als Geschoss, alles andere als Item.' : 'Fliegt geradeaus und schwebt nach der Strecke, bis ihn jemand von Hand abschießt (20 HP). Dann fällt die Ladung als Items herunter.'));
+  cb.addEventListener('change', () => { box.lastChild.textContent = cb.checked ? 'Fliegt geradeaus und wirft nach der Strecke ab: Steine, Kugeln, Bomben, TNT, Apfelkuchen fallen als Geschoss, alles andere als Item.' : 'Fliegt geradeaus und schwebt nach der Strecke, bis ihn jemand von Hand abschießt (20 HP). Dann fällt die Ladung als Items herunter.'; });
+  return box;
+}
+function launchBalloon() {
+  if (!inv.take('balloon', 1)) return;
+  const load = { slots: game.balloon.slots, auto: game.balloon.auto, dist: game.balloon.dist };
+  balloons.launch(player.state.pos, player.state.yaw, load);
+  game.balloon.slots = Array(8).fill(null);
+  hud.toast(load.auto ? `Ballon gestartet · Abwurf nach ${load.dist} m` : `Ballon gestartet · schwebt nach ${load.dist} m`);
+  audio.throw?.();
+}
+
 // Fenster öffnen/schließen (Shop oder Inventar). Die Maus wird dafür freigegeben.
-const uiEls = { shop: shopEl, inv: invEl, chest: invEl };
+const uiEls = { shop: shopEl, inv: invEl, chest: invEl, balloon: invEl };
 function openUI(name, data = null) {
   if (game.ui) closeUI(null);
   game.ui = name; uiEls[name].hidden = false;
   player.keys.clear(); game.mouseDown = false; combat.clear(); builder.hideAll();
-  if (name === 'shop') renderShop(); else { chestSlots = data; chestSig = JSON.stringify(data); invUI.open(name, data); }
+  if (name === 'shop') renderShop();
+  else if (name === 'balloon') { chestSlots = game.balloon.slots; chestSig = JSON.stringify(chestSlots); invUI.open('chest', chestSlots, { title: 'Ballon beladen', label: balloonLabel(), extra: balloonSettings }); }
+  else { chestSlots = data; chestSig = JSON.stringify(data); invUI.open(name, data); }
   audio.select();
   if (document.pointerLockElement) document.exitPointerLock();
 }
@@ -237,10 +289,12 @@ function closeUI(relock) {
 }
 const closeShop = closeUI;
 function buy(it) {
-  if (cst.coins < it.price) { audio.error(); return hud.toast('Zu wenig Münzen'); }
+  const price = shopPrice(it);
+  if (cst.coins < price) { audio.error(); return hud.toast('Zu wenig Münzen'); }
   const g = it.give;
   if (g.plan && game.plans.has(g.plan)) return;
-  cst.coins -= it.price;
+  cst.coins -= price;
+  game.bought[it.name] = (game.bought[it.name] || 0) + 1;
   if (g.plan) { game.plans.add(g.plan); hud.toast(`Bauplan ${it.name} gekauft - im Inventar (E) herstellen`); }
   if (g.item) { combat.give(g.item, g.count || 1, feetDrop()); hud.toast(`${it.name} gekauft`); }
   audio.buy(); renderShop();
@@ -299,7 +353,7 @@ function begin(res) {
   hud.el('pauseSub').textContent = (res.mode === 'online' ? `Online gegen ${res.peerName} · ` : 'Solo-Test · ') + settingsText(game.settings);
   if (res.mode === 'solo') buildDummy();
   else {
-    online = createOnline({ link: res.link, role: res.role, peerName: res.peerName, scene, pieces, combat, machines, player, game,
+    online = createOnline({ link: res.link, role: res.role, peerName: res.peerName, scene, pieces, combat, machines, player, game, balloons,
       ctl: { startBattle, end: endGame, toast: hud.toast, held: () => inv.held } });
     hud.set('hpEnemyLabel', `${res.peerName}`);
     window.__game.online = online;
@@ -328,8 +382,10 @@ canvas.addEventListener('mousedown', e => {
   if (game.paused || game.over || game.ui) return;
   // Maus ist nicht (mehr) gefangen: der Klick fängt sie wieder ein, statt zu bauen/werfen
   if (everLocked && document.pointerLockElement !== canvas) { requestLock(); return; }
+  if (e.button === 2 && game.phase === 'battle' && inv.held === 'balloon') return openUI('balloon');
   if (e.button === 2) { game.rmb = true; return; }
   if (e.button !== 0) return;
+  if (game.phase === 'battle' && inv.held === 'balloon' && !placeDef()) return launchBalloon();
   game.mouseDown = true;
   if (building()) {
     const def = builder.def;
@@ -396,8 +452,8 @@ addEventListener('keydown', e => {
     }
     if (e.code === 'KeyF' && lookedShop()) hud.toast('Der Shop öffnet im Kampf');
     if (e.code === 'Enter') {
-      if (!online) startBattle(false);
-      else if (!pieces.core('me') && !online.ready) hud.toast('Platziere zuerst dein Kerngebäude (Taste K)');
+      if (!pieces.core('me') && !online?.ready) hud.toast('Platziere zuerst dein Kerngebäude (Taste 1)');
+      else if (!online) startBattle(false);
       else hud.toast(online.toggleReady() ? (online.peerReady ? 'Beide bereit - los!' : `Bereit · warte auf ${online.peerName}`) : 'Nicht mehr bereit');
     }
     return;
@@ -436,7 +492,11 @@ addEventListener('keydown', e => {
       if (msg && msg.openChest) return openUI('chest', msg.openChest);
       if (msg) { audio.load(); hud.toast(msg); }
     }
-    else combat.pickApple(camera);
+    else {
+      const cn = game.phase === 'battle' && cane.look(camera);
+      if (cn) { if (cn.grown < 1) hud.toast('Das Zuckerrohr wächst noch nach'); else if (!e.repeat) game.harvest = { patch: cn, t: 0 }; }
+      else combat.pickApple(camera);
+    }
   }
   if (e.code === 'KeyT') {
     const m = lookedMachine(8);
@@ -467,7 +527,7 @@ function updateHud() {
     hud.hotbar(PIECES.map(p => ({ key: p.label, name: p.name, sub: p.unique && pieces.list.some(q => q.owner === 'me' && q.def === p) ? 'steht' : p.price ? `${p.price}` : 'gratis', disabled: p.price > game.startCoins || (!!p.unique && pieces.list.some(q => q.owner === 'me' && q.def === p)) })), builder.state.index);
     const def = builder.def, s = builder.state;
     hud.set('target', s.place ? (s.valid ? `${def.name} · ${def.price} Coins · ${def.hp ?? def.price} HP · ${s.curRot ?? s.rot}°` : s.reason) : (s.reason || ''));
-    hud.set('hint', `Linksklick platzieren · R drehen · X abreißen · Boden an Wand zielen = 1. Etage · K = Kern (nur im gelb markierten Bereich) · L = Shop · ${online ? 'Enter: bereit (Kampf startet, wenn beide bereit sind)' : 'Enter: Kampf starten'}`);
+    hud.set('hint', `Linksklick platzieren · R drehen · X abreißen · Boden an Wand zielen = 1. Etage · 1 = Kern (Pflicht, im gelb markierten Bereich) · 2 = Shop · ${online ? 'Enter: bereit (Kampf startet, wenn beide bereit sind)' : 'Enter: Kampf starten'}`);
   } else {
     hud.hotbar(inv.slots.slice(0, inv.hotbar).map((s, i) => ({ key: String(i + 1), name: s ? ITEMS[s.type].name : 'leer', sub: s ? (ITEMS[s.type].max > 1 ? `${s.count}` : ' ') : ' ', icon: s ? icons[s.type] : null, disabled: !s })), inv.sel);
     const held = inv.held, pd = placeDef();
@@ -562,11 +622,26 @@ function simulate(dt, t) {
 
       const operating = operatedCatapult();
       machines.update(dt, t, operating);
-      drops.update(dt, t, player.state, game.ui === 'inv' || game.ui === 'chest' ? null : inv, (type, n) => { audio.pickup(); hud.floatText(player.state.pos.clone().setY(player.state.pos.y + 1.2), `+${n} ${ITEMS[type].name}`, '#e8f0e0'); });
+      drops.update(dt, t, player.state, game.ui === 'inv' || game.ui === 'chest' || game.ui === 'balloon' ? null : inv, (type, n) => { audio.pickup(); hud.floatText(player.state.pos.clone().setY(player.state.pos.y + 1.2), `+${n} ${ITEMS[type].name}`, '#e8f0e0'); });
       const { mineInfo, aim } = combat.update(dt, camera, game.mouseDown && !pd && !game.ui, player.state.pos.z);
+      balloons.update(dt);
+      // Zuckerrohr: F gedrückt halten
+      const hv = game.harvest;
+      if (hv) {
+        if (!player.keys.has('KeyF') || game.ui || cane.look(camera) !== hv.patch) game.harvest = null;
+        else if ((hv.t += dt) >= CANE.harvestSeconds) {
+          game.harvest = null;
+          if (cane.harvest(hv.patch)) {
+            combat.give('sugarcane', CANE.yield, feetDrop()); audio.pickup();
+            hud.floatText(player.state.pos.clone().setY(player.state.pos.y + 1.2), `+${CANE.yield} Zuckerrohr`, '#e8f0e0');
+          }
+        }
+      }
       if (!pd && !game.ui) {
-        const own = lookedMachine(6), shop = lookedShop();
-        if (mineInfo) hud.set('target', `${mineInfo.name} abbauen (${mineInfo.tool})`);
+        const own = lookedMachine(6), shop = lookedShop(), cn = !mineInfo && !aim && cane.look(camera);
+        if (game.harvest) hud.set('target', `Zuckerrohr ernten · ${Math.round(game.harvest.t / CANE.harvestSeconds * 100)} %`);
+        else if (cn) hud.set('target', cn.grown >= 1 ? 'Zuckerrohr · F halten = ernten' : `Zuckerrohr wächst nach · ${Math.round(cn.grown * 100)} %`);
+        else if (mineInfo) hud.set('target', `${mineInfo.name} abbauen (${mineInfo.tool})`);
         else if (aim) hud.set('target', aim.piece && aim.piece.owner === 'enemy' ? `${aim.piece.def.name} · ${aim.piece.hp}/${aim.piece.maxHp} HP · ${Math.round(aim.dist)} m` : `ca. ${Math.round(aim.dist)} m`);
         else if (operating) hud.set('target', `Du bedienst: ${machines.status(operating)}`);
         else if (shop) hud.set('target', 'Shop · F öffnen');
@@ -578,8 +653,9 @@ function simulate(dt, t) {
         }
       }
       if (!online && !pieces.core('enemy')) game.over = true;
-      if (game.ui === 'shop' || game.ui === 'chest') { shopT -= dt; if (shopT <= 0) { shopT = 0.5; if (game.ui === 'shop') renderShop(); else { const sig = JSON.stringify(chestSlots); if (sig !== chestSig) { chestSig = sig; invUI.render(); } } } }
+      if (game.ui === 'shop' || game.ui === 'chest' || game.ui === 'balloon') { shopT -= dt; if (shopT <= 0) { shopT = 0.5; if (game.ui === 'shop') renderShop(); else { const sig = JSON.stringify(chestSlots); if (sig !== chestSig) { chestSig = sig; invUI.render(); } } } }
     }
+    cane.update(dt);
     updateMechHighlight();
     updateHud();
   }
@@ -629,4 +705,4 @@ setInterval(() => {
 player.update(0, world.colliders, MAP.barrierZ, []);
 updateHud();
 loop();
-window.__game = { game, world, pieces, player, builder, combat, machines, drops, inv, camera, renderer, audio, openUI, closeUI, online: null };
+window.__game = { game, world, pieces, player, builder, combat, machines, drops, inv, camera, renderer, audio, openUI, closeUI, online: null, cane, balloons };

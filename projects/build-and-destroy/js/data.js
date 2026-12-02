@@ -14,7 +14,7 @@ export const MAP = {
   buildReach: 10,       // m, wie weit man bauen kann
   spawn: { x: 0, z: 42 },
   // Kerngebäude nur hier: nicht ganz am Rand, nicht ganz hinten (damit man sich nicht hinter Bäumen versteckt)
-  coreZone: { x: 18, zMin: 14, zMax: 32 },
+  coreZone: { x: 18, zMin: 1, zMax: 32 },
 };
 
 // Einstellungen beim Start eines Matches (Solo und online). Der Host legt sie fest.
@@ -27,8 +27,8 @@ export const MATCH_OPTIONS = {
 // Startmaterial: kommt zu Beginn der Kampfphase ins Inventar (Rest fällt vor die Füße), dazu Münzen
 export const START_KITS = {
   none:   { items: {}, coins: 0 },
-  little: { items: { wood: 12, stone: 12 }, coins: 0 },
-  medium: { items: { wood: 32, stone: 32, iron: 10 }, coins: 100 },
+  little: { items: { wood: 12, stone: 32 }, coins: 0 },
+  medium: { items: { wood: 32, stone: 48, iron: 10 }, coins: 100 },
   lots:   { items: { wood: 64, stone: 64, iron: 32, sulfur: 8 }, coins: 300 },
 };
 export const defaultSettings = () => Object.fromEntries(Object.entries(MATCH_OPTIONS).map(([k, o]) => [k, o.def]));
@@ -50,19 +50,19 @@ export const MATERIALS = {
 // key = Taste (KeyboardEvent.code) und Beschriftung in der Hotbar.
 // Treppen steigen in Blickrichtung an (bei 0° Richtung Mitte). Leitern sind kletterbar und blockieren nicht.
 export const PIECES = [
-  { id: 'wall_wood',    name: 'Holzwand',    material: 'wood',  shape: 'wall',   size: [2, 2, 0.25], price: 40,  key: 'Digit1', label: '1' },
-  { id: 'wall_stone',   name: 'Steinwand',   material: 'stone', shape: 'wall',   size: [2, 2, 0.4],  price: 80,  key: 'Digit2', label: '2' },
-  { id: 'wall_iron',    name: 'Eisenwand',   material: 'iron',  shape: 'wall',   size: [2, 2, 0.2],  price: 150, key: 'Digit3', label: '3' },
-  { id: 'floor_wood',   name: 'Holzboden',   material: 'wood',  shape: 'floor',  size: [2, 0.2, 2],  price: 30,  key: 'Digit4', label: '4' },
-  { id: 'floor_stone',  name: 'Steinboden',  material: 'stone', shape: 'floor',  size: [2, 0.3, 2],  price: 60,  key: 'Digit5', label: '5' },
-  { id: 'stairs_wood',  name: 'Holztreppe',  material: 'wood',  shape: 'stairs', size: [2, 2, 2],    price: 50,  key: 'Digit6', label: '6', steps: 5 },
-  { id: 'ladder_wood',  name: 'Leiter',      material: 'wood',  shape: 'ladder', size: [0.8, 2, 0.14], price: 15, key: 'Digit7', label: '7', climb: true },
-  { id: 'pillar_wood',  name: 'Holzpfeiler', material: 'wood',  shape: 'pillar', size: [0.4, 2, 0.4], price: 15,  key: 'Digit8', label: '8' },
-  { id: 'pillar_stone', name: 'Steinpfeiler',material: 'stone', shape: 'pillar', size: [0.6, 2, 0.6], price: 30,  key: 'Digit9', label: '9' },
+  { id: 'core',         name: 'Kerngebäude', material: 'core',  shape: 'core',   size: [4, 4, 4],    price: 0, hp: 1000, unique: true, key: 'Digit1', label: '1' },
+  { id: 'shop',         name: 'Shop',        material: 'wood',  shape: 'shop',   size: [3, 3, 2],    price: 50, hp: 150, unique: true, scoreless: true, custom: true, key: 'Digit2', label: '2' },
+  { id: 'wall_wood',    name: 'Holzwand',    material: 'wood',  shape: 'wall',   size: [2, 2, 0.25], price: 40,  key: 'Digit3', label: '3' },
+  { id: 'wall_stone',   name: 'Steinwand',   material: 'stone', shape: 'wall',   size: [2, 2, 0.4],  price: 80,  key: 'Digit4', label: '4' },
+  { id: 'wall_iron',    name: 'Eisenwand',   material: 'iron',  shape: 'wall',   size: [2, 2, 0.2],  price: 150, key: 'Digit5', label: '5' },
+  { id: 'floor_wood',   name: 'Holzboden',   material: 'wood',  shape: 'floor',  size: [2, 0.2, 2],  price: 30,  key: 'Digit6', label: '6' },
+  { id: 'floor_stone',  name: 'Steinboden',  material: 'stone', shape: 'floor',  size: [2, 0.3, 2],  price: 60,  key: 'Digit7', label: '7' },
+  { id: 'stairs_wood',  name: 'Holztreppe',  material: 'wood',  shape: 'stairs', size: [2, 2, 2],    price: 50,  key: 'Digit8', label: '8', steps: 5 },
+  { id: 'ladder_wood',  name: 'Leiter',      material: 'wood',  shape: 'ladder', size: [0.8, 2, 0.14], price: 15, key: 'Digit9', label: '9', climb: true },
   { id: 'roof_wood',    name: 'Holzdach',    material: 'wood',  shape: 'roof',   size: [2, 1, 2],    price: 40,  key: 'Digit0', label: '0' },
+  { id: 'pillar_wood',  name: 'Holzpfeiler', material: 'wood',  shape: 'pillar', size: [0.4, 2, 0.4], price: 15,  key: 'Minus', label: 'ß' },
+  { id: 'pillar_stone', name: 'Steinpfeiler',material: 'stone', shape: 'pillar', size: [0.6, 2, 0.6], price: 30,  key: 'KeyK', label: 'K' },
   { id: 'block_stone',  name: 'Steinblock',  material: 'stone', shape: 'block',  size: [1, 1, 1],    price: 40,  key: 'Minus',  label: 'ß' },
-  { id: 'core',         name: 'Kerngebäude', material: 'core',  shape: 'core',   size: [4, 4, 4],    price: 0, hp: 1000, unique: true, key: 'KeyK', label: 'K' },
-  { id: 'shop',         name: 'Shop',        material: 'wood',  shape: 'shop',   size: [3, 3, 2],    price: 50, hp: 150, unique: true, scoreless: true, custom: true, key: 'KeyL', label: 'L' },
 ];
 
 // Abwehr-Bauten: im Kampf im Inventar (E, Abschnitt Rüstung) herstellen und aus der Hotbar bauen.
@@ -164,6 +164,9 @@ export const ITEMS = {
   applepie:   { name: 'Apfelkuchen',     max: 8,  throw: 'applepie' },
   bolt:       { name: 'Bolzen',          max: 32 },
   gold:       { name: 'Gold',            max: 32 },
+  sugarcane:  { name: 'Zuckerrohr',      max: 32 },
+  paper:      { name: 'Papier',          max: 32 },
+  balloon:    { name: 'Ballon',          max: 4 },
   stone_axe:  { name: 'Steinaxt',        max: 1, tool: 'axe',  speed: 2 },
   stone_pick: { name: 'Steinspitzhacke', max: 1, tool: 'pick', speed: 2 },
   iron_axe:   { name: 'Eisenaxt',        max: 1, tool: 'axe',  speed: 3.5 },
@@ -195,7 +198,7 @@ export const ITEMS = {
 };
 // 0-4 = Hotbar, 5-14 = Rucksack
 export const INVENTORY = { slots: 15, hotbar: 5, pickupDist: 1.4, magnetDist: 2.6 };
-export const START_ITEMS = [{ type: 'stone', count: 20 }];
+export const START_ITEMS = [];   // Startmaterial kommt über START_KITS (Einstellung im Menü)
 export const toolFor = type => (type === 'wood' ? 'axe' : 'pick');
 
 // ---------- Mechanik ----------
@@ -222,7 +225,8 @@ export const MACHINES = [
   { id: 'miner',      name: 'Miner',       kind: 'miner', mech: 'consumer', stress: 4, material: 'iron', shape: 'miner',      size: [1.6, 2.2, 1.6], hp: 80, nodes: ['stone', 'iron', 'sulfur'], time: 3, nodeDist: 3.5 },
   { id: 'lumberjack', name: 'Holzfäller',  kind: 'miner', mech: 'consumer', stress: 3, material: 'wood', shape: 'lumberjack', size: [1.6, 2.0, 1.6], hp: 70, nodes: ['wood'], time: 3, nodeDist: 3.5 },
   // Verarbeitung: in = Zutaten pro Durchgang, out = Ergebnis
-  { id: 'furnace',    name: 'Schmelzofen', kind: 'processor', mech: 'consumer', stress: 3, material: 'stone', shape: 'furnace',   size: [1.6, 2.0, 1.6], hp: 90, recipe: { in: { iron_ore: 1 }, out: 'iron', time: 3 }, cap: 16 },
+  { id: 'furnace',    name: 'Schmelzofen', kind: 'processor', mech: 'consumer', stress: 3, material: 'stone', shape: 'furnace',   size: [1.6, 2.0, 1.6], hp: 90, cap: 16,
+    recipes: [{ in: { iron_ore: 1 }, out: 'iron', time: 3 }, { in: { sugarcane: 1 }, out: 'paper', time: 4 }] },
   { id: 'compactor',  name: 'Compactor',   kind: 'processor', mech: 'consumer', stress: 3, material: 'stone', shape: 'compactor', size: [1.6, 1.9, 1.6], hp: 100, recipe: { in: { stone: 3 }, out: 'ball', time: 2.5 }, cap: 16 },
   { id: 'tntmixer',   name: 'TNT-Mischer', kind: 'processor', mech: 'consumer', stress: 3, material: 'iron',  shape: 'tntmixer',  size: [1.6, 1.8, 1.6], hp: 70, recipe: { in: { sulfur: 2, wood: 1 }, out: 'tnt', time: 4 }, cap: 16 },
   { id: 'combiner',   name: 'Kombinierer', kind: 'processor', mech: 'consumer', stress: 3, material: 'iron',  shape: 'combiner',  size: [1.6, 1.8, 1.6], hp: 80, cap: 8,
@@ -260,19 +264,26 @@ export const SHOP = [
   { group: 'Kraft',     name: 'Getriebebox',     price: 40,  give: { item: 'gearbox' },    info: 'Tempo 0,5-3x (F)' },
   { group: 'Maschinen', name: 'Miner',           price: 100, give: { item: 'miner' },      info: 'neben Fels, Erz oder Schwefel · 4 Kraft' },
   { group: 'Maschinen', name: 'Holzfäller',      price: 80,  give: { item: 'lumberjack' }, info: 'neben einem Baum · 3 Kraft' },
-  { group: 'Maschinen', name: 'Schmelzofen',     price: 50,  give: { item: 'furnace' },    info: 'Eisenerz zu Eisen · 3 Kraft' },
+  { group: 'Maschinen', name: 'Schmelzofen',     price: 50,  give: { item: 'furnace' },    info: 'Eisenerz zu Eisen, Zuckerrohr zu Papier · 3 Kraft' },
   { group: 'Maschinen', name: 'Compactor',       price: 80,  give: { item: 'compactor' },  info: '3 Steine = 1 Steinkugel · 3 Kraft' },
   { group: 'Maschinen', name: 'TNT-Mischer',     price: 120, give: { item: 'tntmixer' },   info: '2 Schwefel + 1 Holz = TNT · 3 Kraft' },
   { group: 'Maschinen', name: 'Kombinierer',     price: 100, give: { item: 'combiner' },   info: 'Steinkugel + TNT = Sprengkugel · Apfel + TNT = Apfelkuchen · 3 Kraft' },
-  { group: 'Kraft',     name: 'Goldsieb',        price: 120, give: { item: 'sieve' },      info: 'im Fluss · F halten oder 3 Kraft · Gold im Shop verkaufen' },
+  { group: 'Kraft',     name: 'Goldsieb',        price: 120, priceStep: 40, give: { item: 'sieve' },      info: 'im Fluss · F halten oder 3 Kraft · Gold im Shop verkaufen' },
   { group: 'Logistik',  name: '4 Laufbänder',    price: 30,  give: { item: 'belt', count: 4 }, info: 'laufen ohne Kraft' },
   { group: 'Logistik',  name: '2 Steigbänder',   price: 30,  give: { item: 'ramp_up', count: 2 }, info: '1 m hoch, zum Überbrücken' },
   { group: 'Logistik',  name: '2 Gefällebänder', price: 30,  give: { item: 'ramp_down', count: 2 }, info: '1 m runter' },
   { group: 'Logistik',  name: 'Splitter',        price: 35,  give: { item: 'splitter' },   info: 'verteilt reihum nach vorne, links, rechts' },
   { group: 'Logistik',  name: 'Kiste',           price: 25,  give: { item: 'chest' },      info: '20 Slots, Bänder rein und raus' },
 ];
-// Verkaufen im Shop: Münzen pro Stück
+// Verkaufen im Shop: Münzen pro Stück. Gold verliert 1 pro Goldsieb, das irgendwo steht (beide Spieler), mindestens minGold
 export const SELL = { gold: 15 };
+export const GOLD = { perSieve: 1, min: 2 };
+// Zuckerrohr (hinten links am Fluss): F halten erntet, wächst nach
+export const CANE = { harvestSeconds: 2.5, yield: 3, regrowSeconds: 90 };
+// Ballon: bis 16 Items, fliegt gerade los, schwebt am Ziel (20 HP, nur von Hand abschießbar) oder wirft automatisch ab
+export const BALLOON = { slots: 16, hp: 20, speed: 5, height: 12, dist: [15, 100], defDist: 45, life: 300,
+  // Beim automatischen Abwurf fallen diese als Geschoss (Schaden), alles andere als normales Item
+  bombs: { stone: 8, ball: 30, rubble: 20, bomb: 30, tnt: 12, applepie: 12, apple: 2 } };
 
 // Herstellen im Inventar (E): Waffen und Munition aus Material, Rüstung aus Material + Münzen (coins)
 export const CRAFT = [
@@ -280,6 +291,7 @@ export const CRAFT = [
   { group: 'Waffen',  name: '5 Bolzen',  cost: { wood: 2, iron: 1 },             give: { item: 'bolt', count: 5 } },
   { group: 'Waffen',  name: 'Katapult',  cost: { wood: 12, iron: 4 },            give: { item: 'catapult', count: 1 } },
   { group: 'Waffen',  name: 'Ballista',  cost: { wood: 8, iron: 6 },             give: { item: 'ballista', count: 1 } },
+  { group: 'Waffen',  name: 'Ballon',    cost: { paper: 5, wood: 2 },            give: { item: 'balloon', count: 1 }, info: 'Rechtsklick = beladen' },
   { group: 'Waffen',  name: 'Trebuchet', cost: { wood: 20, stone: 10, iron: 6 }, give: { item: 'trebuchet', count: 1 } },
   { group: 'Rüstung', name: 'Palisade',    cost: { wood: 12, coins: 40 },  give: { item: 'def_palisade', count: 1 }, defense: true, info: '160 HP' },
   { group: 'Rüstung', name: 'Steinwall',   cost: { stone: 24, coins: 80 }, give: { item: 'def_stone', count: 1 }, defense: true, info: '320 HP' },

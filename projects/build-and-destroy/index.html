@@ -121,6 +121,13 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .slot .ic { width: 40px; height: 40px; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .slot.has-ic .s { position: absolute; right: 7px; bottom: 4px; color: var(--ink); font-weight: 700; text-shadow: 0 1px 2px #000; }
 @media (max-width: 700px) { .inv-body { grid-template-columns: 1fr; } .inv-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } .islot { width: auto; aspect-ratio: 1; height: auto; } }
+/* Ballon-Einstellungen */
+.balloon-set { display: grid; gap: 10px; margin-top: 14px; max-width: 320px; }
+.balloon-set label { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.balloon-set .rng { flex-direction: column; align-items: stretch; gap: 4px; }
+.balloon-set input { accent-color: var(--amber); }
+.balloon-set input[type="checkbox"] { width: 18px; height: 18px; }
+.balloon-set .note { margin: 0; font-size: 12px; }
 /* Startmenü */
 .card.wide { width: min(680px, 100%); max-height: calc(100vh - 40px); overflow: auto; }
 .set-grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; align-items: center; margin: 4px 0 18px; }

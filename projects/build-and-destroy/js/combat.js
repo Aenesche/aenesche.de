@@ -201,6 +201,14 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
   function impact(pr, h) {
     const heavy = pr.type === 'ball' || pr.type === 'rubble';
     const ex = PROJECTILES[pr.type]?.explode;
+    if (h.kind === 'balloon') {
+      burst(h.point, 0xe9dcc0, 8, 3, 0.7);
+      audio.hit('wood', h.point);
+      if (pr.from === 'me') hud.floatText(h.point, `-${pr.damage}`, '#ffd08a');
+      net.onBalloonHit?.(h.balloon, pr.damage);
+      if (ex) explode(h.point, ex, pr.type, null, pr.from);
+      return;
+    }
     if (h.kind === 'piece') {
       const p = h.piece;
       if (p.owner === other(pr.from)) {
@@ -322,6 +330,11 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
         pr.vel.y -= THROW.gravity * h;
         pr.pos.addScaledVector(pr.vel, h);
         hitRes = sweep(v2, pr.pos, rad, pr.age < 0.6 ? pr.ignore : null);
+        // Ballons: nur Würfe/Schüsse von Hand (Maschinen-Geschosse haben eine Quelle) treffen
+        if (!hitRes && !pr.ignore && net.balloonHit) {
+          const b = net.balloonHit(v2, pr.pos);
+          if (b) hitRes = { kind: 'balloon', balloon: b, point: pr.pos.clone() };
+        }
       }
       pr.mesh.position.copy(pr.pos);
       if (pr.type === 'bolt' || pr.type === 'bigbolt') pr.mesh.quaternion.setFromUnitVectors(_up, v1.copy(pr.vel).normalize());
@@ -355,5 +368,5 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
 
   function clear() { preview.visible = marker.visible = false; st.charging = false; }
 
-  return { state: st, projectiles, net, award, startCharge, release, update, pickApple, clear, lookNode, spawn, give, set onExplosion(fn) { onExplosion = fn; } };
+  return { state: st, projectiles, net, award, burst, startCharge, release, update, pickApple, clear, lookNode, spawn, give, set onExplosion(fn) { onExplosion = fn; } };
 }

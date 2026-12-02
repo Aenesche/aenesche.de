@@ -12,7 +12,7 @@ const yawM = y => Math.PI - y;
 const r2 = v => Math.round(v * 100) / 100;
 const R = id => 'x' + id;          // Kennungen des Gegners bekommen ein Präfix (sonst gleiche Nummern wie die eigenen)
 
-export function createOnline({ link, role, peerName, scene, pieces, combat, machines, player, game, ctl }) {
+export function createOnline({ link, role, peerName, scene, pieces, combat, machines, player, game, balloons, ctl }) {
   const host = role === 'host';
   const avatar = createAvatar(scene, peerName);
   const send = (m, fast) => link.send(m, fast);
@@ -27,6 +27,11 @@ export function createOnline({ link, role, peerName, scene, pieces, combat, mach
   combat.net.online = true;
   combat.net.onShot = (type, pos, vel, dmg, src, item) => send({ t: 'shot', k: type, p: [r2(pos.x), r2(pos.y), r2(pos.z)], v: [r2(vel.x), r2(vel.y), r2(vel.z)], dmg, src: src?.nid || null, item: item || null });
   combat.net.onHit = (p, dmg, dead, bonus, at) => send({ t: 'award', dmg, bonus, dead, n: p.def.name, p: [r2(at.x), r2(at.y), r2(at.z)] });
+  // Ballons: Start, Abwurf und Abschuss rechnet der Besitzer, der Gegner zeigt es nur an
+  const P = v => [r2(v.x), r2(v.y), r2(v.z)];
+  balloons.hooks.launch = b => send({ t: 'bl', id: b.id, p: P(b.pos), d: [r2(b.dir.x), r2(b.dir.y)], dist: b.dist, auto: b.auto, items: b.items });
+  balloons.hooks.drop = b => send({ t: 'bd', id: b.id, p: P(b.pos) });
+  balloons.hooks.pop = b => send({ t: 'bp', id: b.id, p: P(b.pos) });
   combat.net.onCoreLost = () => { send({ t: 'end', why: 'core', loser: role }); finish(false, 'core'); };
 
   // ---------- Nachrichten vom Gegner ----------
@@ -48,6 +53,9 @@ export function createOnline({ link, role, peerName, scene, pieces, combat, mach
         if (src) machines.remoteFire(src, vel);
         break;
       }
+      case 'bl': balloons.spawnRemote(R(m.id), M(...m.p), { x: m.d[0], y: -m.d[1] }, m.dist, m.auto, m.items); break;
+      case 'bd': { const b = balloons.byId(R(m.id)); if (b) balloons.doDrop(b, M(...m.p)); break; }
+      case 'bp': { const b = balloons.byId(R(m.id)); if (b) balloons.doPop(b, M(...m.p)); break; }
       case 'award': combat.award(m.dmg, m.bonus, M(...m.p), m.n, m.dead); break;
       case 'clock':
         if (!host && game.phase === m.ph) game.time = m.time;
