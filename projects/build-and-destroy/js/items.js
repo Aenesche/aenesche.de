@@ -122,6 +122,35 @@ const BUILDERS = {
     part(cyl(0.05, 0.04, 0.06, 8), 0x9a6b3a, { y: -0.14 }),
     ...[0, 1, 2, 3].map(k => part(cyl(0.004, 0.004, 0.12, 3), 0x4a3a2a, { x: Math.cos(k * 1.57 + 0.78) * 0.05, z: Math.sin(k * 1.57 + 0.78) * 0.05, y: -0.07 })),
   ],
+  smoke: () => [
+    part(cyl(0.07, 0.07, 0.2, 10), 0x6f747a),
+    part(cyl(0.072, 0.072, 0.03, 10), 0x3a3d42, { y: 0.08 }), part(cyl(0.072, 0.072, 0.03, 10), 0x3a3d42, { y: -0.08 }),
+    part(cyl(0.02, 0.025, 0.06, 6), 0xd9d3c4, { y: 0.13 }),
+    part(new THREE.DodecahedronGeometry(0.05, 0), 0xc9ccd0, { y: 0.19, x: 0.03 }),
+  ],
+  kite: () => [
+    part(cyl(0, 0.2, 0.01, 4), 0xc0453a, { rx: Math.PI / 2, s: [1, 1, 1.4] }),
+    part(box(0.012, 0.012, 0.5), 0x6b4a2e, { y: 0.01 }), part(box(0.34, 0.012, 0.012), 0x6b4a2e, { y: 0.01, z: -0.05 }),
+    ...[0, 1, 2].map(k => part(box(0.06, 0.01, 0.025), k % 2 ? 0xffb347 : 0xc0453a, { z: 0.3 + k * 0.08, x: Math.sin(k) * 0.03 })),
+  ],
+  telescope: () => [
+    part(cyl(0.035, 0.035, 0.22, 10), 0x6b4a2e, { rx: Math.PI / 2, z: 0.08 }),
+    part(cyl(0.028, 0.028, 0.2, 10), 0xc9a24a, { rx: Math.PI / 2, z: -0.1 }),
+    part(cyl(0.045, 0.045, 0.03, 10), 0xc9a24a, { rx: Math.PI / 2, z: 0.2 }),
+    part(cyl(0.032, 0.032, 0.02, 10), 0x2a2420, { rx: Math.PI / 2, z: -0.2 }),
+  ],
+  repair: () => [
+    part(cyl(0.08, 0.08, 0.1, 12), 0x8d97a2),
+    part(cyl(0.082, 0.082, 0.02, 12), 0xf2b84b, { y: 0.05 }),
+    part(cyl(0.05, 0.05, 0.012, 10), 0xffd27a, { y: 0.062 }),
+    part(box(0.02, 0.12, 0.02), 0x6b4a2e, { x: 0.06, y: 0.1, rz: -0.4 }),
+  ],
+  decoy: () => [
+    part(box(0.3, 0.06, 0.3), 0x8a8478),
+    ...[-0.11, 0.11].flatMap(x => [-0.11, 0.11].map(z => part(box(0.04, 0.22, 0.04), 0x9a958c, { x, z, y: 0.13 }))),
+    part(new THREE.OctahedronGeometry(0.08, 0), 0xffb347, { y: 0.17, s: [1, 1.4, 1] }),
+    part(box(0.12, 0.08, 0.005), 0xeee6d2, { y: 0.06, z: 0.16 }),
+  ],
   // Bausätze als Mini-Modelle (ca. 40 cm)
   shaft: () => [part(cyl(0.035, 0.035, 0.44, 8), 0xa8743f, { rx: Math.PI / 2 }), part(box(0.1, 0.12, 0.06), 0x8d97a2, { z: 0.16 }), part(box(0.1, 0.12, 0.06), 0x8d97a2, { z: -0.16 })],
   gearbox: () => [part(box(0.3, 0.26, 0.3), 0x51555c), part(cyl(0.09, 0.09, 0.03, 12), 0xf2b84b, { z: 0.16, rx: Math.PI / 2, x: -0.04 }), part(cyl(0.06, 0.06, 0.03, 10), 0xf2b84b, { z: 0.16, rx: Math.PI / 2, x: 0.08, y: -0.05 })],

@@ -196,15 +196,19 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
   }
   const launchPoint = p => { const c = center(p, new THREE.Vector3()); return new THREE.Vector3(c.x, p.box.min.y + p.def.launchY, c.z); };
 
+  // Was eine Maschine vom Ziel "sieht": Attrappen geben sich als Kern aus
+  const seenHp = q => (q.def.decoy ? Math.round(q.def.decoy.hp * q.hp / q.maxHp) : q.hp);
   function findTarget(p, mode) {
     const c = center(p, new THREE.Vector3()), [r0, r1] = p.def.range, start = launchPoint(p);
+    if (combat.inSmoke(c)) return null;                 // im Rauch sieht die Maschine nichts
     let best = null, bestScore = -Infinity;
     for (const q of pieces.list) {
       if (q.owner !== 'enemy') continue;
       const qc = q.box.getCenter(new THREE.Vector3()), d = Math.hypot(qc.x - c.x, qc.z - c.z);
       if (d < r0 || d > r1) continue;
+      if (combat.inSmoke(qc)) continue;                  // Ziel im Rauch: unsichtbar
       if (p.def.aim === 'flat' && !aimVelocity(p.def, start, qc, false)) continue;
-      const score = mode === 'hp' ? q.hp * 1000 - d : -d;
+      const score = mode === 'hp' ? seenHp(q) * 1000 - d : -d;
       if (score > bestScore) { bestScore = score; best = q; }
     }
     return best;
@@ -419,6 +423,38 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
     return null;
   }
 
+  // ---------- Maschinen-Fenster: Inhalt lesen, einfüllen, herausnehmen ----------
+  // Liefert die Plätze einer Maschine: inputs (Typ fest, mit Grenze), out (fertiges Item), ammo (Munition)
+  function slotsOf(p) {
+    const m = state(p), d = p.def;
+    if (d.kind === 'processor') {
+      const types = [...new Set(d.recipes.flatMap(r => Object.keys(r.in)))];
+      return { inputs: types.map(k => ({ type: k, count: m.in[k] || 0, cap: d.cap })), out: m.out ? [{ type: m.out, count: 1 }] : [], recipes: d.recipes };
+    }
+    if (d.kind === 'weapon') {
+      return { inputs: Object.keys(d.ammo).map(k => ({ type: k, count: m.ammo[k] || 0, cap: d.ammoCap })), total: sum(m.ammo), cap: d.ammoCap, out: [] };
+    }
+    if (d.kind === 'miner' || d.kind === 'sieve') return { inputs: [], out: m.out ? [{ type: m.out, count: 1 }] : [] };
+    return null;
+  }
+  // n Stück vom Typ einfüllen; Rückgabe = wie viele genommen wurden
+  function putIn(p, type, n) {
+    const m = state(p), d = p.def;
+    if (d.kind === 'processor' && d.recipes.some(r => type in r.in)) { const k = Math.min(n, d.cap - (m.in[type] || 0)); if (k > 0) m.in[type] = (m.in[type] || 0) + k; return Math.max(0, k); }
+    if (d.kind === 'weapon' && type in d.ammo) { const k = Math.min(n, d.ammoCap - sum(m.ammo)); if (k > 0) m.ammo[type] = (m.ammo[type] || 0) + k; return Math.max(0, k); }
+    if (d.kind === 'chest') return n - fillSlots(m.slots, type, n);
+    return 0;
+  }
+  function takeOut(p, type, n) {
+    const m = state(p);
+    if (m.out === type) { m.out = null; return 1; }
+    for (const o of [m.in, m.ammo]) if (o[type] > 0) { const k = Math.min(n, o[type]); o[type] -= k; return k; }
+    return 0;
+  }
+  function setRatio(p, i) { state(p).ratioI = i; solveT = 0; }
+  function setMode(p, mode) { const m = state(p); m.mode = mode; m.retarget = 0; }
+  const ratioIndex = p => state(p).ratioI;
+
   function toggleMode(p) { const m = state(p); m.mode = m.mode === 'near' ? 'hp' : 'near'; m.retarget = 0; return m.mode; }
 
   const fmt = x => (Math.round(x * 10) / 10).toString().replace('.', ',');
@@ -435,10 +471,10 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
     switch (d.kind) {
       case 'source': return `${d.name} · liefert ${d.capacity} Kraft · ${powerText(p)}`;
       case 'shaft': return `Welle · ${powerText(p)}`;
-      case 'gearbox': return `Getriebe ${ratioOf(p)}x (F ändern) · ${powerText(p)}`;
+      case 'gearbox': return `Getriebe ${ratioOf(p)}x · ${powerText(p)}`;
       case 'miner': return `${d.name} · ${p.node ? name(NODE_ITEM[p.node.type]) : '-'} · braucht ${d.stress} Kraft je Tempo · ${powerText(p)}`;
-      case 'processor': return `${d.name} · drin: ${items(m.in) || 'nichts'}${m.out ? ` · fertig: ${name(m.out)}` : ''} · ${powerText(p)} · F = füllen/nehmen`;
-      case 'sieve': return `Goldsieb · ${Math.round(m.t / d.time * 100)} %${m.out ? ' · Gold liegt bereit (F)' : ''} · ${m.speed > 0 ? powerText(p) : 'F halten = sieben'}`;
+      case 'processor': return `${d.name} · drin: ${items(m.in) || 'nichts'}${m.out ? ` · fertig: ${name(m.out)}` : ''} · ${powerText(p)}`;
+      case 'sieve': return `Goldsieb · ${Math.round(m.t / d.time * 100)} %${m.out ? ' · Gold liegt bereit' : ''} · ${m.speed > 0 ? powerText(p) : 'F halten = sieben'}`;
       case 'belt': return `${d.name} · ${m.items.length} Teile${d.split ? ' · verteilt reihum vorne/links/rechts' : ''}`;
       case 'chest': return `Kiste · ${m.slots.filter(Boolean).length}/${m.slots.length} Slots belegt · F öffnen`;
       case 'weapon': return `${d.name} · ${items(m.ammo) || 'keine Munition'} · ${m.speed > 0 ? powerText(p) : 'F halten = bedienen'} · Ziel: ${m.mode === 'near' ? 'nächstes' : 'meiste HP'} (T)`;
@@ -457,5 +493,5 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
     return out;
   }
 
-  return { update, draw, interact, toggleMode, status, state, contents, networkOf, preview, remoteFire };
+  return { update, draw, interact, toggleMode, status, state, contents, networkOf, preview, remoteFire, slotsOf, putIn, takeOut, setRatio, setMode, ratioIndex, ratioOf };
 }

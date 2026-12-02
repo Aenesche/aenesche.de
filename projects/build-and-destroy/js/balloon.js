@@ -1,6 +1,6 @@
 import * as THREE from './three.js';
 import { mergeGeometries } from './three.js';
-import { BALLOON, MAP } from './data.js';
+import { BALLOON, MAP, KITE } from './data.js';
 
 // Ballon: fliegt in gerader Linie los, steigt auf Reisehöhe und
 //  - wirft am Ziel automatisch ab (Bomben/Steine fallen als Geschoss, anderes als Item) und steigt dann weg, oder
@@ -39,23 +39,50 @@ function balloonGeo() {
   return mergeGeometries(parts);
 }
 
+// Späher-Drache: rautenförmiges Papiersegel mit Kreuz und Schwanz (zeigt in Flugrichtung -z)
+function kiteGeo() {
+  const parts = [], col = new THREE.Color();
+  const paint = (g, hex) => {
+    g = g.index ? g.toNonIndexed() : g;
+    const n = g.attributes.position.count, a = new Float32Array(n * 3);
+    col.set(hex); for (let i = 0; i < n; i++) a.set([col.r, col.g, col.b], i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    if (g.attributes.uv) g.deleteAttribute('uv');
+    parts.push(g); return g;
+  };
+  const tri = (a, b, c, hex) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([...a, ...b, ...c]), 3)); paint(g, hex); };
+  const T = [0, 0, -1.3], B = [0, 0, 1.0], L = [-0.9, 0, -0.2], R = [0.9, 0, -0.2];
+  tri(T, L, [0, 0.12, -0.2], 0xc0453a); tri(T, [0, 0.12, -0.2], R, 0xe9dcc0);
+  tri(L, B, [0, 0.12, -0.2], 0xe9dcc0); tri([0, 0.12, -0.2], B, R, 0xc0453a);
+  const st = (w, l, x, z, ry) => { const g = new THREE.BoxGeometry(w, 0.04, l); g.rotateY(ry); g.translate(x, 0.08, z); paint(g, 0x6b4a2e); };
+  st(0.04, 2.3, 0, -0.15, 0); st(1.8, 0.04, 0, -0.2, 0);
+  for (let k = 0; k < 6; k++) {
+    const g = new THREE.BoxGeometry(0.02, 0.02, 0.4); g.translate(Math.sin(k * 1.3) * 0.08, -0.05 - k * 0.03, 1.2 + k * 0.4); paint(g, 0x4a3a2a);
+    const bow = new THREE.BoxGeometry(0.22, 0.02, 0.08); bow.translate(Math.sin(k * 1.3) * 0.08, -0.05 - k * 0.03, 1.4 + k * 0.4); paint(bow, k % 2 ? 0xffb347 : 0xc0453a);
+  }
+  for (const p of parts) p.computeVertexNormals();
+  return mergeGeometries(parts);
+}
+
 export function createBalloons({ scene, world, drops, combat, audio, hud, isOnline }) {
-  const geo = balloonGeo();
+  const geo = balloonGeo(), kgeo = kiteGeo();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true, side: THREE.DoubleSide });
   const list = [];
   let nextId = 1;
-  const hooks = { launch: null, drop: null, pop: null };
+  const hooks = { launch: null, drop: null, pop: null, photo: null };
   const CENTER_Y = 3.4, RADIUS = 1.5;
   const total = items => items.reduce((s, it) => s + it.count, 0);
   // Items nur auf der eigenen Hälfte liegen lassen (online liegt die andere beim Gegner)
   const dropOk = z => !isOnline() || z > 0;
 
-  function make(owner, id, pos, dir, dist, auto, items) {
-    const mesh = new THREE.Mesh(geo, mat);
+  function make(owner, id, pos, dir, dist, auto, items, kind = 'balloon') {
+    const kite = kind === 'kite';
+    const mesh = new THREE.Mesh(kite ? kgeo : geo, mat);
     mesh.castShadow = true; mesh.position.copy(pos);
     scene.add(mesh);
-    const b = { id, owner, pos: mesh.position, dir: new THREE.Vector2(dir.x, dir.y).normalize(), dist, auto, items, hp: BALLOON.hp,
+    const b = { id, owner, kind, pos: mesh.position, dir: new THREE.Vector2(dir.x, dir.y).normalize(), dist, auto, items, hp: kite ? KITE.hp : BALLOON.hp,
       travelled: 0, phase: 'fly', age: 0, mesh, bob: Math.random() * 6 };
+    if (kite) mesh.rotation.y = Math.atan2(-b.dir.x, -b.dir.y);
     list.push(b);
     return b;
   }
@@ -70,8 +97,16 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
     hooks.launch?.(b);
     return b;
   }
-  // Ballon des Gegners (Werte schon gespiegelt)
-  function spawnRemote(id, pos, dir, dist, auto, items) { if (!list.some(b => b.id === id)) make('enemy', id, pos, dir, dist, auto, items); }
+  // Späher-Drache: fliegt bis über die Mitte der gegnerischen Hälfte und meldet dann (hooks.photo) seine Position
+  function launchKite(from, yaw) {
+    const dir = new THREE.Vector2(-Math.sin(yaw), -Math.cos(yaw));
+    const pos = new THREE.Vector3(from.x + dir.x * 1.5, from.y + 1.6, from.z + dir.y * 1.5);
+    const b = make('me', 'm' + nextId++, pos, dir, KITE.maxDist, false, [], 'kite');
+    hooks.launch?.(b);
+    return b;
+  }
+  // Ballon/Drache des Gegners (Werte schon gespiegelt)
+  function spawnRemote(id, pos, dir, dist, auto, items, kind = 'balloon') { if (!list.some(b => b.id === id)) make('enemy', id, pos, dir, dist, auto, items, kind); }
   const byId = id => list.find(b => b.id === id);
 
   function remove(b) { scene.remove(b.mesh); list.splice(list.indexOf(b), 1); }
@@ -101,7 +136,7 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
     for (const it of b.items) if (dropOk(c.z)) drops.spawn(it.type, it.count, c, new THREE.Vector3((Math.random() - 0.5) * 3, 1, (Math.random() - 0.5) * 3));
     combat.burst?.(c, 0xe9dcc0, 30, 6, 1.4);
     audio.splat?.(c);
-    hud.floatText(c, 'Ballon abgeschossen', '#ffd08a');
+    hud.floatText(c, b.kind === 'kite' ? 'Drache abgeschossen' : 'Ballon abgeschossen', '#ffd08a');
     remove(b);
   }
 
@@ -109,10 +144,10 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
   const _c = new THREE.Vector3(), _ab = new THREE.Vector3(), _ac = new THREE.Vector3();
   function hitTest(a, bpt) {
     for (const b of list) {
-      _c.copy(b.pos); _c.y += CENTER_Y;
+      _c.copy(b.pos); if (b.kind !== 'kite') _c.y += CENTER_Y;
       _ab.subVectors(bpt, a); _ac.subVectors(_c, a);
       const l2 = _ab.lengthSq(), t = l2 > 0 ? Math.max(0, Math.min(1, _ac.dot(_ab) / l2)) : 0;
-      if (a.clone().addScaledVector(_ab, t).distanceTo(_c) < RADIUS) return b;
+      if (a.clone().addScaledVector(_ab, t).distanceTo(_c) < (b.kind === 'kite' ? 1.2 : RADIUS)) return b;
     }
     return null;
   }
@@ -127,6 +162,20 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
     for (const b of [...list]) {
       b.age += dt; b.bob += dt;
       const floor = world.ground(b.pos.x, b.pos.z);
+      if (b.kind === 'kite') {
+        // schnell hoch und geradeaus; über der Mitte der Gegnerhälfte (oder am Rand) ein Foto, dann weg
+        if (b.phase === 'fly') {
+          b.pos.y = Math.min(floor + KITE.height, b.pos.y + dt * 8);
+          const step = KITE.speed * Math.min(1, b.age / 1.5) * dt;
+          b.pos.x += b.dir.x * step; b.pos.z += b.dir.y * step; b.travelled += step;
+          const there = b.owner === 'me' ? b.pos.z <= KITE.photoZ : b.pos.z >= -KITE.photoZ;
+          const out = Math.abs(b.pos.x) > MAP.width / 2 - 1 || Math.abs(b.pos.z) > MAP.riverZ || b.travelled > KITE.maxDist;
+          if (there || out) { b.phase = 'leave'; b.age = 0; if (b.owner === 'me') hooks.photo?.(b); }
+        } else { b.pos.y += dt * 6; b.pos.x += b.dir.x * dt * 6; b.pos.z += b.dir.y * dt * 6; if (b.age > 4) remove(b); }
+        b.mesh.rotation.z = Math.sin(b.bob * 2.2) * 0.12;
+        b.mesh.rotation.x = -0.35 + Math.sin(b.bob * 1.7) * 0.06;
+        continue;
+      }
       if (b.phase === 'fly') {
         // erst steigen, dabei schon losfliegen
         const climb = Math.min(1, b.age / 2.5);
@@ -155,5 +204,5 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
 
   function clearAll() { for (const b of [...list]) remove(b); }
 
-  return { list, hooks, launch, spawnRemote, byId, doDrop, doPop, hitTest, damage, update, clearAll, total };
+  return { list, hooks, launch, launchKite, spawnRemote, byId, doDrop, doPop, hitTest, damage, update, clearAll, total };
 }

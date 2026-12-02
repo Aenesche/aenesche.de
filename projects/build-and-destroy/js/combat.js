@@ -1,5 +1,5 @@
 import * as THREE from './three.js';
-import { THROW, DAMAGE_MULT, ECONOMY, RESOURCES, ITEMS, toolFor, CROSSBOW, PROJECTILES, NODE_ITEM } from './data.js';
+import { THROW, DAMAGE_MULT, ECONOMY, RESOURCES, ITEMS, toolFor, CROSSBOW, PROJECTILES, NODE_ITEM, SMOKE } from './data.js';
 
 // Kampf: abbauen, Äpfel pflücken, werfen (halten = weiter), Armbrust, Schaden & Münzen.
 // Was passiert, hängt vom Item im gewählten Inventar-Slot ab.
@@ -24,10 +24,44 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
     tnt: new THREE.CylinderGeometry(0.1, 0.1, 0.3, 8),
     applepie: new THREE.CylinderGeometry(0.2, 0.16, 0.1, 12),
     crumb: new THREE.DodecahedronGeometry(0.09, 0),
+    smoke: new THREE.CylinderGeometry(0.09, 0.09, 0.22, 8),
   };
   const projMat = {};
   for (const k of Object.keys(projGeo)) projMat[k] = mat((THROW[k] || PROJECTILES[k]).color, k === 'apple' ? 0.45 : 0.85);
   let onExplosion = () => {};
+
+  // Rauchwolken (Rauchbombe): Maschinen zielen weder hinein noch heraus
+  const smokes = [];
+  const puffGeo = new THREE.IcosahedronGeometry(1, 3);
+  function spawnSmoke(at) {
+    const g = new THREE.Group(), mat = new THREE.MeshStandardMaterial({ color: 0xd8dadd, roughness: 1, transparent: true, opacity: 0.6, depthWrite: false });
+    const puffs = [];
+    for (let k = 0; k < 26; k++) {
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * SMOKE.radius * 0.75;
+      const m = new THREE.Mesh(puffGeo, mat);
+      m.userData.base = new THREE.Vector3(Math.cos(a) * r, 0.6 + Math.random() * 3.2, Math.sin(a) * r);
+      m.userData.s = 1.4 + Math.random() * 1.6;
+      g.add(m); puffs.push(m);
+    }
+    g.position.set(at.x, world.ground(at.x, at.z), at.z);
+    scene.add(g);
+    smokes.push({ g, mat, puffs, age: 0, pos: g.position });
+    audio.whoosh?.(at);
+  }
+  function updateSmoke(dt) {
+    for (let i = smokes.length - 1; i >= 0; i--) {
+      const s = smokes[i]; s.age += dt;
+      const grow = Math.min(1, s.age / 1.2), left = SMOKE.seconds - s.age;
+      s.mat.opacity = 0.6 * Math.min(1, left / 4, s.age * 2);
+      for (const m of s.puffs) {
+        m.position.copy(m.userData.base); m.position.y += s.age * 0.05;
+        m.scale.setScalar(m.userData.s * (0.3 + 0.7 * grow) * (1 + s.age * 0.01));
+        m.rotation.y += dt * 0.2;
+      }
+      if (left <= 0) { scene.remove(s.g); s.mat.dispose(); smokes.splice(i, 1); }
+    }
+  }
+  const inSmoke = pt => smokes.some(s => s.age > 0.5 && Math.hypot(pt.x - s.pos.x, pt.z - s.pos.z) < SMOKE.radius && pt.y < s.pos.y + 6);
   // Online: Schaden an einem Teil rechnet nur der Besitzer aus (der Getroffene). Offline: der Spieler an der Dummy-Basis.
   // from = wer geschossen hat ('me' oder 'enemy')
   const net = { online: false, onShot: null, onHit: null, onCoreLost: null };
@@ -123,7 +157,7 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
     if (!type || inv.held !== type || !inv.take(type, 1)) return;
     const t = THROW[type];
     camera.getWorldDirection(dir);
-    spawn(type, throwStart(camera), dir.clone().multiplyScalar(speedFor(t, st.charge)), t.damage, null, type === 'apple' || PROJECTILES[type]?.explode ? null : type);
+    spawn(type, throwStart(camera), dir.clone().multiplyScalar(speedFor(t, st.charge)), t.damage, null, type === 'apple' || PROJECTILES[type]?.explode || PROJECTILES[type]?.smoke ? null : type);
     st.cooldown = THROW.cooldown; st.throws++; st.throwAnim = 1;
     audio.throwWhoosh(st.charge);
   }
@@ -180,7 +214,7 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
     }
     if (dead) {
       burst(c, p.def.material === 'wood' ? 0xa8743f : 0x9c988f, 26, 6, 1.6);
-      const wasCore = p.def.shape === 'core';
+      const wasCore = p.def.id === 'core';
       audio.destroy(p.def.material, c);
       pieces.remove(p);
       if (wasCore && !net.online) { hud.victory(st); audio.victory(); }
@@ -201,6 +235,7 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
   function impact(pr, h) {
     const heavy = pr.type === 'ball' || pr.type === 'rubble';
     const ex = PROJECTILES[pr.type]?.explode;
+    if (PROJECTILES[pr.type]?.smoke) { spawnSmoke(h.point); if (h.kind === 'balloon') net.onBalloonHit?.(h.balloon, 1); return; }
     if (h.kind === 'balloon') {
       burst(h.point, 0xe9dcc0, 8, 3, 0.7);
       audio.hit('wood', h.point);
@@ -346,6 +381,7 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
       }
     }
 
+    updateSmoke(dt);
     // Splitter
     for (let i = 0; i < DEB; i++) {
       const d = parts[i];
@@ -368,5 +404,5 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
 
   function clear() { preview.visible = marker.visible = false; st.charging = false; }
 
-  return { state: st, projectiles, net, award, burst, startCharge, release, update, pickApple, clear, lookNode, spawn, give, set onExplosion(fn) { onExplosion = fn; } };
+  return { state: st, projectiles, net, award, burst, inSmoke, smokes, startCharge, release, update, pickApple, clear, lookNode, spawn, give, set onExplosion(fn) { onExplosion = fn; } };
 }

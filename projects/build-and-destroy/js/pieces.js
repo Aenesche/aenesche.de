@@ -182,7 +182,7 @@ export function createVisual(def, ghostMat = null) {
   if (def.machine || def.custom) return buildMachineVisual(def, ghostMat);
   const g = new THREE.Group(), meshes = [];
   const add = (geo, mat) => { const m = new THREE.Mesh(geo, mat); meshes.push(m); g.add(m); return m; };
-  add(pieceGeometry(def), ghostMat || baseMaterial(def.material));
+  add(pieceGeometry(def), ghostMat || baseMaterial(def.look || def.material));
   if (def.shape === 'core') {
     const cr = add(crystalGeo, ghostMat || new THREE.MeshStandardMaterial({ color: 0xffb347, emissive: 0xff8a1f, emissiveIntensity: 0.9, roughness: 0.25, flatShading: true }));
     cr.position.y = 2.25;
@@ -288,16 +288,23 @@ export function createPieces(scene) {
   }
 
   const totalHp = owner => list.reduce((s, p) => s + (p.owner === owner && !p.def.machine && !p.def.scoreless ? p.hp : 0), 0);
-  const core = owner => list.find(p => p.owner === owner && p.def.shape === 'core');
+  const core = owner => list.find(p => p.owner === owner && p.def.id === 'core');
 
   // HP direkt setzen (gespiegelte Teile des Gegners)
   function setHp(p, hp) {
-    if (hp >= p.hp) { p.hp = hp; return; }
-    p.hp = hp; p.flashT = 0.12;
+    if (hp < p.hp) p.flashT = 0.12;
+    p.hp = hp;
     const k = 0.5 + 0.5 * (p.hp / p.maxHp);
     p.meshes.forEach((m, i) => m.material.color.copy(p.baseColors[i]).multiplyScalar(k));
   }
+  // Reparieren (Goldkitt): HP rauf, online gemeldet wie Schaden
+  function heal(p, amount) {
+    const before = p.hp;
+    setHp(p, Math.min(p.maxHp, p.hp + amount));
+    hooks.damage?.(p);
+    return p.hp - before;
+  }
 
-  const api = { list, add, remove, damage, setHp, update, totalHp, core, hooks, byNid: id => byNid.get(id), version: 0 };
+  const api = { list, add, remove, damage, setHp, heal, update, totalHp, core, hooks, byNid: id => byNid.get(id), version: 0 };
   return api;
 }

@@ -12,7 +12,7 @@ const yawM = y => Math.PI - y;
 const r2 = v => Math.round(v * 100) / 100;
 const R = id => 'x' + id;          // Kennungen des Gegners bekommen ein Präfix (sonst gleiche Nummern wie die eigenen)
 
-export function createOnline({ link, role, peerName, scene, pieces, combat, machines, player, game, balloons, ctl }) {
+export function createOnline({ link, role, peerName, scene, pieces, combat, machines, player, game, balloons, cane, ctl }) {
   const host = role === 'host';
   const avatar = createAvatar(scene, peerName);
   const send = (m, fast) => link.send(m, fast);
@@ -29,7 +29,11 @@ export function createOnline({ link, role, peerName, scene, pieces, combat, mach
   combat.net.onHit = (p, dmg, dead, bonus, at) => send({ t: 'award', dmg, bonus, dead, n: p.def.name, p: [r2(at.x), r2(at.y), r2(at.z)] });
   // Ballons: Start, Abwurf und Abschuss rechnet der Besitzer, der Gegner zeigt es nur an
   const P = v => [r2(v.x), r2(v.y), r2(v.z)];
-  balloons.hooks.launch = b => send({ t: 'bl', id: b.id, p: P(b.pos), d: [r2(b.dir.x), r2(b.dir.y)], dist: b.dist, auto: b.auto, items: b.items });
+  balloons.hooks.launch = b => send({ t: 'bl', id: b.id, k: b.kind, p: P(b.pos), d: [r2(b.dir.x), r2(b.dir.y)], dist: b.dist, auto: b.auto, items: b.items });
+  // Zuckerrohr: Pflanzen und Ernten auch beim Gegner zeigen. Startbüschel heißen s0 (eigenes) / se0 (gegenüber)
+  const caneId = id => (id.startsWith('se') ? 's' + id.slice(2) : id.startsWith('s') ? 'se' + id.slice(1) : R(id));
+  cane.hooks.plant = c => send({ t: 'cp', id: c.id, x: r2(c.x), z: r2(c.z) });
+  cane.hooks.harvest = c => send({ t: 'ch', id: c.id });
   balloons.hooks.drop = b => send({ t: 'bd', id: b.id, p: P(b.pos) });
   balloons.hooks.pop = b => send({ t: 'bp', id: b.id, p: P(b.pos) });
   combat.net.onCoreLost = () => { send({ t: 'end', why: 'core', loser: role }); finish(false, 'core'); };
@@ -53,7 +57,9 @@ export function createOnline({ link, role, peerName, scene, pieces, combat, mach
         if (src) machines.remoteFire(src, vel);
         break;
       }
-      case 'bl': balloons.spawnRemote(R(m.id), M(...m.p), { x: m.d[0], y: -m.d[1] }, m.dist, m.auto, m.items); break;
+      case 'bl': balloons.spawnRemote(R(m.id), M(...m.p), { x: m.d[0], y: -m.d[1] }, m.dist, m.auto, m.items, m.k); break;
+      case 'cp': if (!cane.byId(caneId(m.id))) cane.plant(m.x, -m.z, caneId(m.id)); break;
+      case 'ch': { const c = cane.byId(caneId(m.id)); if (c) cane.harvest(c, true); break; }
       case 'bd': { const b = balloons.byId(R(m.id)); if (b) balloons.doDrop(b, M(...m.p)); break; }
       case 'bp': { const b = balloons.byId(R(m.id)); if (b) balloons.doPop(b, M(...m.p)); break; }
       case 'award': combat.award(m.dmg, m.bonus, M(...m.p), m.n, m.dead); break;

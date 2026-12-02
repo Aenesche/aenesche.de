@@ -1,6 +1,7 @@
 import * as THREE from './three.js';
 import { mergeGeometries } from './three.js';
-import { MAP, PIECES, DUMMY_BASE, pieceById, machineById, SHOP, CRAFT, CHEAT, ITEMS, START_KITS, defaultSettings, DEFENSES, DEFENSE_SCALE, SELL, GOLD, CANE, BALLOON } from './data.js';
+import { MECH } from './data.js';
+import { MAP, PIECES, DUMMY_BASE, pieceById, machineById, SHOP, CRAFT, CHEAT, ITEMS, START_KITS, defaultSettings, DEFENSES, DEFENSE_SCALE, SELL, GOLD, CANE, BALLOON, KITE, REPAIR } from './data.js';
 import { runMenu, settingsText } from './lobby.js';
 import { createOnline } from './online.js';
 import { getIcons } from './icons.js';
@@ -34,6 +35,7 @@ renderer.info.autoReset = false;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 700);
+const BASE_FOV = camera.fov;
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -51,6 +53,7 @@ const drops = createDrops(world, pieces, itemRenderer);
 const combat = createCombat(scene, world, pieces, hud, audio, inv, drops);
 const cane = createCane(scene, world);
 const balloons = createBalloons({ scene, world, drops, combat, audio, hud, isOnline: () => !!online });
+balloons.hooks.photo = b => takePhoto(b.pos, b.mesh);
 combat.net.balloonHit = (a, b) => balloons.hitTest(a, b);
 combat.net.onBalloonHit = (b, dmg) => balloons.damage(b, dmg);
 const machines = createMachines(scene, world, pieces, combat, audio, drops, itemRenderer);
@@ -231,6 +234,63 @@ const invUI = createInventoryUI({
   onClose: () => closeUI(true),
 });
 
+// ---------- Maschinen-Fenster (F) ----------
+let machP = null, machSig = '';
+function openMachine(p) { machP = p; openUI('machine'); }
+function renderMachine() {
+  const p = machP;
+  if (!p || !pieces.list.includes(p)) return closeUI(true);
+  const d = p.def, info = machines.slotsOf(p);
+  const sig = JSON.stringify([info, machines.status(p), inv.slots]);
+  if (sig === machSig) return;
+  machSig = sig;
+  const head = el('div', 'shop-head');
+  head.append(el('h2', null, d.name));
+  const close = el('button', 'shop-close', 'Schließen (F)'); close.type = 'button';
+  close.addEventListener('click', () => closeUI(true));
+  head.append(close);
+  const body = el('div', 'mach-body');
+  body.append(el('p', 'mach-status', machines.status(p)));
+  const icon = t => { const i = el('img'); i.src = icons[t] || ''; i.alt = ''; return i; };
+  const btn = (txt, fn, off = false) => { const b = el('button', 'seg-b', txt); b.type = 'button'; b.disabled = off; b.addEventListener('click', () => { fn(); machSig = ''; renderMachine(); }); return b; };
+  const fill = (t, n) => { const k = machines.putIn(p, t, Math.min(n, inv.count(t))); if (k) { inv.take(t, k); audio.load(); } };
+  if (info?.inputs.length) {
+    body.append(el('h3', null, d.kind === 'weapon' ? `Munition ${info.total}/${info.cap}` : 'Eingang'));
+    for (const it of info.inputs) {
+      const row = el('div', 'mach-row');
+      const have = inv.count(it.type);
+      row.append(icon(it.type), el('span', 'n', ITEMS[it.type].name), el('span', 'c', d.kind === 'weapon' ? String(it.count) : `${it.count}/${it.cap}`),
+        btn('+1', () => fill(it.type, 1), !have), btn(`+alle (${have})`, () => fill(it.type, have), !have),
+        btn('Raus', () => { const k = machines.takeOut(p, it.type, it.count); if (k) combat.give(it.type, k, feetDrop()); }, !it.count));
+      body.append(row);
+    }
+  }
+  if (info?.recipes) body.append(el('p', 'note', 'Rezepte: ' + info.recipes.map(r => `${Object.entries(r.in).map(([k, v]) => `${v} ${ITEMS[k].name}`).join(' + ')} → ${ITEMS[r.out].name}`).join(' · ')));
+  if (info && d.kind !== 'weapon') {
+    body.append(el('h3', null, 'Fertig'));
+    if (info.out.length) for (const o of info.out) {
+      const row = el('div', 'mach-row');
+      row.append(icon(o.type), el('span', 'n', ITEMS[o.type].name), el('span', 'c', String(o.count)), btn('Nehmen', () => { if (machines.takeOut(p, o.type, 1)) combat.give(o.type, 1, feetDrop()); }));
+      body.append(row);
+    } else body.append(el('p', 'note', 'Noch nichts fertig. Fertiges gibt die Maschine vorne aus (Band, Kiste oder Boden).'));
+  }
+  if (d.kind === 'gearbox') {
+    body.append(el('h3', null, 'Übersetzung'));
+    const seg = el('div', 'seg');
+    MECH.gearRatios.forEach((r, i) => { const b = btn(`${String(r).replace('.', ',')}x`, () => machines.setRatio(p, i)); b.setAttribute('aria-pressed', String(machines.ratioIndex(p) === i)); seg.append(b); });
+    body.append(seg, el('p', 'note', 'Schneller = mehr Ausstoß dahinter, aber auch mehr Last im Netz.'));
+  }
+  if (d.kind === 'weapon') {
+    body.append(el('h3', null, 'Ziel'));
+    const seg = el('div', 'seg'), mode = machines.state(p).mode;
+    for (const [k, l] of [['near', 'Nächstes Bauwerk'], ['hp', 'Meiste HP']]) { const b = btn(l, () => machines.setMode(p, k)); b.setAttribute('aria-pressed', String(mode === k)); seg.append(b); }
+    body.append(seg, el('p', 'note', 'Mit Kraft schießt sie allein. Ohne Kraft: F gedrückt halten = selbst bedienen. T schaltet das Ziel auch ohne Fenster um.'));
+  }
+  if (d.kind === 'sieve') body.append(el('p', 'note', 'Ohne Kraft: F gedrückt halten = von Hand sieben.'));
+  if (info) body.append(el('p', 'note', 'Tipp: Rechtsklick auf die Maschine mit einem Item in der Hand füllt es direkt ein.'));
+  machEl.replaceChildren(head, body);
+}
+
 // ---------- Ballon ----------
 const balloonTotal = () => game.balloon.slots.reduce((s, x) => s + (x ? x.count : 0), 0);
 const balloonLabel = () => `Ladung ${balloonTotal()}/${BALLOON.slots} Items`;
@@ -260,6 +320,76 @@ function balloonSettings() {
   cb.addEventListener('change', () => { box.lastChild.textContent = cb.checked ? 'Fliegt geradeaus und wirft nach der Strecke ab: Steine, Kugeln, Bomben, TNT, Apfelkuchen fallen als Geschoss, alles andere als Item.' : 'Fliegt geradeaus und schwebt nach der Strecke, bis ihn jemand von Hand abschießt (20 HP). Dann fällt die Ladung als Items herunter.'; });
   return box;
 }
+// ---------- Späher-Drache, Foto ----------
+function launchKite() {
+  if (!inv.take('kite', 1)) return;
+  balloons.launchKite(camera.position, player.state.yaw);
+  hud.toast('Späher-Drache steigt auf - Foto kommt über der gegnerischen Hälfte');
+  audio.throw?.();
+}
+// Foto von oben: einmal mit einer Kamera über dem Drachen ins Bild zeichnen und sofort ein Quadrat ausschneiden
+function takePhoto(pos, hide = null) {
+  const gy = world.ground(pos.x, pos.z), cv = renderer.domElement;
+  const cam = new THREE.PerspectiveCamera(60, cv.width / cv.height, 1, 500);
+  cam.position.set(pos.x, gy + KITE.photoHeight, pos.z);
+  cam.up.set(0, 0, -1);
+  cam.lookAt(pos.x, gy, pos.z);
+  if (hide) hide.visible = false;
+  renderer.setRenderTarget(null); renderer.clear();
+  renderer.render(scene, cam);
+  if (hide) hide.visible = true;
+  const side = Math.min(cv.width, cv.height), out = document.createElement('canvas');
+  out.width = out.height = 640;
+  out.getContext('2d').drawImage(cv, (cv.width - side) / 2, (cv.height - side) / 2, side, side, 0, 0, 640, 640);
+  game.photo = out.toDataURL('image/jpeg', 0.85);
+  const ph = hud.el('photo');
+  ph.querySelector('img').src = game.photo;
+  ph.querySelector('.cap').textContent = `Späher-Foto · ${fmtTime(game.time)} · V = groß/klein`;
+  ph.hidden = false; ph.classList.add('big');
+  clearTimeout(takePhoto.t); takePhoto.t = setTimeout(() => ph.classList.remove('big'), 7000);
+  audio.shutter?.(); hud.toast('Foto vom Späher-Drachen ist da');
+}
+
+// ---------- Zuckerrohr pflanzen ----------
+const _ray = new THREE.Raycaster();
+function plantSpot() {
+  _ray.setFromCamera({ x: 0, y: 0 }, camera); _ray.far = 5;
+  const h = _ray.intersectObject(world.terrain, false)[0];
+  if (!h) return null;
+  const { x, z } = h.point, b = new THREE.Box3(new THREE.Vector3(x - 0.6, -50, z - 0.6), new THREE.Vector3(x + 0.6, 50, z + 0.6));
+  const blocked = () => pieces.list.some(p => p.box.intersectsBox(b)) || world.colliders.some(c => c.tag && c.tag !== 'wall' && b.intersectsBox(c));
+  return { x, z, reason: cane.plantReason(x, z, blocked) };
+}
+function plantCane() {
+  const sp = plantSpot();
+  if (!sp) return hud.toast('Auf den Boden am Flussufer zielen');
+  if (sp.reason) { audio.error(); return hud.toast(sp.reason); }
+  if (!inv.take('sugarcane', 1)) return;
+  cane.plant(sp.x, sp.z);
+  audio.place('wood');
+  hud.toast('Zuckerrohr gepflanzt - wächst in 90 s');
+}
+
+// ---------- Goldkitt ----------
+function repairLooked() {
+  const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+  const hit = builder.pickPiece(camera.position, dir, REPAIR.reach, q => q.owner === 'me');
+  if (!hit) return hud.toast('Auf ein eigenes Bauteil zielen');
+  const p = hit.piece;
+  if (p.hp >= p.maxHp) return hud.toast(`${p.def.name} ist unbeschädigt`);
+  if (!inv.take('repair', 1)) return;
+  const n = pieces.heal(p, REPAIR.hp);
+  audio.place(p.def.material);
+  hud.floatText(hit.point || p.box.getCenter(new THREE.Vector3()), `+${n} HP`, '#9be36b');
+}
+
+// Was der Spieler über ein gegnerisches Teil sieht (Attrappen tarnen sich als Kern)
+function pieceText(q, dist) {
+  const fake = q.owner === 'enemy' && q.def.decoy;
+  const name = fake ? q.def.decoy.name : q.def.name, max = fake ? q.def.decoy.hp : q.maxHp, hp = fake ? Math.round(max * q.hp / q.maxHp) : q.hp;
+  return `${name} · ${hp}/${max} HP · ${Math.round(dist)} m`;
+}
+
 function launchBalloon() {
   if (!inv.take('balloon', 1)) return;
   const load = { slots: game.balloon.slots, auto: game.balloon.auto, dist: game.balloon.dist };
@@ -270,12 +400,14 @@ function launchBalloon() {
 }
 
 // Fenster öffnen/schließen (Shop oder Inventar). Die Maus wird dafür freigegeben.
-const uiEls = { shop: shopEl, inv: invEl, chest: invEl, balloon: invEl };
+const machEl = hud.el('machui');
+const uiEls = { shop: shopEl, inv: invEl, chest: invEl, balloon: invEl, machine: machEl };
 function openUI(name, data = null) {
   if (game.ui) closeUI(null);
   game.ui = name; uiEls[name].hidden = false;
   player.keys.clear(); game.mouseDown = false; combat.clear(); builder.hideAll();
   if (name === 'shop') renderShop();
+  else if (name === 'machine') { machSig = ''; renderMachine(); }
   else if (name === 'balloon') { chestSlots = game.balloon.slots; chestSig = JSON.stringify(chestSlots); invUI.open('chest', chestSlots, { title: 'Ballon beladen', label: balloonLabel(), extra: balloonSettings }); }
   else { chestSlots = data; chestSig = JSON.stringify(data); invUI.open(name, data); }
   audio.select();
@@ -283,7 +415,7 @@ function openUI(name, data = null) {
 }
 function closeUI(relock) {
   if (!game.ui) return;
-  if (game.ui !== 'shop') invUI.cancel();
+  if (game.ui !== 'shop' && game.ui !== 'machine') invUI.cancel();
   uiEls[game.ui].hidden = true; game.ui = null; audio.select();
   if (relock) requestLock(); else if (relock === false && !game.fallbackLook) pause();
 }
@@ -353,7 +485,7 @@ function begin(res) {
   hud.el('pauseSub').textContent = (res.mode === 'online' ? `Online gegen ${res.peerName} · ` : 'Solo-Test · ') + settingsText(game.settings);
   if (res.mode === 'solo') buildDummy();
   else {
-    online = createOnline({ link: res.link, role: res.role, peerName: res.peerName, scene, pieces, combat, machines, player, game, balloons,
+    online = createOnline({ link: res.link, role: res.role, peerName: res.peerName, scene, pieces, combat, machines, player, game, balloons, cane,
       ctl: { startBattle, end: endGame, toast: hud.toast, held: () => inv.held } });
     hud.set('hpEnemyLabel', `${res.peerName}`);
     window.__game.online = online;
@@ -373,7 +505,8 @@ document.addEventListener('pointerlockchange', () => {
 });
 document.addEventListener('mousemove', e => {
   if (game.paused || game.ui) return;
-  if (document.pointerLockElement === canvas || (game.fallbackLook && game.rmb)) player.look(e.movementX, e.movementY);
+  const k = camera.fov / BASE_FOV;    // im Fernrohr langsamer drehen
+  if (document.pointerLockElement === canvas || (game.fallbackLook && game.rmb)) player.look(e.movementX * k, e.movementY * k);
 });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 
@@ -382,10 +515,26 @@ canvas.addEventListener('mousedown', e => {
   if (game.paused || game.over || game.ui) return;
   // Maus ist nicht (mehr) gefangen: der Klick fängt sie wieder ein, statt zu bauen/werfen
   if (everLocked && document.pointerLockElement !== canvas) { requestLock(); return; }
-  if (e.button === 2 && game.phase === 'battle' && inv.held === 'balloon') return openUI('balloon');
+  if (e.button === 2 && game.phase === 'battle') {
+    // Item aus der Hand in die Maschine, die man ansieht
+    const m = inv.held && lookedMachine();
+    if (m && (machines.slotsOf(m)?.inputs.length || m.def.kind === 'chest')) {
+      const n = machines.putIn(m, inv.held, inv.slots[inv.sel]?.count || 0);
+      if (n) { const nm = ITEMS[inv.held].name; inv.take(inv.held, n); audio.load(); hud.toast(`${n} ${nm} eingefüllt`); }
+      else { audio.error(); hud.toast(`${m.def.name} nimmt das nicht (oder ist voll)`); }
+      return;
+    }
+    if (inv.held === 'balloon') return openUI('balloon');
+    if (inv.held === 'telescope') { game.zoom = true; return; }
+  }
   if (e.button === 2) { game.rmb = true; return; }
   if (e.button !== 0) return;
-  if (game.phase === 'battle' && inv.held === 'balloon' && !placeDef()) return launchBalloon();
+  if (game.phase === 'battle' && !placeDef()) {
+    if (inv.held === 'balloon') return launchBalloon();
+    if (inv.held === 'kite') return launchKite();
+    if (inv.held === 'sugarcane') return plantCane();
+    if (inv.held === 'repair') return repairLooked();
+  }
   game.mouseDown = true;
   if (building()) {
     const def = builder.def;
@@ -398,7 +547,7 @@ canvas.addEventListener('mousedown', e => {
   } else combat.startCharge(camera);
 });
 addEventListener('mouseup', e => {
-  if (e.button === 2) game.rmb = false;
+  if (e.button === 2) { game.rmb = false; game.zoom = false; }
   if (e.button !== 0) return;
   game.mouseDown = false;
   if (game.phase === 'battle') combat.release(camera);
@@ -488,9 +637,10 @@ addEventListener('keydown', e => {
     if (lookedShop()) return openUI('shop');
     const m = lookedMachine();
     if (m) {
-      const msg = machines.interact(m, inv, combat.give, e.shiftKey);
-      if (msg && msg.openChest) return openUI('chest', msg.openChest);
-      if (msg) { audio.load(); hud.toast(msg); }
+      if (m.def.kind === 'chest') return openUI('chest', machines.state(m).slots);
+      // Waffe/Goldsieb: kurz tippen = Fenster, gedrückt halten = selbst bedienen
+      if (m.def.operateDist) { if (!e.repeat) game.fTap = { p: m, t: performance.now() }; return; }
+      return openMachine(m);
     }
     else {
       const cn = game.phase === 'battle' && cane.look(camera);
@@ -503,7 +653,14 @@ addEventListener('keydown', e => {
     if (m && m.def.kind === 'weapon') { const mode = machines.toggleMode(m); audio.select(); hud.toast(`Ziel: ${mode === 'near' ? 'nächstes Bauwerk' : 'meiste HP'}`); }
   }
 });
-addEventListener('keyup', e => player.keys.delete(e.code));
+addEventListener('keyup', e => {
+  player.keys.delete(e.code);
+  if (e.code === 'KeyF' && game.fTap) {
+    const { p, t } = game.fTap; game.fTap = null;
+    if (performance.now() - t < 280 && !game.ui && pieces.list.includes(p)) openMachine(p);
+  }
+  if (e.code === 'KeyV' && game.photo) hud.el('photo').classList.toggle('big');
+});
 // Raustabben: Tasten loslassen und Pause zeigen (manche Browser melden das Ende des Maus-Fangs nicht)
 addEventListener('blur', () => {
   player.keys.clear(); game.mouseDown = false; game.rmb = false;
@@ -536,7 +693,7 @@ function updateHud() {
       hud.set('target', s.place ? (s.valid ? `${pd.name} bauen · ${s.curRot ?? s.rot}°${mechPreview ? ' · ' + mechPreview.text : ''}` : s.reason) : (s.reason || ''));
       hud.set('inv', `${pd.name} · Linksklick bauen · R drehen${pd.defense ? ` · ${pd.hp} HP, zählt nicht zur HP-Wertung` : ''}${pd.mech === 'consumer' ? ` · braucht ${pd.stress} Kraft (über Wellen von Wind-/Wasserrad)` : pd.mech === 'source' ? ` · liefert ${pd.capacity} Kraft` : ''}`);
     } else hud.set('inv', held === 'crossbow' ? `Armbrust · ${inv.count('bolt')} Bolzen` : held ? `${ITEMS[held].name}${ITEMS[held].throw ? ' · halten = weiter werfen' : ITEMS[held].tool ? ' · Linksklick halten = abbauen' : ''} · Q wegwerfen` : 'Hand · Linksklick halten = abbauen');
-    hud.set('hint', `1-5 Hotbar · E Inventar + Herstellen · Q wegwerfen · F benutzen (Getriebe, Maschine, Kiste, Shop) · F halten = Waffe bedienen · X einpacken · T Ziel${online ? '' : ' · G Test-Geld'}`);
+    hud.set('hint', `1-5 Hotbar · E Inventar + Herstellen · Q wegwerfen · F = Maschine/Kiste/Shop öffnen · F halten = Waffe bedienen · Rechtsklick = Item in Maschine · X einpacken · T Ziel${online ? '' : ' · G Test-Geld'}`);
   }
   hud.el('charge').style.width = `${Math.round((cst.charging ? cst.charge : cst.mining ? cst.mineProgress : 0) * 100)}%`;
 }
@@ -642,20 +799,35 @@ function simulate(dt, t) {
         if (game.harvest) hud.set('target', `Zuckerrohr ernten · ${Math.round(game.harvest.t / CANE.harvestSeconds * 100)} %`);
         else if (cn) hud.set('target', cn.grown >= 1 ? 'Zuckerrohr · F halten = ernten' : `Zuckerrohr wächst nach · ${Math.round(cn.grown * 100)} %`);
         else if (mineInfo) hud.set('target', `${mineInfo.name} abbauen (${mineInfo.tool})`);
-        else if (aim) hud.set('target', aim.piece && aim.piece.owner === 'enemy' ? `${aim.piece.def.name} · ${aim.piece.hp}/${aim.piece.maxHp} HP · ${Math.round(aim.dist)} m` : `ca. ${Math.round(aim.dist)} m`);
+        else if (aim) hud.set('target', aim.piece && aim.piece.owner === 'enemy' ? pieceText(aim.piece, aim.dist) : `ca. ${Math.round(aim.dist)} m`);
         else if (operating) hud.set('target', `Du bedienst: ${machines.status(operating)}`);
         else if (shop) hud.set('target', 'Shop · F öffnen');
         else if (own) hud.set('target', machines.status(own));
         else {
           const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
-          const look = builder.pickPiece(camera.position, dir, 140, p => p.owner === 'enemy');
-          hud.set('target', look ? `${look.piece.def.name} · ${look.piece.hp}/${look.piece.maxHp} HP · ${Math.round(look.dist)} m` : '');
+          const look = builder.pickPiece(camera.position, dir, 300, p => p.owner === 'enemy');
+          let txt = look ? pieceText(look.piece, look.dist) : '';
+          if (!look && game.zoom) { _ray.setFromCamera({ x: 0, y: 0 }, camera); _ray.far = 400; const h = _ray.intersectObject(world.terrain, false)[0]; if (h) txt = `Entfernung ${Math.round(h.distance)} m`; }
+          if (!txt && inv.held === 'sugarcane') { const sp = plantSpot(); txt = sp ? (sp.reason || 'Linksklick = Zuckerrohr pflanzen') : 'Zuckerrohr: am Flussufer auf den Boden zielen'; }
+          if (!txt && inv.held === 'repair') txt = 'Goldkitt: Linksklick auf ein beschädigtes eigenes Teil';
+          if (!txt && inv.held === 'kite') txt = 'Linksklick = Drachen in Blickrichtung steigen lassen';
+          if (!txt && inv.held === 'telescope') txt = 'Rechtsklick halten = Zoom';
+          hud.set('target', txt);
         }
       }
       if (!online && !pieces.core('enemy')) game.over = true;
+      // Pflanz-Markierung, Fernrohr-Zoom
+      const sp = inv.held === 'sugarcane' && !game.ui ? plantSpot() : null;
+      cane.showMarker(sp?.x, sp?.z, sp && !sp.reason);
+      if (game.ui === 'machine') { shopT -= dt; if (shopT <= 0) { shopT = 0.5; renderMachine(); } }
       if (game.ui === 'shop' || game.ui === 'chest' || game.ui === 'balloon') { shopT -= dt; if (shopT <= 0) { shopT = 0.5; if (game.ui === 'shop') renderShop(); else { const sig = JSON.stringify(chestSlots); if (sig !== chestSig) { chestSig = sig; invUI.render(); } } } }
     }
     cane.update(dt);
+    // Fernrohr: Rechtsklick halten zoomt
+    const zoom = game.zoom && inv.held === 'telescope' && !game.ui && game.phase === 'battle';
+    const fov = zoom ? 14 : BASE_FOV;
+    if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 12); camera.updateProjectionMatrix(); }
+    hud.el('scope').hidden = !zoom;
     updateMechHighlight();
     updateHud();
   }

@@ -65,8 +65,25 @@ button { font: 600 16px 'Sora', sans-serif; background: var(--amber); color: #1b
 button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .note { font-size: 13px; color: var(--dim); margin-top: 14px; }
 #banner .card { text-align: center; }
-#shop { position: fixed; inset: 0; margin: auto; width: min(760px, calc(100vw - 24px)); height: fit-content; max-height: calc(100vh - 40px); overflow: auto; background: #15181d; border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; display: grid; gap: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
-#shop[hidden] { display: none; }
+#shop, #machui { position: fixed; inset: 0; margin: auto; width: min(760px, calc(100vw - 24px)); height: fit-content; max-height: calc(100vh - 40px); overflow: auto; background: #15181d; border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; display: grid; gap: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+#shop[hidden], #machui[hidden] { display: none; }
+#machui { width: min(560px, calc(100vw - 24px)); }
+.mach-body { display: grid; gap: 8px; }
+.mach-body h3 { margin: 6px 0 0; font-size: 14px; color: var(--dim); font-weight: 600; }
+.mach-status { margin: 0; font-size: 14px; color: var(--ink); }
+.mach-row { display: grid; grid-template-columns: 36px 1fr auto auto auto auto; align-items: center; gap: 8px; background: #1f2329; border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; }
+.mach-row img { width: 32px; height: 32px; }
+.mach-row .n { font-weight: 600; font-size: 14px; }
+.mach-row .c { font: 700 14px 'Space Mono', monospace; color: var(--amber); }
+.mach-body .note { margin: 0; font-size: 12px; }
+/* Späher-Foto */
+#photo { position: fixed; left: 14px; top: 100px; width: 170px; background: #e9e2d0; padding: 6px 6px 4px; border-radius: 4px; box-shadow: 0 8px 30px rgba(0,0,0,.5); transform: rotate(-2deg); transition: all .35s ease; z-index: 20; pointer-events: none; }
+#photo.big { left: 50%; top: 50%; width: min(62vh, 80vw); transform: translate(-50%, -50%) rotate(-1deg); }
+#photo img { width: 100%; display: block; }
+#photo .cap { display: block; font: 600 11px 'Space Mono', monospace; color: #3a332a; padding-top: 4px; }
+/* Fernrohr */
+#scope { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 50%, transparent 0 34vh, rgba(0,0,0,.92) 35vh); }
+#scope::after { content: ''; position: absolute; left: 50%; top: 50%; width: 68vh; height: 68vh; transform: translate(-50%, -50%); border-radius: 50%; border: 3px solid rgba(40,30,20,.9); }
 .shop-head { display: flex; align-items: center; gap: 14px; }
 .shop-head h2 { margin: 0; font-size: 26px; }
 .shop-coins { font: 700 18px 'Space Mono', monospace; color: var(--amber); margin-right: auto; }
@@ -179,6 +196,9 @@ button:disabled { opacity: .45; cursor: default; }
 <div id="stats"></div>
 <div id="toast"></div>
 <div id="shop" hidden></div>
+<div id="machui" hidden></div>
+<div id="scope" hidden></div>
+<div id="photo" hidden><img alt="Späher-Foto"><span class="cap"></span></div>
 <div id="invui" hidden></div>
 <div id="floats"></div>
 

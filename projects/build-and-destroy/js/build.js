@@ -197,7 +197,7 @@ export function createBuilder(scene, pieces, world) {
     else if (b.max.y > 16) reason = 'Zu hoch';
     else if (def.unique && pieces.list.some(p => p.owner === 'me' && p.def === def)) reason = `${def.name} steht schon`;
     else if (def.inRiver && Math.abs(z - MAP.riverZ) > 1.4) reason = 'Nur im Fluss';
-    else if (def.shape === 'core' && !inCoreZone(b)) reason = 'Kerngebäude nur im markierten Bereich (nicht am Rand, nicht ganz hinten)';
+    else if (def.id === 'core' && !inCoreZone(b)) reason = 'Kerngebäude nur im markierten Bereich (nicht am Rand, nicht ganz hinten)';
     else if (def.nodeDist && !node) reason = def.id === 'lumberjack' ? 'Nur direkt neben einem Baum' : 'Nur direkt neben Fels, Erz oder Schwefel';
     else if (afford(def)) reason = afford(def);
     else {

@@ -72,6 +72,9 @@ export const DEFENSES = [
   { id: 'def_palisade', name: 'Palisade',   material: 'wood',  shape: 'palisade', size: [2, 2.6, 0.45], hp: 160, defense: true, scoreless: true },
   { id: 'def_stone',    name: 'Steinwall',  material: 'stone', shape: 'wall',     size: [2, 2.4, 0.8],  hp: 320, defense: true, scoreless: true },
   { id: 'def_iron',     name: 'Eisenschild', material: 'iron', shape: 'wall',     size: [2, 2.2, 0.25], hp: 420, defense: true, scoreless: true },
+  // Sieht für den Gegner aus wie ein Kerngebäude (Name, HP-Anzeige, Zielwahl "meiste HP"), hält aber kaum etwas aus
+  { id: 'decoy',        name: 'Kern-Attrappe', material: 'wood', look: 'core', shape: 'core', size: [4, 4, 4], hp: 60, defense: true, scoreless: true,
+    decoy: { name: 'Kerngebäude', hp: 1000 } },
 ];
 export const DEFENSE_SCALE = 0.5;   // jedes Abwehr-Teil, das schon steht oder bereitliegt, macht das nächste 50 % teurer
 
@@ -167,6 +170,11 @@ export const ITEMS = {
   sugarcane:  { name: 'Zuckerrohr',      max: 32 },
   paper:      { name: 'Papier',          max: 32 },
   balloon:    { name: 'Ballon',          max: 4 },
+  smoke:      { name: 'Rauchbombe',      max: 8,  throw: 'smoke' },
+  kite:       { name: 'Späher-Drache',   max: 4 },
+  telescope:  { name: 'Fernrohr',        max: 1 },
+  repair:     { name: 'Goldkitt',        max: 8 },
+  decoy:      { name: 'Kern-Attrappe',   max: 2,  place: 'decoy' },
   stone_axe:  { name: 'Steinaxt',        max: 1, tool: 'axe',  speed: 2 },
   stone_pick: { name: 'Steinspitzhacke', max: 1, tool: 'pick', speed: 2 },
   iron_axe:   { name: 'Eisenaxt',        max: 1, tool: 'axe',  speed: 3.5 },
@@ -279,7 +287,14 @@ export const SHOP = [
 export const SELL = { gold: 15 };
 export const GOLD = { perSieve: 1, min: 2 };
 // Zuckerrohr (hinten links am Fluss): F halten erntet, wächst nach
-export const CANE = { harvestSeconds: 2.5, yield: 3, regrowSeconds: 90 };
+// Am Anfang steht nur ein Büschel pro Seite; Zuckerrohr in der Hand + Linksklick am Flussufer pflanzt ein neues
+export const CANE = { harvestSeconds: 2.5, yield: 3, regrowSeconds: 90, plantZ: [43.4, 46.4], minGap: 1.5 };
+// Rauchbombe: Wolke, in der Maschinen weder zielen noch getroffen werden können
+export const SMOKE = { radius: 6, seconds: 20 };
+// Späher-Drache: fliegt hoch über die gegnerische Hälfte und schickt ein Foto von oben
+export const KITE = { hp: 10, speed: 12, height: 22, photoZ: -22, maxDist: 110, photoHeight: 46 };
+// Goldkitt: repariert ein eigenes Bauteil
+export const REPAIR = { hp: 120, reach: 5 };
 // Ballon: bis 16 Items, fliegt gerade los, schwebt am Ziel (20 HP, nur von Hand abschießbar) oder wirft automatisch ab
 export const BALLOON = { slots: 16, hp: 20, speed: 5, height: 12, dist: [15, 100], defDist: 45, life: 300,
   // Beim automatischen Abwurf fallen diese als Geschoss (Schaden), alles andere als normales Item
@@ -292,7 +307,12 @@ export const CRAFT = [
   { group: 'Waffen',  name: 'Katapult',  cost: { wood: 12, iron: 4 },            give: { item: 'catapult', count: 1 } },
   { group: 'Waffen',  name: 'Ballista',  cost: { wood: 8, iron: 6 },             give: { item: 'ballista', count: 1 } },
   { group: 'Waffen',  name: 'Ballon',    cost: { paper: 5, wood: 2 },            give: { item: 'balloon', count: 1 }, info: 'Rechtsklick = beladen' },
+  { group: 'Waffen',  name: 'Rauchbombe', cost: { sugarcane: 2, sulfur: 1 },  give: { item: 'smoke', count: 2 }, info: 'Maschinen sehen nicht hinein' },
+  { group: 'Waffen',  name: 'Späher-Drache', cost: { paper: 3, wood: 2 },      give: { item: 'kite', count: 1 }, info: 'Foto vom Gegner' },
+  { group: 'Waffen',  name: 'Fernrohr',  cost: { iron: 2, wood: 1, gold: 1 },  give: { item: 'telescope', count: 1 }, info: 'Rechtsklick = Zoom' },
   { group: 'Waffen',  name: 'Trebuchet', cost: { wood: 20, stone: 10, iron: 6 }, give: { item: 'trebuchet', count: 1 } },
+  { group: 'Rüstung', name: 'Goldkitt',    cost: { gold: 2, iron: 1 }, give: { item: 'repair', count: 1 }, info: '+120 HP für ein eigenes Teil' },
+  { group: 'Rüstung', name: 'Kern-Attrappe', cost: { paper: 6, wood: 6, coins: 30 }, give: { item: 'decoy', count: 1 }, defense: true, info: 'lockt Maschinen an' },
   { group: 'Rüstung', name: 'Palisade',    cost: { wood: 12, coins: 40 },  give: { item: 'def_palisade', count: 1 }, defense: true, info: '160 HP' },
   { group: 'Rüstung', name: 'Steinwall',   cost: { stone: 24, coins: 80 }, give: { item: 'def_stone', count: 1 }, defense: true, info: '320 HP' },
   { group: 'Rüstung', name: 'Eisenschild', cost: { iron: 10, coins: 120 }, give: { item: 'def_iron', count: 1 }, defense: true, info: '420 HP, dünn' },
@@ -303,6 +323,7 @@ export const CROSSBOW = { speed: 55, damage: 8, reload: 1.1, radius: 0.05 };
 // Projektile (Schaden kommt vom Abschuss). explode = Flächenschaden mit Radius.
 export const PROJECTILES = {
   bolt:    { radius: 0.05, color: 0x7a5a38 },
+  smoke:   { radius: 0.12, color: 0x8a8f96, smoke: true },
   bigbolt: { radius: 0.1,  color: 0x6b4a2e },
   ball:    { radius: 0.24, color: 0x6f6a62 },
   rubble:  { radius: 0.2,  color: 0x8f8b84 },
@@ -321,6 +342,8 @@ DAMAGE_MULT.bomb    = { wood: 1.5, stone: 1.2, iron: 0.8, core: 1.2 };
 DAMAGE_MULT.tnt     = { wood: 1.5, stone: 1.2, iron: 0.8, core: 1.2 };
 DAMAGE_MULT.applepie = { wood: 1.5, stone: 1.1, iron: 0.7, core: 1.1 };
 DAMAGE_MULT.crumb   = { wood: 1.5, stone: 1.1, iron: 0.7, core: 1.1 };
+THROW.smoke = { name: 'Rauchbombe', minSpeed: 8, maxSpeed: 18, chargeTime: 1, damage: 0, radius: 0.12, color: 0x8a8f96 };
+DAMAGE_MULT.smoke = {};
 THROW.applepie = { name: 'Apfelkuchen', minSpeed: 8, maxSpeed: 16, chargeTime: 1.2, damage: 6, radius: 0.2, color: 0xd9a35a };
 
 // Test-Taste G: Münzen + Material (fällt vor die Füße) zum schnellen Ausprobieren (nur Prototyp)
