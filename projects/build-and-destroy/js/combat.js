@@ -1,5 +1,5 @@
 import * as THREE from './three.js';
-import { THROW, DAMAGE_MULT, ECONOMY, RESOURCES, ITEMS, toolFor, CROSSBOW, PROJECTILES, NODE_ITEM, SMOKE, MINING } from './data.js';
+import { MAP, THROW, DAMAGE_MULT, ECONOMY, RESOURCES, ITEMS, toolFor, CROSSBOW, PROJECTILES, NODE_ITEM, SMOKE, MINING } from './data.js';
 
 // Kampf: abbauen, Äpfel pflücken, werfen (halten = weiter), Armbrust, Schaden & Münzen.
 // Was passiert, hängt vom Item im gewählten Inventar-Slot ab.
@@ -64,11 +64,12 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
   const inSmoke = pt => smokes.some(s => s.age > 0.5 && Math.hypot(pt.x - s.pos.x, pt.z - s.pos.z) < SMOKE.radius && pt.y < s.pos.y + 6);
   // Online: Schaden an einem Teil rechnet nur der Besitzer aus (der Getroffene). Offline: der Spieler an der Dummy-Basis.
   // from = wer geschossen hat ('me' oder 'enemy')
-  const net = { online: false, onShot: null, onHit: null, onCoreLost: null };
-  const other = from => (from === 'me' ? 'enemy' : 'me');
+  // from: 'me' (ich), 'ally' (Mitspieler im Team), 'enemy'. Online rechnet Schaden nur, wer die Teile simuliert (owner 'me').
+  const net = { online: false, lead: true, onShot: null, onHit: null, onCoreLost: null };
+  const opposed = (p, from) => (from === 'enemy') !== (p.owner === 'enemy');
   const canHurt = (p, from) => (net.online ? p.owner === 'me' && from === 'enemy' : p.owner === 'enemy' && from === 'me');
-  // Liegenbleibende Items nur auf der eigenen Hälfte (online liegt die andere beim Gegner)
-  const dropOk = at => !net.online || at.z > 0;
+  // Liegenbleibende Items nur auf der eigenen Hälfte; online legt sie nur einer hin (eigene Würfe ich, gegnerische der Team-Leiter)
+  const dropOk = (at, from) => !net.online || ((at.z > 0 || MAP.fullField) && (from === 'me' || (from === 'enemy' && net.lead)));
 
   // Explosion: Flächenschaden an gegnerischen Bauteilen (weniger am Rand) + Knockback für Spieler in der Nähe
   const flash = new THREE.PointLight(0xffa040, 0, 18, 2); scene.add(flash);
@@ -80,6 +81,7 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
       const dmg = Math.max(1, Math.round(spec.damage * (1 - d / spec.radius) * (DAMAGE_MULT[type][p.def.material] ?? 1)));
       hitPiece(p, dmg, p.box.clampPoint(at, new THREE.Vector3()), true);
     }
+    net.mobBlast?.(at, spec.radius * 1.3, spec.damage, from);
     burst(at, 0xff8a2a, 22, 8, 1.2); burst(at, 0x2a2622, 18, 6, 1.6);
     flash.position.copy(at).y += 1; flash.intensity = 60;
     audio.explosion(at);
@@ -193,8 +195,26 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
         if (ray.intersectBox(tmpBox, hitP)) { const d = hitP.distanceTo(a); if (d <= bestD) { bestD = d; best = { kind: c.tag, point: hitP.clone() }; } }
       }
     }
+    // Tower-Defense: Gegner-Figuren
+    if (net.mobHit) { const h = net.mobHit(a, b, radius); if (h && h.d <= bestD) { bestD = h.d; best = { kind: 'mob', mob: h.mob, point: h.point }; } }
     if (!best && b.y - radius <= world.ground(b.x, b.z)) best = { kind: 'ground', point: b.clone() };
     return best;
+  }
+
+  // Schaden an einem eigenen Teil durch Gegner-Figuren (TD): ohne Münzen
+  function damagePiece(p, dmg, at) {
+    if (!pieces.list.includes(p)) return;
+    const dead = pieces.damage(p, dmg);
+    hud.floatText(at, `-${dmg}`, '#ff6b5b');
+    audio.hit(p.def.material, at);
+    if (dead) {
+      const c = p.box.getCenter(new THREE.Vector3());
+      burst(c, p.def.material === 'wood' ? 0xa8743f : 0x9c988f, 26, 6, 1.6);
+      audio.destroy(p.def.material, c);
+      const wasCore = p.def.id === 'core';
+      pieces.remove(p);
+      if (wasCore) net.onCoreLost?.();
+    }
   }
 
   // Schaden an einem gegnerischen Teil, Münzen, ggf. Zerstörung
@@ -222,8 +242,8 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
     }
   }
   // Online: der Gegner meldet Schaden, den ich verursacht habe
-  function award(dmg, bonus, at, name, dead) {
-    st.coins += dmg * ECONOMY.coinsPerDamage + bonus; st.hits++; st.damage += dmg;
+  function award(dmg, bonus, at, name, dead, pay = true) {
+    if (pay) { st.coins += dmg * ECONOMY.coinsPerDamage + bonus; st.hits++; st.damage += dmg; }
     hud.floatText(at, `-${dmg}`, '#ffd08a');
     if (dead) {
       hud.floatText(at.clone().setY(at.y + 0.6), `${name} zerstört +${bonus}`, '#ffb347');
@@ -244,9 +264,18 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
       if (ex) explode(h.point, ex, pr.type, null, pr.from);
       return;
     }
+    if (h.kind === 'mob') {
+      burst(h.point, 0x7a2a22, heavy ? 12 : 6, 3, 0.8);
+      audio.hit('wood', h.point);
+      const dmg = Math.max(1, Math.round(pr.damage));
+      if (!ex) net.mobDamage?.(h.mob, dmg, pr.from, h.point);
+      if (ex) explode(h.point, ex, pr.type, null, pr.from);
+      if (pr.item && dropOk(h.point, pr.from)) drops.spawn(pr.item, 1, h.point.clone().setY(h.point.y + 0.3), new THREE.Vector3(pr.vel.x * 0.1, 1, pr.vel.z * 0.1));
+      return;
+    }
     if (h.kind === 'piece') {
       const p = h.piece;
-      if (p.owner === other(pr.from)) {
+      if (opposed(p, pr.from)) {
         if (pr.type === 'apple') audio.splat(h.point); else audio.hit(p.def.material, h.point);
         burst(h.point, p.def.material === 'wood' ? 0xa8743f : p.def.material === 'iron' ? 0x7b8590 : 0x9c988f, heavy ? 14 : 5, heavy ? 5 : 3, heavy ? 1.2 : 0.7);
         if (heavy) audio.heavyHit(h.point);
@@ -256,7 +285,7 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
         if (ex) return explode(h.point, ex, pr.type, null, pr.from);
         if (pr.from === 'me') hud.floatText(h.point, 'eigenes Teil', '#cfd6dd');
         if (pr.type === 'apple') audio.splat(h.point); else audio.hit(p.def.material, h.point);
-        if (pr.item && dropOk(h.point)) drops.spawn(pr.item, 1, h.point, pr.vel.clone().multiplyScalar(-0.15));
+        if (pr.item && dropOk(h.point, pr.from)) drops.spawn(pr.item, 1, h.point, pr.vel.clone().multiplyScalar(-0.15));
       }
     } else {
       if (ex) return explode(h.point, ex, pr.type, null, pr.from);
@@ -267,7 +296,7 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
       if (heavy) audio.heavyHit(h.point);
       burst(h.point, pr.type === 'apple' ? 0xc8312b : 0x8f8b84, pr.type === 'apple' ? 8 : heavy ? 12 : 3, heavy ? 4 : 2.5, heavy ? 1 : 0.6);
       // Geworfene Steine/Kugeln bleiben liegen und können wieder aufgehoben werden
-      if (pr.item && dropOk(h.point)) drops.spawn(pr.item, 1, h.point.clone().setY(h.point.y + 0.3), new THREE.Vector3(pr.vel.x * 0.15, 1, pr.vel.z * 0.15));
+      if (pr.item && dropOk(h.point, pr.from)) drops.spawn(pr.item, 1, h.point.clone().setY(h.point.y + 0.3), new THREE.Vector3(pr.vel.x * 0.15, 1, pr.vel.z * 0.15));
     }
   }
 
@@ -367,7 +396,7 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
         hitRes = sweep(v2, pr.pos, rad, pr.age < 0.6 ? pr.ignore : null);
         // Ballons: nur Würfe/Schüsse von Hand (Maschinen-Geschosse haben eine Quelle) treffen
         if (!hitRes && !pr.ignore && net.balloonHit) {
-          const b = net.balloonHit(v2, pr.pos);
+          const b = net.balloonHit(v2, pr.pos, pr.from);
           if (b) hitRes = { kind: 'balloon', balloon: b, point: pr.pos.clone() };
         }
       }
@@ -404,5 +433,5 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
 
   function clear() { preview.visible = marker.visible = false; st.charging = false; }
 
-  return { state: st, projectiles, net, award, burst, inSmoke, smokes, startCharge, release, update, pickApple, clear, lookNode, spawn, give, set onExplosion(fn) { onExplosion = fn; } };
+  return { state: st, projectiles, net, award, damagePiece, burst, inSmoke, smokes, startCharge, release, update, pickApple, clear, lookNode, spawn, give, set onExplosion(fn) { onExplosion = fn; } };
 }

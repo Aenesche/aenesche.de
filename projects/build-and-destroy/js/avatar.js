@@ -15,7 +15,7 @@ function part(geo, color, x, y, z) {
 }
 const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 
-export function createAvatar(scene, name) {
+export function createAvatar(scene, name, shirt = COL.shirt) {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true });
   const root = new THREE.Group(); scene.add(root);
   const mesh = (geos, parent) => { const m = new THREE.Mesh(mergeGeometries(geos), mat); m.castShadow = true; parent.add(m); return m; };
@@ -23,7 +23,7 @@ export function createAvatar(scene, name) {
   // Rumpf + Kopf (Ursprung = Füße)
   const body = new THREE.Group(); root.add(body);
   mesh([
-    part(B(0.5, 0.62, 0.28), COL.shirt, 0, 1.2, 0),
+    part(B(0.5, 0.62, 0.28), shirt, 0, 1.2, 0),
     part(B(0.52, 0.08, 0.3), COL.belt, 0, 0.9, 0),
     part(B(0.46, 0.14, 0.27), COL.pants, 0, 0.8, 0),
     part(B(0.2, 0.16, 0.2), COL.skin, 0, 1.56, 0),
@@ -39,14 +39,14 @@ export function createAvatar(scene, name) {
   const limb = (x, y, geos) => { const g = new THREE.Group(); g.position.set(x, y, 0); body.add(g); mesh(geos, g); return g; };
   const legL = limb(-0.12, 0.76, [part(B(0.18, 0.66, 0.2), COL.pants, 0, -0.33, 0), part(B(0.2, 0.12, 0.28), COL.boots, 0, -0.7, -0.03)]);
   const legR = limb(0.12, 0.76, [part(B(0.18, 0.66, 0.2), COL.pants, 0, -0.33, 0), part(B(0.2, 0.12, 0.28), COL.boots, 0, -0.7, -0.03)]);
-  const armL = limb(-0.33, 1.46, [part(B(0.15, 0.5, 0.16), COL.shirt, 0, -0.22, 0), part(B(0.13, 0.14, 0.14), COL.skin, 0, -0.53, 0)]);
-  const armR = limb(0.33, 1.46, [part(B(0.15, 0.5, 0.16), COL.shirt, 0, -0.22, 0), part(B(0.13, 0.14, 0.14), COL.skin, 0, -0.53, 0)]);
+  const armL = limb(-0.33, 1.46, [part(B(0.15, 0.5, 0.16), shirt, 0, -0.22, 0), part(B(0.13, 0.14, 0.14), COL.skin, 0, -0.53, 0)]);
+  const armR = limb(0.33, 1.46, [part(B(0.15, 0.5, 0.16), shirt, 0, -0.22, 0), part(B(0.13, 0.14, 0.14), COL.skin, 0, -0.53, 0)]);
   const hand = new THREE.Group(); hand.position.set(0, -0.6, -0.08); armR.add(hand);
   let held = null, heldType = null;
 
   // Namensschild
   const tag = document.createElement('div');
-  tag.className = 'nametag'; tag.textContent = name;
+  tag.className = 'nametag' + (shirt === COL.shirt ? '' : ' ally'); tag.textContent = name;
   document.getElementById('floats').append(tag);
 
   // Zustände puffern und mit 120 ms Verzögerung abspielen = flüssig trotz Netz-Rucklern

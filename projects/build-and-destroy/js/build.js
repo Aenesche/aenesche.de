@@ -45,7 +45,7 @@ export function createBuilder(scene, pieces, world) {
     const b = pieceBox(def, x, y, z, rot, magBox), S = MECH.snapDist;
     let best = null;
     for (const q of pieces.list) {
-      if (q.owner !== 'me' || !q.def.machine) continue;
+      if (q.owner === 'enemy' || !q.def.machine) continue;
       const qb = q.box;
       if (b.min.y >= qb.max.y - 0.05 || b.max.y <= qb.min.y + 0.05) continue;
       const ovZ = b.min.z < qb.max.z - 0.05 && b.max.z > qb.min.z + 0.05;
@@ -114,7 +114,7 @@ export function createBuilder(scene, pieces, world) {
     const origin = camera.position, dir = new THREE.Vector3();
     camera.getWorldDirection(dir);
 
-    const ph = pickPiece(origin, dir, MAP.buildReach, p => p.owner === 'me', def.shape === 'stairs' ? 0.35 : 0);
+    const ph = pickPiece(origin, dir, MAP.buildReach, p => p.owner !== 'enemy', def.shape === 'stairs' ? 0.35 : 0);
     const gd = rayGround(origin, dir, MAP.buildReach);
     st.lookPiece = ph?.piece || null;
 
@@ -191,19 +191,20 @@ export function createBuilder(scene, pieces, world) {
     if (def.nodeDist) {
       let best = def.nodeDist;
       for (const n of world.nodes) {
-        if (n.z <= 0 || !def.nodes.includes(n.type)) continue;
+        if ((n.z <= 0 && !MAP.fullField) || !def.nodes.includes(n.type)) continue;
         const d = Math.hypot(n.x - x, n.z - z);
         if (d < best) { best = d; node = n; }
       }
     }
-    if (b.min.z < MAP.barrierZ || b.max.z > maxZ || b.min.x < -W2 || b.max.x > W2) reason = 'Nur auf deiner Hälfte';
+    if (b.min.z < (MAP.fullField ? -maxZ : MAP.barrierZ) || b.max.z > maxZ || b.min.x < -W2 || b.max.x > W2) reason = 'Nur auf deiner Hälfte';
     else if (b.max.y > 16) reason = 'Zu hoch';
-    else if (def.unique && pieces.list.some(p => p.owner === 'me' && p.def === def)) reason = `${def.name} steht schon`;
+    else if (def.unique && pieces.list.some(p => p.owner !== 'enemy' && p.def === def)) reason = `${def.name} steht schon`;
     else if (def.inRiver && riverDist(x, z) > 1.4) reason = 'Nur im Fluss';
     else if (!def.inRiver && !def.riverOk && !isBelt(def) && riverDist(x, z) < MAP.riverWidth / 2 + 0.2) reason = 'Nicht im Fluss';
     else if (def.id === 'core' && !inCoreZone(b)) reason = 'Kerngebäude nur im markierten Bereich (nicht am Rand, nicht ganz hinten)';
     else if (def.nodeDist && !node) reason = def.id === 'lumberjack' ? 'Nur direkt neben einem Baum' : 'Nur direkt neben Fels, Erz oder Schwefel';
     else if (afford(def)) reason = afford(def);
+    else if (st.block?.(def, b)) reason = st.block(def, b);
     else {
       shrink.copy(b).expandByScalar(-0.03);
       if (pieces.list.some(p => p.box.intersectsBox(shrink))) reason = 'Blockiert';
@@ -233,7 +234,7 @@ export function createBuilder(scene, pieces, world) {
 
   function removeLooked(camera, filter = () => true) {
     const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
-    const ph = pickPiece(camera.position, dir, MAP.buildReach, p => p.owner === 'me' && filter(p));
+    const ph = pickPiece(camera.position, dir, MAP.buildReach, p => p.owner !== 'enemy' && filter(p));
     if (!ph) return null;
     pieces.remove(ph.piece);
     return ph.piece;
@@ -244,6 +245,7 @@ export function createBuilder(scene, pieces, world) {
     select(i) { st.index = (i + st.palette.length) % st.palette.length; },
     setPalette(list) { if (st.palette !== list) { st.palette = list; st.index = 0; } },
     get def() { return st.palette[st.index]; },
+    setBlock(fn) { st.block = fn; },
     rotate(sign) { const step = st.palette[st.index]?.machine ? 90 : BUILD.rotStepDeg; st.rot = (Math.round(st.rot / step) * step + sign * step + 360) % 360; },
   };
 }

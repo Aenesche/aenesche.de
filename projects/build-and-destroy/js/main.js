@@ -1,8 +1,8 @@
 import * as THREE from './three.js';
 import { mergeGeometries } from './three.js';
 import { MECH } from './data.js';
-import { MAP, PIECES, DUMMY_BASE, pieceById, machineById, SHOP, CRAFT, CHEAT, ITEMS, START_KITS, defaultSettings, DEFENSES, DEFENSE_SCALE, SELL, GOLD, CANE, BALLOON, KITE, REPAIR, otherSide } from './data.js';
-import { runMenu, settingsText } from './lobby.js';
+import { TD, MODES, MAP, PIECES, DUMMY_BASE, pieceById, machineById, SHOP, CRAFT, CHEAT, ITEMS, START_KITS, defaultSettings, DEFENSES, DEFENSE_SCALE, SELL, GOLD, CANE, BALLOON, KITE, REPAIR, otherSide } from './data.js';
+import { runMenu, settingsText, TEAM_NAMES } from './lobby.js';
 import { createOnline } from './online.js';
 import { getIcons } from './icons.js';
 import { createInventoryUI } from './invui.js';
@@ -20,6 +20,8 @@ import { createDrops } from './drops.js';
 import { createHand } from './hand.js';
 import { createCane } from './cane.js';
 import { createBalloons } from './balloon.js';
+import { createTD } from './td.js';
+import { createTutorial } from './tutorial.js';
 import { infoRow, infoBtn } from './ui.js';
 
 // ---------- Grundgerüst ----------
@@ -55,7 +57,7 @@ const combat = createCombat(scene, world, pieces, hud, audio, inv, drops);
 const cane = createCane(scene, world);
 const balloons = createBalloons({ scene, world, drops, combat, audio, hud, isOnline: () => !!online });
 balloons.hooks.photo = b => takePhoto(b.pos, b.mesh);
-combat.net.balloonHit = (a, b) => balloons.hitTest(a, b);
+combat.net.balloonHit = (a, b, from) => balloons.hitTest(a, b, from);
 combat.net.onBalloonHit = (b, dmg) => balloons.damage(b, dmg);
 const machines = createMachines(scene, world, pieces, combat, audio, drops, itemRenderer);
 const hand = createHand();
@@ -102,7 +104,17 @@ const S0 = defaultSettings();
 const game = { started: false, mode: 'solo', settings: S0, phase: 'prep', time: S0.prep, limit: S0.battle, startCoins: S0.coins, paused: true, over: false,
   mouseDown: false, rmb: false, fallbackLook: false, ui: null, plans: new Set(), bought: {},
   balloon: { slots: Array(8).fill(null), auto: false, dist: BALLOON.defDist }, harvest: null };
-let online = null;
+let online = null, td = null, tutorial = null;
+// Eigenes Team: selbst gerechnet ('me') oder vom Team-Leiter ('ally')
+const ours = p => p.owner !== 'enemy';
+const allyPiece = p => !!online && p.owner === 'ally';
+// Maschinen bedienen: Team-Maschinen eines Mitspielers gehen als Anfrage an den Team-Leiter
+const mach = {
+  putIn: (p, t, n) => (allyPiece(p) ? online.mput(p, t, n) : machines.putIn(p, t, n)),
+  takeOut: (p, t, n) => (allyPiece(p) ? online.mtake(p, t, n) : machines.takeOut(p, t, n)),
+  setRatio: (p, i) => (allyPiece(p) ? online.setRatio(p, i) : machines.setRatio(p, i)),
+  setMode: (p, m) => (allyPiece(p) ? online.setMode(p, m) : machines.setMode(p, m)),
+};
 const icons = getIcons();
 const cst = combat.state;
 const MAT_NAMES = { wood: 'Holz', stone: 'Stein', iron: 'Eisen', sulfur: 'Schwefel', coins: 'Münzen' };
@@ -115,9 +127,9 @@ const placeDef = () => (game.phase === 'battle' && !game.ui ? machineById[ITEMS[
 // Abwehr-Bauten: jedes, das schon steht oder bereitliegt (Inventar, Kisten, Boden), macht das nächste teurer
 const DEF_IDS = new Set(DEFENSES.map(d => d.id));
 function defenseCount() {
-  let n = pieces.list.filter(p => p.owner === 'me' && p.def.defense).length;
+  let n = pieces.list.filter(p => ours(p) && p.def.defense).length;
   for (const id of DEF_IDS) n += inv.count(id);
-  for (const p of pieces.list) if (p.owner === 'me' && p.def.kind === 'chest') for (const sl of machines.state(p).slots) if (sl && DEF_IDS.has(sl.type)) n += sl.count;
+  for (const p of pieces.list) if (ours(p) && p.def.kind === 'chest') for (const sl of machines.state(p).slots) if (sl && DEF_IDS.has(sl.type)) n += sl.count;
   for (const d of drops.list) if (DEF_IDS.has(d.type)) n += d.count;
   return n;
 }
@@ -146,23 +158,25 @@ function autoPlace(def, x, z, ok = () => true) {
 
 function startBattle(auto) {
   if (game.phase !== 'prep') return;
-  if (!pieces.core('me')) {
-    if (!auto) return hud.toast('Platziere zuerst dein Kerngebäude (Taste K)');
-    autoPlace(pieceById.core, 0, 26, builder.inCoreZone);
-    hud.toast('Zeit um - Kerngebäude wurde automatisch gesetzt');
+  const lead = !online || online.isLead();          // im Team setzt nur der Team-Leiter fehlende Gebäude
+  const needCore = !td || td.siege;
+  if (needCore && !pieces.core('us')) {
+    if (!auto) return hud.toast('Platziere zuerst das Kerngebäude (Taste 1)');
+    if (lead) { autoPlace(pieceById.core, 0, 26, builder.inCoreZone); hud.toast('Zeit um - Kerngebäude wurde automatisch gesetzt'); }
   }
-  if (!pieces.list.some(p => p.owner === 'me' && p.def.id === 'shop')) autoPlace(pieceById.shop, 6, 40);
+  if (lead && !pieces.list.some(p => ours(p) && p.def.id === 'shop')) autoPlace(pieceById.shop, 6, 40);
+  online?.resetReady();
   const lost = game.startCoins;
   game.startCoins = 0;
   game.phase = 'battle'; game.time = 0;
   builder.hideAll();
-  world.sinkWall(3);
-  audio.wallRumble(3);
+  if (td) { if (!online || online.host) td.begin(); }
+  else { world.sinkWall(3); audio.wallRumble(3); }
   // Startmaterial
   const kit = START_KITS[game.settings.start] || START_KITS.none;
   for (const [k, v] of Object.entries(kit.items)) combat.give(k, v, feetDrop());
   cst.coins += kit.coins;
-  hud.toast(lost > 0 ? `Kampf! ${lost} Start-Coins verfallen` : 'Kampf! Die Mauer versinkt');
+  hud.toast(td ? `Los geht's - erste Runde in ${TD.firstBreak} s${lost > 0 ? ` · ${lost} Start-Coins verfallen` : ''}` : lost > 0 ? `Kampf! ${lost} Start-Coins verfallen` : 'Kampf! Die Mauer versinkt');
 }
 
 // Match-Ende (Solo: Zeit um; online: Kern zerstört, Zeit um, Gegner weg)
@@ -172,12 +186,16 @@ function endGame(win, why, hp = null) {
   if (game.ui) closeUI(null);
   const s = cst;
   const stats = `${s.throws} Würfe/Schüsse, ${s.hits} Treffer, ${s.damage} Schaden, ${s.coins} Münzen`;
-  const peer = online?.peerName || 'Gegner';
-  const hpTxt = hp ? ` (${online ? (online.host ? hp.host : hp.guest) : hp.me} gegen ${online ? (online.host ? hp.guest : hp.host) : hp.them} HP)` : '';
+  const foes = online?.enemyNames || [];
+  const peer = foes.length ? foes.join(' & ') : 'Gegner';
+  const hpTxt = hp ? ` (${online ? hp[online.myTeam] : hp.me} gegen ${online ? hp[online.myTeam === 'A' ? 'B' : 'A'] : hp.them} HP)` : '';
   let title, sub;
-  if (why === 'disconnect') { title = 'Verbindung weg'; sub = `Die Verbindung zu ${peer} ist abgebrochen.`; }
-  else if (why === 'quit') { title = 'Sieg'; sub = `${peer} hat das Match verlassen.`; }
-  else if (why === 'core') { title = win ? 'Kern zerstört - Sieg' : 'Dein Kern ist zerstört'; sub = win ? `Du hast den Kern von ${peer} zerstört.` : `${peer} hat gewonnen.`; }
+  if (why === 'disconnect') { title = 'Verbindung weg'; sub = 'Die Verbindung zum Host ist abgebrochen.'; }
+  else if (why === 'quit') { title = win ? 'Sieg' : 'Niederlage'; sub = win ? 'Das andere Team hat das Spiel verlassen.' : 'Dein Team hat das Spiel verlassen.'; }
+  else if (why === 'td') { title = 'Geschafft!'; sub = `Alle ${hp?.rounds} Runden überstanden.`; }
+  else if (why === 'lives') { title = 'Verloren'; sub = `Zu viele Gegner sind durchgekommen (Runde ${hp?.round}).`; }
+  else if (td && why === 'core') { title = 'Verloren'; sub = `Euer Kern ist zerstört (Runde ${td.st.round}).`; }
+  else if (why === 'core') { title = win ? 'Kern zerstört - Sieg' : 'Dein Kern ist zerstört'; sub = win ? `${online?.mateNames.length ? 'Ihr habt' : 'Du hast'} den Kern von ${peer} zerstört.` : `${peer} ${foes.length > 1 ? 'haben' : 'hat'} gewonnen.`; }
   else { title = win == null ? 'Zeit um - Unentschieden' : win ? 'Zeit um - Sieg' : 'Zeit um - Niederlage'; sub = `Mehr HP übrig gewinnt${hpTxt}.`; }
   hud.end(title, `${sub} ${stats}`);
   if (win) audio.victory();
@@ -257,7 +275,7 @@ function renderMachine() {
   body.append(el('p', 'mach-status', machines.status(p).replace(`${d.name} · `, '')));
   const icon = t => { const i = el('img'); i.src = icons[t] || ''; i.alt = ''; return i; };
   const btn = (txt, fn, off = false) => { const b = el('button', 'seg-b', txt); b.type = 'button'; b.disabled = off; b.addEventListener('click', () => { fn(); machSig = ''; renderMachine(); }); return b; };
-  const fill = (t, n) => { const k = machines.putIn(p, t, Math.min(n, inv.count(t))); if (k) { inv.take(t, k); audio.load(); } };
+  const fill = (t, n) => { const k = mach.putIn(p, t, Math.min(n, inv.count(t))); if (k) { inv.take(t, k); audio.load(); } };
   if (info?.inputs.length) {
     body.append(el('h3', null, d.kind === 'weapon' ? `Munition ${info.total}/${info.cap}` : 'Eingang'));
     const shownInputs = info.inputs.filter(it => it.count > 0 || inv.count(it.type) > 0);
@@ -268,7 +286,7 @@ function renderMachine() {
       const have = inv.count(it.type);
       row.append(icon(it.type), el('span', 'n', ITEMS[it.type].name), el('span', 'c', d.kind === 'weapon' ? String(it.count) : `${it.count}/${it.cap}`),
         btn('+1', () => fill(it.type, 1), !have), btn(`+alle (${have})`, () => fill(it.type, have), !have),
-        btn('Raus', () => { const k = machines.takeOut(p, it.type, it.count); if (k) combat.give(it.type, k, feetDrop()); }, !it.count));
+        btn('Raus', () => { const k = mach.takeOut(p, it.type, it.count); if (k) combat.give(it.type, k, feetDrop()); }, !it.count));
       body.append(row);
     }
   }
@@ -277,7 +295,7 @@ function renderMachine() {
     body.append(el('h3', null, 'Fertig'));
     if (info.out.length) for (const o of info.out) {
       const row = el('div', 'mach-row');
-      row.append(icon(o.type), el('span', 'n', ITEMS[o.type].name), el('span', 'c', String(o.count)), btn('Nehmen', () => { if (machines.takeOut(p, o.type, 1)) combat.give(o.type, 1, feetDrop()); }));
+      row.append(icon(o.type), el('span', 'n', ITEMS[o.type].name), el('span', 'c', String(o.count)), btn('Nehmen', () => { if (mach.takeOut(p, o.type, 1)) combat.give(o.type, 1, feetDrop()); }));
       body.append(row);
     } else body.append(el('p', 'note', '-'));
     tips.push('Fertiges gibt die Maschine vorne aus (Band, Kiste oder Boden).');
@@ -285,14 +303,14 @@ function renderMachine() {
   if (d.kind === 'gearbox') {
     body.append(el('h3', null, 'Übersetzung'));
     const seg = el('div', 'seg');
-    MECH.gearRatios.forEach((r, i) => { const b = btn(`${String(r).replace('.', ',')}x`, () => machines.setRatio(p, i)); b.setAttribute('aria-pressed', String(machines.ratioIndex(p) === i)); seg.append(b); });
+    MECH.gearRatios.forEach((r, i) => { const b = btn(`${String(r).replace('.', ',')}x`, () => mach.setRatio(p, i)); b.setAttribute('aria-pressed', String(machines.ratioIndex(p) === i)); seg.append(b); });
     body.append(seg);
     tips.push('Schneller = mehr Ausstoß dahinter, aber auch mehr Last im Netz.');
   }
   if (d.kind === 'weapon') {
     body.append(el('h3', null, 'Ziel'));
     const seg = el('div', 'seg'), mode = machines.state(p).mode;
-    for (const [k, l] of [['near', 'Nächstes Bauwerk'], ['hp', 'Meiste HP']]) { const b = btn(l, () => machines.setMode(p, k)); b.setAttribute('aria-pressed', String(mode === k)); seg.append(b); }
+    for (const [k, l] of [['near', 'Nächstes Bauwerk'], ['hp', 'Meiste HP']]) { const b = btn(l, () => mach.setMode(p, k)); b.setAttribute('aria-pressed', String(mode === k)); seg.append(b); }
     body.append(seg);
     tips.push('Mit Kraft schießt sie allein. Ohne Kraft: F gedrückt halten = selbst bedienen. T schaltet das Ziel auch ohne Fenster um.');
   }
@@ -407,7 +425,7 @@ function plantCane() {
 // ---------- Goldkitt ----------
 function repairLooked() {
   const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
-  const hit = builder.pickPiece(camera.position, dir, REPAIR.reach, q => q.owner === 'me');
+  const hit = builder.pickPiece(camera.position, dir, REPAIR.reach, ours);
   if (!hit) return hud.toast('Auf ein eigenes Bauteil zielen');
   const p = hit.piece;
   if (p.hp >= p.maxHp) return hud.toast(`${p.def.name} ist unbeschädigt`);
@@ -461,6 +479,7 @@ function buy(it) {
   if (g.plan && game.plans.has(g.plan)) return;
   cst.coins -= price;
   game.bought[it.name] = (game.bought[it.name] || 0) + 1;
+  online?.bought(it.name, g.plan || null);
   if (g.plan) { game.plans.add(g.plan); hud.toast(`Bauplan ${it.name} gekauft - im Inventar (E) herstellen`); }
   if (g.item) { combat.give(g.item, g.count || 1, feetDrop()); hud.toast(`${it.name} gekauft`); }
   audio.buy(); renderShop();
@@ -519,22 +538,50 @@ function loadMap(id) {
 }
 
 // Startmenü -> Match beginnen
+// res.kind: 'tutorial' | 'local' (Übung, TD allein) | 'online' (bus, roster, me)
 function begin(res) {
-  game.mode = res.mode; game.settings = { ...defaultSettings(), ...res.settings };
+  game.kind = res.kind;
+  game.mode = res.kind === 'tutorial' ? 'practice' : res.mode;
+  game.settings = { ...defaultSettings(), ...(res.settings || {}) };
   game.time = game.settings.prep; game.limit = game.settings.battle; game.startCoins = game.settings.coins;
   hud.el('menu').hidden = true; hud.el('pauseCard').hidden = false;
-  hud.el('pauseSub').textContent = (res.mode === 'online' ? `Online gegen ${res.peerName} · ` : 'Solo-Test · ') + settingsText(game.settings);
+  const md = MODES[game.mode] || MODES.practice;
   loadMap(game.settings.map);
-  if (res.mode === 'solo') buildDummy();
-  else {
-    online = createOnline({ link: res.link, role: res.role, peerName: res.peerName, scene, pieces, combat, machines, player, game, balloons, cane,
-      ctl: { startBattle, end: endGame, toast: hud.toast, held: () => inv.held } });
-    hud.set('hpEnemyLabel', `${res.peerName}`);
+  if (game.mode === 'practice') buildDummy();
+  const isTD = game.mode.startsWith('td');
+  if (isTD) game.time = TD.prep;
+  if (res.kind === 'tutorial') {
+    game.time = 900; game.limit = 0;
+    tutorial = createTutorial({ hud, audio, game, pieces, inv, player, combat });
+  }
+  if (res.kind === 'online') {
+    online = createOnline({ bus: res.bus, mode: res.mode, scene, pieces, combat, machines, player, game, balloons, cane, drops, world,
+      ctl: {
+        startBattle, end: endGame, toast: hud.toast, held: () => inv.held,
+        give: (t, n) => combat.give(t, n, feetDrop()),
+        bought: (name, plan) => { game.bought[name] = (game.bought[name] || 0) + 1; if (plan) game.plans.add(plan); },
+        editing: p => game.ui === 'chest' && game.chestPiece === p,
+        extern: m => td?.onMsg(m),
+      } });
     window.__game.online = online;
+    hud.set('hpEnemyLabel', online.enemyNames.join(' & ') || 'Gegner');
+    // Mitspieler im selben Team nicht aufeinander starten lassen
+    const mates = res.roster.filter(p => p.team === online.myTeam).map(p => p.pid);
+    player.state.pos.x += (mates.indexOf(res.me) - (mates.length - 1) / 2) * 3;
+    const team = md.coop ? '' : ` · ${TEAM_NAMES[online.myTeam]}`;
+    hud.el('pauseSub').textContent = `${md.name}${team} · ${settingsText(game.settings, game.mode)}`;
+  } else hud.el('pauseSub').textContent = `${res.kind === 'tutorial' ? 'Tutorial' : md.name} · ${settingsText(game.settings, game.mode)}`;
+  if (isTD) {
+    td = createTD({ scene, world, pieces, combat, hud, audio, game, mode: game.mode, settings: game.settings, online, ctl: { end: endGame } });
+    machines.targets = td.targets;
+    builder.setBlock((def, box) => (def.id === 'core' && !td.siege ? 'Im TD Klassisch gibt es kein Kerngebäude' : td.blocksPath(def, box)));
+    if (td.siege) { buildCoreZone(); const sp = MAP.spawn; player.state.pos.set(sp.x, world.ground(sp.x, sp.z), sp.z); }
+    hud.set('hpEnemyLabel', td.siege ? 'Gegner' : 'Leben');
+    window.__game.td = td;
   }
   game.started = true;
   audio.unlock();
-  if (res.role === 'guest') { pause(); hud.el('pauseNote').textContent = `${res.peerName} hat das Match gestartet. Klicke auf Weiterspielen.`; hud.el('play').textContent = 'Los'; }
+  if (online && !online.host) { pause(); hud.el('pauseNote').textContent = 'Der Host hat das Spiel gestartet. Klicke auf Los.'; hud.el('play').textContent = 'Los'; }
   else { game.paused = false; overlay.hidden = true; requestLock(); }
 }
 hud.el('pauseKeys').append(document.getElementById('keysTpl').content.cloneNode(true));
@@ -561,7 +608,7 @@ canvas.addEventListener('mousedown', e => {
     // Item aus der Hand in die Maschine, die man ansieht
     const m = inv.held && lookedMachine();
     if (m && (machines.slotsOf(m)?.inputs.length || m.def.kind === 'chest')) {
-      const n = machines.putIn(m, inv.held, inv.slots[inv.sel]?.count || 0);
+      const n = mach.putIn(m, inv.held, inv.slots[inv.sel]?.count || 0);
       if (n) { const nm = ITEMS[inv.held].name; inv.take(inv.held, n); audio.load(); hud.toast(`${n} ${nm} eingefüllt`); }
       else { audio.error(); hud.toast(`${m.def.name} nimmt das nicht (oder ist voll)`); }
       return;
@@ -605,7 +652,7 @@ addEventListener('wheel', e => {
 // Eigenes Gebäude/Maschine im Blick (für F und T)
 function lookedOwn(maxD, filter) {
   const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
-  return builder.pickPiece(camera.position, dir, maxD, p => p.owner === 'me' && filter(p))?.piece || null;
+  return builder.pickPiece(camera.position, dir, maxD, p => ours(p) && filter(p))?.piece || null;
 }
 const lookedMachine = (maxD = 4.5) => lookedOwn(maxD, p => p.def.machine);
 const lookedShop = () => lookedOwn(5, p => p.def.id === 'shop');
@@ -644,14 +691,19 @@ addEventListener('keydown', e => {
     }
     if (e.code === 'KeyF' && lookedShop()) hud.toast('Der Shop öffnet im Kampf');
     if (e.code === 'Enter') {
-      if (!pieces.core('me') && !online?.ready) hud.toast('Platziere zuerst dein Kerngebäude (Taste 1)');
-      else if (!online) startBattle(false);
-      else hud.toast(online.toggleReady() ? (online.peerReady ? 'Beide bereit - los!' : `Bereit · warte auf ${online.peerName}`) : 'Nicht mehr bereit');
+      if ((!td || td.siege) && !pieces.core('us') && !online?.ready) hud.toast('Platziere zuerst das Kerngebäude (Taste 1)');
+      else if (!online || online.players < 2) online ? online.toggleReady() : startBattle(false);
+      else hud.toast(online.toggleReady() ? `Bereit (${online.readyCount()}/${online.players})` : 'Nicht mehr bereit');
     }
     return;
   }
 
   // Kampfphase
+  if (e.code === 'Enter' && td && td.state === 'break') {
+    if (!online) td.skipBreak();
+    else hud.toast(online.toggleReady() ? `Bereit für die nächste Runde (${online.readyCount()}/${online.players})` : 'Nicht mehr bereit');
+    return;
+  }
   if (e.code === 'KeyG' && !online) {
     cst.coins += CHEAT.coins;
     for (const [k, v] of Object.entries(CHEAT.items)) drops.spawn(k, v, feetDrop(), new THREE.Vector3((Math.random() - 0.5) * 2, 2, (Math.random() - 0.5) * 2), 0.8);
@@ -665,7 +717,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyX') {
     // Eigene Maschine wieder einpacken (Inhalt fällt heraus)
     const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
-    const hurt = builder.pickPiece(camera.position, dir, MAP.buildReach, q => q.owner === 'me' && q.def.defense && q.hp < q.maxHp);
+    const hurt = builder.pickPiece(camera.position, dir, MAP.buildReach, q => ours(q) && q.def.defense && q.hp < q.maxHp);
     if (hurt) return hud.toast(`${hurt.piece.def.name} ist beschädigt und lässt sich nicht mehr einpacken`);
     const p = builder.removeLooked(camera, q => q.def.machine || q.def.defense);
     if (p) {
@@ -677,10 +729,10 @@ addEventListener('keydown', e => {
   }
   if (e.code === 'KeyQ') dropHeld(e.shiftKey || e.ctrlKey);
   if (e.code === 'KeyF') {
-    if (lookedShop()) return openUI('shop');
+    if (lookedShop()) return td && td.state === 'wave' ? hud.toast('Der Shop öffnet nach der Runde') : openUI('shop');
     const m = lookedMachine();
     if (m) {
-      if (m.def.kind === 'chest') return openUI('chest', machines.state(m).slots);
+      if (m.def.kind === 'chest') { game.chestPiece = m; return openUI('chest', machines.state(m).slots); }
       // Waffe/Goldsieb: kurz tippen = Fenster, gedrückt halten = selbst bedienen
       if (m.def.operateDist) { if (!e.repeat) game.fTap = { p: m, held: 0 }; return; }
       return openMachine(m);
@@ -693,7 +745,7 @@ addEventListener('keydown', e => {
   }
   if (e.code === 'KeyT') {
     const m = lookedMachine(8);
-    if (m && m.def.kind === 'weapon') { const mode = machines.toggleMode(m); audio.select(); hud.toast(`Ziel: ${mode === 'near' ? 'nächstes Bauwerk' : 'meiste HP'}`); }
+    if (m && m.def.kind === 'weapon') { const mode = machines.state(m).mode === 'near' ? 'hp' : 'near'; mach.setMode(m, mode); audio.select(); hud.toast(`Ziel: ${mode === 'near' ? 'nächstes Bauwerk' : 'meiste HP'}`); }
   }
 });
 addEventListener('keyup', e => {
@@ -715,19 +767,25 @@ const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
 
 function updateHud() {
   const prep = game.phase === 'prep';
-  hud.set('phase', prep ? (online?.ready ? 'Vorbereitung · bereit' : 'Vorbereitung') : online ? (game.limit ? 'Kampf · Restzeit' : 'Kampf') : (game.limit ? 'Test-Kampf · Restzeit' : 'Test-Kampf'));
-  hud.set('timer', fmtTime(prep || !game.limit ? game.time : Math.max(0, game.limit - game.time)));
+  if (td && !prep) {
+    const r = td.st.round, brk = td.state === 'break';
+    hud.set('phase', brk ? `Pause · Runde ${r + 1}/${td.rounds} kommt${online?.ready ? ' · bereit' : ''}` : `Runde ${r}/${td.rounds}`);
+    hud.set('timer', fmtTime(game.time));
+  } else {
+    hud.set('phase', prep ? (online?.ready ? 'Vorbereitung · bereit' : 'Vorbereitung') : online ? (game.limit ? 'Kampf · Restzeit' : 'Kampf') : (game.limit ? 'Test-Kampf · Restzeit' : 'Test-Kampf'));
+    hud.set('timer', fmtTime(prep || !game.limit ? game.time : Math.max(0, game.limit - game.time)));
+  }
   hud.set('coinsLabel', prep ? 'Start-Coins' : 'Münzen');
   hud.set('coins', String(prep ? game.startCoins : cst.coins));
-  hud.set('hpOwn', pieces.totalHp('me').toLocaleString('de-DE'));
-  hud.set('hpEnemy', pieces.totalHp('enemy').toLocaleString('de-DE'));
+  hud.set('hpOwn', pieces.totalHp('us').toLocaleString('de-DE'));
+  hud.set('hpEnemy', td ? String(td.siege ? td.remaining() : td.st.lives) : pieces.totalHp('enemy').toLocaleString('de-DE'));
 
   if (prep) {
     hud.set('inv', '');
-    hud.hotbar(PIECES.map(p => ({ key: p.label, name: p.name, sub: p.unique && pieces.list.some(q => q.owner === 'me' && q.def === p) ? 'steht' : p.price ? `${p.price}` : 'gratis', disabled: p.price > game.startCoins || (!!p.unique && pieces.list.some(q => q.owner === 'me' && q.def === p)) })), builder.state.index);
+    hud.hotbar(PIECES.map(p => ({ key: p.label, name: p.name, sub: p.unique && pieces.list.some(q => ours(q) && q.def === p) ? 'steht' : p.price ? `${p.price}` : 'gratis', disabled: p.price > game.startCoins || (!!p.unique && pieces.list.some(q => ours(q) && q.def === p)) })), builder.state.index);
     const def = builder.def, s = builder.state;
     hud.set('target', s.place ? (s.valid ? `${def.name} · ${def.price} Coins · ${def.hp ?? def.price} HP · ${s.curRot ?? s.rot}°` : s.reason) : (s.reason || ''));
-    hud.set('hint', game.help ? `Linksklick platzieren · R drehen · X abreißen · Boden an Wand zielen = 1. Etage · 1 = Kern (Pflicht, im gelb markierten Bereich) · 2 = Shop · ${online ? 'Enter: bereit (Kampf startet, wenn beide bereit sind)' : 'Enter: Kampf starten'}` : 'H · Hilfe');
+    hud.set('hint', game.help ? `Linksklick platzieren · R drehen · X abreißen · Boden an Wand zielen = 1. Etage · ${td && !td.siege ? '' : '1 = Kern (Pflicht, im gelb markierten Bereich) · '}2 = Shop · ${online ? 'Enter: bereit (es geht los, wenn alle bereit sind)' : 'Enter: starten'}` : 'H · Hilfe');
   } else {
     hud.hotbar(inv.slots.slice(0, inv.hotbar).map((s, i) => ({ key: String(i + 1), name: s ? ITEMS[s.type].name : 'leer', sub: s ? (ITEMS[s.type].max > 1 ? `${s.count}` : ' ') : ' ', icon: s ? icons[s.type] : null, disabled: !s })), inv.sel);
     const held = inv.held, pd = placeDef();
@@ -736,7 +794,7 @@ function updateHud() {
       hud.set('target', s.place ? (s.valid ? `${pd.name} bauen · ${s.curRot ?? s.rot}°${mechPreview ? ' · ' + mechPreview.text : ''}` : s.reason) : (s.reason || ''));
       hud.set('inv', pd.name);
     } else hud.set('inv', held === 'crossbow' ? `Armbrust · ${inv.count('bolt')} Bolzen` : held ? ITEMS[held].name : '');
-    hud.set('hint', game.help ? `1-5 Hotbar · E Inventar + Herstellen · Q wegwerfen · Linksklick halten = abbauen / weiter werfen · F = Maschine, Kiste, Shop · F halten = bedienen, ernten · Rechtsklick = Item in Maschine, Ballon beladen, Fernrohr · X einpacken · T Ziel · V Foto${online ? '' : ' · G Test-Geld'}` : 'H · Hilfe');
+    hud.set('hint', game.help ? `1-5 Hotbar · E Inventar + Herstellen · Q wegwerfen · Linksklick halten = abbauen / weiter werfen · F = Maschine, Kiste, Shop · F halten = bedienen, ernten · Rechtsklick = Item in Maschine, Ballon beladen, Fernrohr · X einpacken · T Ziel · V Foto${td ? ' · Enter in der Pause: nächste Runde' : ''}${online ? '' : ' · G Test-Geld'}` : 'H · Hilfe');
   }
   hud.el('charge').style.width = `${Math.round((cst.charging ? cst.charge : cst.mining ? cst.mineProgress : 0) * 100)}%`;
 }
@@ -782,7 +840,7 @@ function operatedCatapult() {
   let best = null, bd = Infinity;
   const pp = player.state.pos;
   for (const p of pieces.list) {
-    if (p.owner !== 'me' || !(p.def.kind === 'weapon' || (p.def.operateDist && machines.state(p).speed === 0))) continue;
+    if (!ours(p) || !(p.def.kind === 'weapon' || (p.def.operateDist && machines.state(p).speed === 0))) continue;
     const c = p.box.getCenter(new THREE.Vector3()), d = Math.hypot(c.x - pp.x, c.z - pp.z);
     if (d < p.def.operateDist && d < bd) { bd = d; best = p; }
   }
@@ -802,14 +860,14 @@ function simulate(dt, t) {
         game.time = 0;
         if (!online) startBattle(true); else online.beginBattle();   // online entscheidet der Host
       }
-    } else {
+    } else if (!td) {
       game.time += dt;
       if (!online && game.limit && game.time >= game.limit) endGame(pieces.totalHp('me') > pieces.totalHp('enemy') ? true : pieces.totalHp('me') < pieces.totalHp('enemy') ? false : null, 'time', { me: pieces.totalHp('me'), them: pieces.totalHp('enemy') });
     }
 
     const colliders = world.colliders.concat(...pieces.list.map(p => p.colliders));
     const climbables = pieces.list.filter(p => p.def.climb).map(p => p.box);
-    player.update(dt, colliders, MAP.barrierZ, climbables);
+    player.update(dt, colliders, MAP.fullField ? -1e9 : MAP.barrierZ, climbables);
     playerSounds(dt);
 
     if (!battle) {
@@ -822,7 +880,10 @@ function simulate(dt, t) {
 
       const operating = operatedCatapult();
       if (game.fTap) game.fTap.held += dt;
-      machines.update(dt, t, operating);
+      if (operating && allyPiece(operating)) online.operate(operating);
+      // TD: Maschinen arbeiten nur während einer Runde, der Shop ist dann zu
+      if (!td || td.state === 'wave') machines.update(dt, t, [...(operating?.owner === 'me' ? [operating] : []), ...(online ? online.operated() : [])]);
+      if (td && td.state === 'wave' && game.ui === 'shop') { closeUI(true); hud.toast('Die Runde läuft - der Shop ist zu'); }
       drops.update(dt, t, player.state, game.ui === 'inv' || game.ui === 'chest' || game.ui === 'balloon' ? null : inv, (type, n) => { audio.pickup(); hud.floatText(player.state.pos.clone().setY(player.state.pos.y + 1.2), `+${n} ${ITEMS[type].name}`, '#e8f0e0'); });
       const { mineInfo, aim } = combat.update(dt, camera, game.mouseDown && !pd && !game.ui, player.state.pos.z);
       balloons.update(dt);
@@ -855,14 +916,16 @@ function simulate(dt, t) {
           hud.set('target', txt);
         }
       }
-      if (!online && !pieces.core('enemy')) game.over = true;
+      if (!online && game.mode === 'practice' && !pieces.core('enemy')) game.over = true;
       // Pflanz-Markierung, Fernrohr-Zoom
       const sp = inv.held === 'sugarcane' && !game.ui ? plantSpot() : null;
       cane.showMarker(sp?.x, sp?.z, sp && !sp.reason);
       if (game.ui === 'machine') { shopT -= dt; if (shopT <= 0) { shopT = 0.5; renderMachine(); } }
-      if (game.ui === 'shop' || game.ui === 'chest' || game.ui === 'balloon') { shopT -= dt; if (shopT <= 0) { shopT = 0.5; if (game.ui === 'shop') renderShop(); else { const sig = JSON.stringify(chestSlots); if (sig !== chestSig) { chestSig = sig; invUI.render(); } } } }
+      if (game.ui === 'shop' || game.ui === 'chest' || game.ui === 'balloon') { shopT -= dt; if (shopT <= 0) { shopT = 0.5; if (game.ui === 'shop') renderShop(); else { const sig = JSON.stringify(chestSlots); if (sig !== chestSig) { chestSig = sig; invUI.render(); if (game.ui === 'chest' && game.chestPiece && allyPiece(game.chestPiece)) online.chestChanged(game.chestPiece, chestSlots); } } } }
     }
     cane.update(dt);
+    td?.update(dt, camera);
+    tutorial?.update(dt);
     // Fernrohr: Rechtsklick halten zoomt
     const zoom = game.zoom && inv.held === 'telescope' && !game.ui && game.phase === 'battle';
     const fov = zoom ? 14 : BASE_FOV;

@@ -1,6 +1,7 @@
 import * as THREE from './three.js';
 import { ITEMS, INVENTORY } from './data.js';
 import { restHeight } from './items.js';
+import { newId } from './ids.js';
 
 // Items, die auf dem Boden liegen: fallen, bleiben liegen, werden aufgesammelt.
 // Landen sie auf einem Laufband oder einer Maschine, die das Item annimmt, wandern sie dort hinein.
@@ -9,12 +10,26 @@ export function createDrops(world, pieces, renderer) {
   const MAX = 500;
   let nextId = 1;
   let accept = () => false;           // wird von den Maschinen gesetzt
+  // Online im Team geteilt: spawn = neu, count = Anzahl geändert (0 = weg)
+  const hooks = { spawn: null, count: null };
+  let seq = 0;
+  const setCount = (d, n) => { d.count = n; hooks.count?.(d); };
   const _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 
-  function spawn(type, count, pos, vel = null, noPick = 0.6) {
-    if (count <= 0) return;
-    list.push({ id: nextId++, type, count, pos: pos.clone(), vel: vel ? vel.clone() : new THREE.Vector3((Math.random() - 0.5) * 1.5, 2, (Math.random() - 0.5) * 1.5), rest: false, noPick, retry: 0, on: null, age: 0 });
-    if (list.length > MAX) list.shift();
+  function spawn(type, count, pos, vel = null, noPick = 0.6, id = null) {
+    if (count <= 0) return null;
+    const d = { id: id || newId('d', nextId++), seed: seq++, type, count, pos: pos.clone(), vel: vel ? vel.clone() : new THREE.Vector3((Math.random() - 0.5) * 1.5, 2, (Math.random() - 0.5) * 1.5), rest: false, noPick, retry: 0, on: null, age: 0 };
+    list.push(d);
+    if (!id) hooks.spawn?.(d);
+    if (list.length > MAX) setCount(list.shift(), 0);
+    return d;
+  }
+  const byId = id => list.find(d => d.id === id);
+  // Von außen (Mitspieler): Anzahl setzen, 0 = entfernen
+  function setRemote(id, n) {
+    const i = list.findIndex(d => d.id === id);
+    if (i < 0) return;
+    if (n <= 0) list.splice(i, 1); else list[i].count = n;
   }
 
   // Wie hoch ist der Untergrund an dieser Stelle (Boden oder Oberseite eines Teils)?
@@ -40,7 +55,7 @@ export function createDrops(world, pieces, renderer) {
       if (inv && d.noPick <= 0 && dist < INVENTORY.magnetDist && inv.room(d.type) > 0) {
         if (dist < INVENTORY.pickupDist) {
           const left = inv.add(d.type, d.count);
-          if (left < d.count) { onPickup(d.type, d.count - left); d.count = left; }
+          if (left < d.count) { onPickup(d.type, d.count - left); setCount(d, left); }
           if (d.count <= 0) { list.splice(i, 1); continue; }
         } else {
           const k = Math.min(1, dt * 6 / dist);
@@ -63,7 +78,7 @@ export function createDrops(world, pieces, renderer) {
         if (d.retry <= 0) {
           d.retry = 0.25;
           if (!pieces.list.includes(d.on)) { d.rest = false; d.on = null; }
-          else if (accept(d.on, d.type)) { d.count--; if (d.count <= 0) { list.splice(i, 1); continue; } }
+          else if (accept(d.on, d.type)) { setCount(d, d.count - 1); if (d.count <= 0) { list.splice(i, 1); continue; } }
         }
       }
     }
@@ -73,7 +88,7 @@ export function createDrops(world, pieces, renderer) {
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j];
         if (!b.rest || b.on || b.type !== a.type || a.count + b.count > ITEMS[a.type].max * 2) continue;
-        if (Math.abs(a.pos.x - b.pos.x) < 0.45 && Math.abs(a.pos.z - b.pos.z) < 0.45 && Math.abs(a.pos.y - b.pos.y) < 0.3) { a.count += b.count; list.splice(j, 1); j--; }
+        if (Math.abs(a.pos.x - b.pos.x) < 0.45 && Math.abs(a.pos.z - b.pos.z) < 0.45 && Math.abs(a.pos.y - b.pos.y) < 0.3) { setCount(a, a.count + b.count); setCount(b, 0); list.splice(j, 1); j--; }
       }
     }
   }
@@ -81,8 +96,8 @@ export function createDrops(world, pieces, renderer) {
   // Zum Zeichnen: liegende Items drehen sich leicht und schweben ein bisschen
   function draw(t) {
     for (const d of list) {
-      _q.setFromAxisAngle(_up, t * 0.8 + d.id);
-      _p.copy(d.pos); if (d.rest) _p.y += Math.sin(t * 2 + d.id) * 0.03 + 0.03;
+      _q.setFromAxisAngle(_up, t * 0.8 + d.seed);
+      _p.copy(d.pos); if (d.rest) _p.y += Math.sin(t * 2 + d.seed) * 0.03 + 0.03;
       renderer.push(d.type, _p, _q, 1);
       if (d.count > 1) { _p.x += 0.12; _p.z += 0.08; renderer.push(d.type, _p, _q, 0.9); }
       if (d.count > 4) { _p.x -= 0.22; _p.z += 0.04; renderer.push(d.type, _p, _q, 0.85); }
@@ -92,5 +107,5 @@ export function createDrops(world, pieces, renderer) {
   // Wie viele Items einer Sorte liegen in der Nähe (damit Maschinen nicht endlos stapeln)
   const near = (type, pos, r) => list.reduce((s, d) => s + (d.type === type && d.pos.distanceTo(pos) < r ? d.count : 0), 0);
 
-  return { list, spawn, update, draw, near, setAccept(fn) { accept = fn; } };
+  return { list, hooks, spawn, byId, setRemote, update, draw, near, setAccept(fn) { accept = fn; }, clear() { list.length = 0; } };
 }

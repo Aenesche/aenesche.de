@@ -69,6 +69,21 @@ export const MATCH_OPTIONS = {
   coins:  { label: 'Start-Coins',  def: 3000, opts: [[2000, '2000'], [3000, '3000'], [5000, '5000']] },
   start:  { label: 'Startmaterial', def: 'little', opts: [['none', 'Nichts'], ['little', 'Wenig'], ['medium', 'Mittel'], ['lots', 'Viel']] },
   map:    { label: 'Karte', def: 'meadow', opts: [['meadow', 'Wiesental'], ['delta', 'Herbstdelta']] },
+  diff:   { label: 'Schwierigkeit', def: 'normal', opts: [['easy', 'Leicht'], ['normal', 'Normal'], ['hard', 'Schwer']] },
+  rounds: { label: 'Runden', def: 15, opts: [[10, '10'], [15, '15'], [25, '25']] },
+};
+
+// Spielmodi. vs = zwei Teams gegeneinander (Mittelmauer), coop = alle in einem Team gegen Wellen (Tower-Defense).
+// options: welche Einstellungen der Host wählen kann. local = nur offline (Übung).
+export const MODES = {
+  duel:     { id: 'duel',     name: '1v1',           vs: true,  min: 2, max: 2, perTeam: 1, options: ['map', 'prep', 'battle', 'coins', 'start'] },
+  teams:    { id: 'teams',    name: '2v2',           vs: true,  min: 2, max: 4, perTeam: 2, options: ['map', 'prep', 'battle', 'coins', 'start'] },
+  td_path:  { id: 'td_path',  name: 'TD Klassisch',  coop: true, min: 1, max: 4, options: ['map', 'diff', 'rounds', 'coins', 'start'],
+    info: 'Gegner laufen einen festen Weg entlang. Jeder, der durchkommt, kostet Leben.' },
+  td_siege: { id: 'td_siege', name: 'TD Belagerung', coop: true, min: 1, max: 4, options: ['map', 'diff', 'rounds', 'coins', 'start'],
+    info: 'Eure Basis steht in der Mitte, Gegner kommen von allen Seiten und greifen alles an, was im Weg steht.' },
+  practice: { id: 'practice', name: 'Übung',         vs: true,  local: true, min: 1, max: 1, options: ['map', 'prep', 'battle', 'coins', 'start'],
+    info: 'Allein gegen eine Dummy-Basis, zum Ausprobieren.' },
 };
 // Startmaterial: kommt zu Beginn der Kampfphase ins Inventar (Rest fällt vor die Füße), dazu Münzen
 export const START_KITS = {
@@ -396,3 +411,42 @@ THROW.applepie = { name: 'Apfelkuchen', minSpeed: 8, maxSpeed: 16, chargeTime: 1
 
 // Test-Taste G: Münzen + Material (fällt vor die Füße) zum schnellen Ausprobieren (nur Prototyp)
 export const CHEAT = { coins: 800, items: { wood: 64, stone: 64, iron: 32 } };
+
+// ---------- Tower-Defense ----------
+// Gegner: hp/Tempo/Schaden je Sekunde an Bauten (Belagerung), Münzen pro Abschuss, Leben-Abzug (Klassisch), Größe
+export const TD = {
+  mobs: {
+    grunt:  { name: 'Läufer',  hp: 20,  speed: 2.2, dps: 6,  coins: 4,  lives: 1,  size: 1,    color: 0x6f9a3a },
+    runner: { name: 'Flitzer', hp: 12,  speed: 3.6, dps: 4,  coins: 4,  lives: 1,  size: 0.8,  color: 0xd1b13c },
+    brute:  { name: 'Brocken', hp: 90,  speed: 1.4, dps: 20, coins: 14, lives: 3,  size: 1.45, color: 0x6d4f8a },
+    boss:   { name: 'Koloss',  hp: 500, speed: 1.0, dps: 50, coins: 80, lives: 10, size: 2.3,  color: 0x8a2f2a },
+  },
+  hpGrowth: 0.18,                   // pro Runde +18 % HP
+  diff: { easy: { hp: 0.75, n: 0.8, lives: 30 }, normal: { hp: 1, n: 1, lives: 20 }, hard: { hp: 1.35, n: 1.25, lives: 12 } },
+  prep: 180, firstBreak: 45, breakTime: 25, spawnGap: 0.9,
+  roundBonus: r => 60 + r * 15,
+  // Weg im Modus Klassisch (eigene Sicht: Gegner kommen von z < 0 und laufen hinten bei z > 0 raus)
+  paths: {
+    meadow: [[-6, -53], [-6, -36], [16, -30], [16, -12], [-12, -8], [-12, 6], [18, 12], [18, 26], [-14, 30], [-16, 40], [-4, 46], [-4, 53]],
+    delta: [[4, -53], [4, -38], [-14, -30], [-14, -14], [14, -10], [14, 4], [-12, 10], [-12, 22], [16, 26], [16, 34], [0, 38], [0, 53]],
+  },
+  pathWidth: 2.6,
+  // Belagerung: Basis in der Mitte, Gegner von allen Rändern
+  siege: {
+    meadow: { coreZone: { x0: -12, x1: 12, z0: -10, z1: 10 }, spawn: { x: 0, z: 14 } },
+    delta:  { coreZone: { x0: -17, x1: 3, z0: 2, z1: 20 }, spawn: { x: -8, z: 24 } },
+  },
+};
+// Welle einer Runde: Liste von Gegner-Arten (gemischt)
+export function tdWave(r, diff = 'normal') {
+  const d = TD.diff[diff] || TD.diff.normal, n = k => Math.max(0, Math.round(k * d.n));
+  const list = [];
+  for (let i = 0; i < n(4 + 2 * r); i++) list.push('grunt');
+  for (let i = 0; i < n(Math.max(0, r - 2) * 1.5); i++) list.push('runner');
+  for (let i = 0; i < n(Math.max(0, Math.floor((r - 3) / 2))); i++) list.push('brute');
+  if (r % 5 === 0) for (let i = 0; i < Math.max(1, Math.round(r / 10)); i++) list.push('boss');
+  // mischen, Bosse ans Ende
+  for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+  return list.sort((a, b) => (a === 'boss') - (b === 'boss'));
+}
+export const tdMobHp = (kind, r, diff = 'normal') => Math.round(TD.mobs[kind].hp * (1 + TD.hpGrowth * (r - 1)) * (TD.diff[diff] || TD.diff.normal).hp);

@@ -1,4 +1,5 @@
 import * as THREE from './three.js';
+import { newId } from './ids.js';
 import { mergeGeometries } from './three.js';
 import { CANE, MAP, riverDist, otherSide } from './data.js';
 
@@ -98,13 +99,13 @@ export function createCane(scene, world) {
   // Pflanzen: nur auf der eigenen Hälfte am Flussufer, mit Abstand zu anderen Büscheln
   function plantReason(x, z, blocked) {
     const rd = riverDist(x, z) - MAP.riverWidth / 2;
-    if (z <= MAP.barrierZ || rd < CANE.bank[0] || rd > CANE.bank[1] || Math.abs(x) > MAP.width / 2 - 2) return 'Zuckerrohr wächst nur direkt am Flussufer';
+    if ((z <= MAP.barrierZ && !MAP.fullField) || rd < CANE.bank[0] || rd > CANE.bank[1] || Math.abs(x) > MAP.width / 2 - 2) return 'Zuckerrohr wächst nur direkt am Flussufer';
     if (patches.some(p => Math.hypot(p.x - x, p.z - z) < CANE.minGap)) return 'Zu nah am nächsten Zuckerrohr';
     if (blocked(x, z)) return 'Hier steht etwas im Weg';
     return '';
   }
   function plant(x, z, id = null) {
-    const p = addPatch(x, z, 0, id || 'm' + nextId++);
+    const p = addPatch(x, z, 0, id || newId('c', nextId++));
     if (!id) hooks.plant?.(p);
     return p;
   }

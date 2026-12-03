@@ -1,4 +1,5 @@
 import * as THREE from './three.js';
+import { newId } from './ids.js';
 import { mergeGeometries } from './three.js';
 import { RoundedBoxGeometry } from './three.js';
 import { MATERIALS, pieceHp } from './data.js';
@@ -239,7 +240,7 @@ export function createPieces(scene) {
     p.colliders = def.shape === 'stairs' ? stepBoxes(def, x, y, z, rotDeg) : def.climb ? [] : [p];
     p.baseColors = meshes.map(m => m.material.color.clone());
     for (const m of meshes) m.userData.piece = p;
-    p.nid = nid || `${owner === 'me' ? 'm' : 'e'}${nextNid++}`;
+    p.nid = nid || newId(owner === 'enemy' ? 'e' : 'n', nextNid++);
     byNid.set(p.nid, p);
     list.push(p); api.version++;
     hooks.add?.(p);
@@ -287,8 +288,10 @@ export function createPieces(scene) {
     }
   }
 
-  const totalHp = owner => list.reduce((s, p) => s + (p.owner === owner && !p.def.machine && !p.def.scoreless ? p.hp : 0), 0);
-  const core = owner => list.find(p => p.owner === owner && p.def.id === 'core');
+  // side: 'us' = eigenes Team (me + ally), sonst genau dieser Besitzer
+  const is = (p, side) => (side === 'us' ? p.owner !== 'enemy' : p.owner === side);
+  const totalHp = side => list.reduce((s, p) => s + (is(p, side) && !p.def.machine && !p.def.scoreless ? p.hp : 0), 0);
+  const core = side => list.find(p => is(p, side) && p.def.id === 'core');
 
   // HP direkt setzen (gespiegelte Teile des Gegners)
   function setHp(p, hp) {
@@ -305,6 +308,6 @@ export function createPieces(scene) {
     return p.hp - before;
   }
 
-  const api = { list, add, remove, damage, setHp, heal, update, totalHp, core, hooks, byNid: id => byNid.get(id), version: 0 };
+  const api = { list, add, remove, damage, setHp, heal, update, totalHp, core, hooks, byNid: id => byNid.get(id), clear() { for (const p of [...list]) remove(p); }, version: 0 };
   return api;
 }

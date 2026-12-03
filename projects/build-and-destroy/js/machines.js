@@ -168,7 +168,7 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
     drops.spawn(type, 1, at, _f.clone().multiplyScalar(1.2).setY(0.6), 0.3);
     return true;
   }
-  drops.setAccept((q, type) => (accepts(q, type) ? (insert(q, type), true) : false));
+  drops.setAccept((q, type) => (q.owner === 'me' && accepts(q, type) ? (insert(q, type), true) : false));
 
   // ---------- Waffen ----------
   // Abschuss-Geschwindigkeit zum Ziel: Bogen mit festem Winkel oder flach mit fester Geschwindigkeit
@@ -202,8 +202,9 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
     const c = center(p, new THREE.Vector3()), [r0, r1] = p.def.range, start = launchPoint(p);
     if (combat.inSmoke(c)) return null;                 // im Rauch sieht die Maschine nichts
     let best = null, bestScore = -Infinity;
-    for (const q of pieces.list) {
-      if (q.owner !== 'enemy') continue;
+    const list = api.targets ? api.targets() : pieces.list;     // TD: Gegner-Figuren statt Bauteile
+    for (const q of list) {
+      if (q.owner !== 'enemy' && !q.mob) continue;
       const qc = q.box.getCenter(new THREE.Vector3()), d = Math.hypot(qc.x - c.x, qc.z - c.z);
       if (d < r0 || d > r1) continue;
       if (combat.inSmoke(qc)) continue;                  // Ziel im Rauch: unsichtbar
@@ -220,6 +221,12 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
     if (!kind) return false;
     const ammo = d.ammo[kind];
     const start = launchPoint(p), tc = target.box.getCenter(new THREE.Vector3());
+    // Laufende Ziele: dorthin zielen, wo sie bei der Landung ungefähr sind
+    if (target.vel) for (let k = 0; k < 2; k++) {
+      const v0 = aimVelocity(d, start, tc, false); if (!v0) break;
+      const hv = Math.hypot(v0.x, v0.z) || 1, tf = Math.hypot(tc.x - start.x, tc.z - start.z) / hv;
+      tc.copy(target.box.getCenter(new THREE.Vector3())).addScaledVector(target.vel, tf);
+    }
     const vel = aimVelocity(d, start, tc);
     if (!vel) return false;
     m.ammo[kind] -= ammo.use;
@@ -233,7 +240,9 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
   const ARM = { catapult: [0, -1.75], trebuchet: [0.85, -1.9] };
 
   // ---------- Pro Bild ----------
-  function update(dt, t, operating) {
+  // operating = Liste der Maschinen, die gerade jemand von Hand bedient (ich oder Mitspieler)
+  function update(dt, t, operatingList) {
+    const ops = operatingList || [];
     solveT -= dt;
     if (solveT <= 0 || graphVersion !== pieces.version) { solveT = 0.25; solve(); }
     for (const p of mine()) {
@@ -271,7 +280,7 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
         case 'sieve': {
           // Mit Kraft automatisch, sonst solange ein Spieler F hält
           if (m.out && output(p, m.out)) m.out = null;
-          const rate = sp > 0 ? sp : operating === p ? 1 : 0;
+          const rate = sp > 0 ? sp : ops.includes(p) ? 1 : 0;
           const working = rate > 0 && !m.out;
           if (working) {
             m.t += dt * rate;
@@ -293,7 +302,7 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
           const r = m.cur || d.recipes[0];
           const ready = !!m.cur;
           // Ohne Kraft: manche (Ofen) gehen auch langsam von Hand, solange jemand F hält
-          const rate = sp > 0 ? sp : d.manualRate && operating === p ? d.manualRate : 0;
+          const rate = sp > 0 ? sp : d.manualRate && ops.includes(p) ? d.manualRate : 0;
           const working = rate > 0 && !m.out && ready;
           if (working) {
             m.t += dt * rate;
@@ -328,9 +337,9 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
           break;
         }
         case 'weapon': {
-          const rate = sp > 0 ? sp : operating === p ? 1 : 0;
+          const rate = sp > 0 ? sp : ops.includes(p) ? 1 : 0;
           m.retarget -= dt;
-          if (m.retarget <= 0 || (m.target && !pieces.list.includes(m.target))) { m.target = findTarget(p, m.mode); m.retarget = 0.5; }
+          if (m.retarget <= 0 || (m.target && (m.target.mob ? m.target.dead : !pieces.list.includes(m.target)))) { m.target = findTarget(p, m.mode); m.retarget = 0.5; }
           const groupYaw = p.rot * Math.PI / 180;
           let aligned = false;
           if (m.target) {
@@ -348,13 +357,17 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
         }
       }
     }
-    // Maschinen des Gegners (online) nur fürs Auge bewegen
+    // Maschinen anderer (online) nur fürs Auge bewegen: Gegner pauschal, Mitspieler mit dem gemeldeten Tempo
     for (const p of pieces.list) {
-      if (p.owner !== 'enemy' || !p.def.machine) continue;
-      const ud = p.group.userData, m = state(p);
-      if (ud.rotor) ud.rotor.rotation.z += dt * 1.8;
-      if (ud.wheel) ud.wheel.rotation.x -= dt * 1.2;
-      if (ud.spin) ud.spin.rotation.z += dt * 6;
+      if (p.owner === 'me' || !p.def.machine) continue;
+      const ud = p.group.userData, m = state(p), ally = p.owner === 'ally';
+      const sp = ally ? m.speed : 0.6;
+      if (ally && p.def.kind === 'belt') for (const it of m.items) it.t = Math.min(1, it.t + p.def.speed * dt);
+      if (ud.rotor) ud.rotor.rotation.z += dt * 1.8 * sp;
+      if (ud.wheel) ud.wheel.rotation.x -= dt * 1.2 * sp;
+      if (ud.spin) ud.spin.rotation.z += dt * 6 * sp;
+      if (ally && ud.drill && sp > 0) ud.drill.rotation.y += dt * 14 * sp;
+      if (ally && ud.saw && sp > 0) ud.saw.rotation.x -= dt * 12 * sp;
       if (p.def.kind === 'weapon') { if (m.yaw != null) ud.turret.rotation.y = m.yaw; weaponAnim(p, m, dt); }
     }
   }
@@ -378,7 +391,7 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
   // Bandgegenstände an den Item-Renderer geben
   function draw() {
     for (const p of pieces.list) {
-      if (p.owner !== 'me' || p.def.kind !== 'belt') continue;
+      if (p.owner === 'enemy' || p.def.kind !== 'belt') continue;
       const m = state(p);
       center(p, _c); fwd(p, _f);
       const len = p.def.size[2], h0 = p.def.inH, h1 = p.def.outH;
@@ -495,5 +508,35 @@ export function createMachines(scene, world, pieces, combat, audio, drops, rende
     return out;
   }
 
-  return { update, draw, interact, toggleMode, status, state, contents, networkOf, preview, remoteFire, slotsOf, putIn, takeOut, setRatio, setMode, ratioIndex, ratioOf };
+  // ---------- Online im Team: Zustand für Mitspieler (Anzeige + Fenster) ----------
+  const r2 = v => Math.round(v * 100) / 100;
+  function snap(p) {
+    const m = state(p), n = m.net;
+    const o = { sp: r2(m.speed), t: r2(m.t) };
+    if (m.items.length) o.i = m.items.map(it => [it.type, r2(it.t)]);
+    if (Object.keys(m.in).length) o.in = m.in;
+    if (Object.keys(m.ammo).length) o.a = m.ammo;
+    if (m.out) o.o = m.out;
+    if (m.slots) o.s = m.slots;
+    if (p.def.kind === 'weapon') { o.md = m.mode; if (m.yaw != null) o.y = r2(m.yaw); }
+    if (p.def.kind === 'gearbox') o.r = m.ratioI;
+    if (n) o.n = [n.capacity, r2(n.demand), n.overloaded ? 1 : 0];
+    return o;
+  }
+  function applySnap(p, o, keepSlots = false) {
+    const m = state(p);
+    m.speed = o.sp || 0; m.t = o.t || 0;
+    m.items = (o.i || []).map(([type, t]) => ({ type, t }));
+    m.in = { ...(o.in || {}) }; m.ammo = { ...(o.a || {}) }; m.out = o.o || null;
+    if (o.s && m.slots && !keepSlots) o.s.forEach((sl, i) => { m.slots[i] = sl ? { ...sl } : null; });
+    if (o.md) m.mode = o.md;
+    if (o.y != null) m.yaw = o.y;
+    if (o.r != null) m.ratioI = o.r;
+    m.net = o.n ? { capacity: o.n[0], demand: o.n[1], overloaded: !!o.n[2] } : null;
+  }
+  // Mitspieler wird Team-Leiter: verwaltete Felder neu aufbauen lassen
+  function adopt(p) { const m = state(p); m.net = null; m.target = null; m.from = null; graphVersion = -1; }
+
+  const api = { targets: null, snap, applySnap, adopt, update, draw, interact, toggleMode, status, state, contents, networkOf, preview, remoteFire, slotsOf, putIn, takeOut, setRatio, setMode, ratioIndex, ratioOf };
+  return api;
 }

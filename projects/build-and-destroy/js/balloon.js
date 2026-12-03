@@ -1,4 +1,5 @@
 import * as THREE from './three.js';
+import { newId } from './ids.js';
 import { mergeGeometries } from './three.js';
 import { BALLOON, MAP, KITE } from './data.js';
 
@@ -73,7 +74,8 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
   const CENTER_Y = 3.4, RADIUS = 1.5;
   const total = items => items.reduce((s, it) => s + it.count, 0);
   // Items nur auf der eigenen Hälfte liegen lassen (online liegt die andere beim Gegner)
-  const dropOk = z => !isOnline() || z > 0;
+  // Online: auf unserer Hälfte legt nur einer die Items hin (eigene Ballons der Besitzer, gegnerische der Team-Leiter), geteilt wird per Netz
+  const dropOk = (z, owner) => !isOnline() || ((z > 0 || MAP.fullField) && (owner === 'me' || (owner === 'enemy' && combat.net.lead)));
 
   function make(owner, id, pos, dir, dist, auto, items, kind = 'balloon') {
     const kite = kind === 'kite';
@@ -92,7 +94,7 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
     const items = load.slots.filter(Boolean).map(s => ({ type: s.type, count: s.count }));
     const dir = new THREE.Vector2(-Math.sin(yaw), -Math.cos(yaw));
     const pos = new THREE.Vector3(from.x + dir.x * 1.6, world.ground(from.x + dir.x * 1.6, from.z + dir.y * 1.6), from.z + dir.y * 1.6);
-    const b = make('me', 'm' + nextId++, pos, dir, load.dist, load.auto, items);
+    const b = make('me', newId('b', nextId++), pos, dir, load.dist, load.auto, items);
     audio.whoosh?.(pos);
     hooks.launch?.(b);
     return b;
@@ -101,12 +103,12 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
   function launchKite(from, yaw) {
     const dir = new THREE.Vector2(-Math.sin(yaw), -Math.cos(yaw));
     const pos = new THREE.Vector3(from.x + dir.x * 1.5, from.y + 1.6, from.z + dir.y * 1.5);
-    const b = make('me', 'm' + nextId++, pos, dir, KITE.maxDist, false, [], 'kite');
+    const b = make('me', newId('b', nextId++), pos, dir, KITE.maxDist, false, [], 'kite');
     hooks.launch?.(b);
     return b;
   }
   // Ballon/Drache des Gegners (Werte schon gespiegelt)
-  function spawnRemote(id, pos, dir, dist, auto, items, kind = 'balloon') { if (!list.some(b => b.id === id)) make('enemy', id, pos, dir, dist, auto, items, kind); }
+  function spawnRemote(id, pos, dir, dist, auto, items, kind = 'balloon', owner = 'enemy') { if (!list.some(b => b.id === id)) make(owner, id, pos, dir, dist, auto, items, kind); }
   const byId = id => list.find(b => b.id === id);
 
   function remove(b) { scene.remove(b.mesh); list.splice(list.indexOf(b), 1); }
@@ -123,7 +125,7 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
         const off = new THREE.Vector3(Math.cos(k * 2.4) * 0.3 * Math.sqrt(k), 0, Math.sin(k * 2.4) * 0.3 * Math.sqrt(k));
         const p = base.clone().add(off), v = new THREE.Vector3((Math.random() - 0.5) * 1.5, -1 - Math.random(), (Math.random() - 0.5) * 1.5);
         if (dmg != null) combat.spawn(it.type, p, v, dmg, null, null, from, false);
-        else if (dropOk(p.z)) drops.spawn(it.type, 1, p, v);
+        else if (dropOk(p.z, b.owner)) drops.spawn(it.type, 1, p, v);
       }
     }
     b.items = [];
@@ -133,7 +135,7 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
   function doPop(b, at = null) {
     if (at) b.pos.copy(at);
     const c = b.pos.clone(); c.y += CENTER_Y;
-    for (const it of b.items) if (dropOk(c.z)) drops.spawn(it.type, it.count, c, new THREE.Vector3((Math.random() - 0.5) * 3, 1, (Math.random() - 0.5) * 3));
+    for (const it of b.items) if (dropOk(c.z, b.owner)) drops.spawn(it.type, it.count, c, new THREE.Vector3((Math.random() - 0.5) * 3, 1, (Math.random() - 0.5) * 3));
     combat.burst?.(c, 0xe9dcc0, 30, 6, 1.4);
     audio.splat?.(c);
     hud.floatText(c, b.kind === 'kite' ? 'Drache abgeschossen' : 'Ballon abgeschossen', '#ffd08a');
@@ -142,8 +144,9 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
 
   // Treffer durch ein Geschoss (Strecke a -> b). Nur Würfe von Hand (keine Maschinen) treffen.
   const _c = new THREE.Vector3(), _ab = new THREE.Vector3(), _ac = new THREE.Vector3();
-  function hitTest(a, bpt) {
+  function hitTest(a, bpt, from = 'me') {
     for (const b of list) {
+      if ((from === 'enemy') === (b.owner === 'enemy')) continue;     // eigene und Team-Ballons nicht treffen
       _c.copy(b.pos); if (b.kind !== 'kite') _c.y += CENTER_Y;
       _ab.subVectors(bpt, a); _ac.subVectors(_c, a);
       const l2 = _ab.lengthSq(), t = l2 > 0 ? Math.max(0, Math.min(1, _ac.dot(_ab) / l2)) : 0;
@@ -168,7 +171,7 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
           b.pos.y = Math.min(floor + KITE.height, b.pos.y + dt * 8);
           const step = KITE.speed * Math.min(1, b.age / 1.5) * dt;
           b.pos.x += b.dir.x * step; b.pos.z += b.dir.y * step; b.travelled += step;
-          const there = b.owner === 'me' ? b.pos.z <= KITE.photoZ : b.pos.z >= -KITE.photoZ;
+          const there = b.owner !== 'enemy' ? b.pos.z <= KITE.photoZ : b.pos.z >= -KITE.photoZ;
           const out = Math.abs(b.pos.x) > MAP.width / 2 - 1 || Math.abs(b.pos.z) > MAP.halfDepth || b.travelled > KITE.maxDist;
           if (there || out) { b.phase = 'leave'; b.age = 0; if (b.owner === 'me') hooks.photo?.(b); }
         } else { b.pos.y += dt * 6; b.pos.x += b.dir.x * dt * 6; b.pos.z += b.dir.y * dt * 6; if (b.age > 4) remove(b); }

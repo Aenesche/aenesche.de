@@ -428,8 +428,8 @@ export function createWorld(scene) {
   }
 
   // Mauer ganz weg (Modi ohne Mittelmauer)
-  function removeWall() {
-    wallState = 'down'; wall.visible = false; barrier.visible = false;
+  function removeWall(keepBarrier = false) {
+    wallState = 'down'; wall.visible = false; barrier.visible = keepBarrier;
     const i = colliders.indexOf(wallCollider); if (i >= 0) colliders.splice(i, 1);
   }
 

@@ -36,7 +36,8 @@ export function localTransport(room) {
 
 // ---------- Verbindung zum Gegner ----------
 // role 'host' | 'guest'. Ergebnis-Objekt: send(msg, fast), on(fn), status, mode ('p2p' | 'relay'), close()
-export function createLink({ transport, role, name, useP2P = true }) {
+// peerId: schon bekannter Partner (der Hub des Hosts legt pro Gast eine Verbindung an)
+export function createLink({ transport, role, name, useP2P = true, peerId = null, peerNm = '' }) {
   const me = rid();
   const log = (window.__netlog ??= []);
   let peer = null, peerName = '', pc = null, chR = null, chU = null;
@@ -104,15 +105,9 @@ export function createLink({ transport, role, name, useP2P = true }) {
     if (!m || m.from === me || closed) return;
     if (m.to && m.to !== me) return;
     if (m.k === 'hello') {
+      if (role === 'guest' && m.role === 'guest') return;                       // Gäste verbinden sich nur mit dem Host
       if (peer && m.from !== peer) return tsend('busy', { to: m.from });       // schon jemand verbunden
-      const fresh = !peer;
-      peer = m.from; peerName = m.name || 'Gegner'; lastSeen = performance.now();
-      if (fresh) {
-        tsend('hello', { name, role });                // Antwort, damit beide sich kennen
-        setStatus('verbinde');
-        if (role === 'host') startRTC(true);
-        decideTimer = setTimeout(() => decide('relay'), useP2P ? P2P_WAIT_MS : 0);
-      }
+      if (!peer) pair(m.from, m.name);
       return;
     }
     if (m.from !== peer) return;
@@ -123,9 +118,17 @@ export function createLink({ transport, role, name, useP2P = true }) {
   });
   transport.on(m => { if (m?.k === 'busy' && m.to === me) setStatus('voll'); });
 
-  transport.ready.then(() => { if (!closed) transport.send({ k: 'hello', from: me, name, role }); }).catch(() => setStatus('fehler'));
+  function pair(id, nm) {
+    peer = id; peerName = nm || 'Mitspieler'; lastSeen = performance.now();
+    tsend('hello', { name, role });                // Antwort, damit beide sich kennen
+    setStatus('verbinde');
+    if (role === 'host') startRTC(true);
+    decideTimer = setTimeout(() => decide('relay'), useP2P ? P2P_WAIT_MS : 0);
+  }
+  if (peerId) transport.ready.then(() => { if (!closed) pair(peerId, peerNm); });
+  else transport.ready.then(() => { if (!closed) transport.send({ k: 'hello', from: me, name, role }); }).catch(() => setStatus('fehler'));
   // Hallo wiederholen, bis jemand antwortet (falls der andere später kommt)
-  const helloTimer = setInterval(() => { if (!peer && !closed) transport.send({ k: 'hello', from: me, name, role }); }, 1500);
+  const helloTimer = setInterval(() => { if (!peer && !closed && !peerId) transport.send({ k: 'hello', from: me, name, role }); }, 1500);
 
   // Lebenszeichen
   const pingTimer = setInterval(() => {
@@ -144,10 +147,14 @@ export function createLink({ transport, role, name, useP2P = true }) {
     return true;
   }
 
+  // Tab zu: dem anderen sofort Bescheid geben (sonst merkt er es erst nach LOST_MS)
+  const onHide = () => close();
+  addEventListener('pagehide', onHide);
   function close() {
     if (closed) return;
     try { if (peer) tsend('bye'); } catch { /* egal */ }
     closed = true;
+    removeEventListener('pagehide', onHide);
     clearInterval(helloTimer); clearInterval(pingTimer); clearTimeout(decideTimer);
     try { pc?.close(); } catch { /* egal */ }
     setTimeout(() => transport.close(), 300);
@@ -161,6 +168,35 @@ export function createLink({ transport, role, name, useP2P = true }) {
     get mode() { return mode; },
     get peerName() { return peerName; },
     role,
+  };
+}
+
+// ---------- Hub des Hosts: eine Verbindung pro Gast (bis max) ----------
+// Gäste sagen "hello" in den Raum-Kanal; der Hub legt für jeden eine eigene Verbindung an (createLink mit peerId).
+export function createHub({ transport, name, max = 3, useP2P = true }) {
+  const subs = new Map();          // Gast-ID -> { link, handlers }
+  const peerFns = new Set();
+  let closed = false;
+  transport.on(m => {
+    if (!m || closed) return;
+    const sub = subs.get(m.from);
+    if (sub) { sub.handlers.forEach(h => h(m)); return; }
+    if (m.k !== 'hello' || m.role !== 'guest') return;
+    if (subs.size >= max) return transport.send({ k: 'busy', to: m.from, from: 'hub' });
+    const handlers = new Set();
+    const vt = { ready: Promise.resolve(), send: o => transport.send(o), on: fn => handlers.add(fn), close() {} };
+    const link = createLink({ transport: vt, role: 'host', name, useP2P, peerId: m.from, peerNm: m.name });
+    const entry = { link, handlers, id: m.from };
+    subs.set(m.from, entry);
+    link.onStatus(st => { if (st === 'getrennt') setTimeout(() => subs.delete(m.from), 500); });
+    peerFns.forEach(f => f(link, m.from));
+  });
+  return {
+    ready: transport.ready,
+    onPeer(fn) { peerFns.add(fn); return () => peerFns.delete(fn); },
+    get links() { return [...subs.values()].map(s => s.link); },
+    drop(id) { const s = subs.get(id); if (s) { s.link.close(); subs.delete(id); } },
+    close() { closed = true; for (const s of subs.values()) s.link.close(); subs.clear(); setTimeout(() => transport.close(), 300); },
   };
 }
 
