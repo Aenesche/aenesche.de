@@ -1,10 +1,9 @@
 import * as THREE from './three.js';
 import { mergeGeometries } from './three.js';
-import { CANE, MAP } from './data.js';
+import { CANE, MAP, riverDist, otherSide } from './data.js';
 
 // Zuckerrohr: am Anfang ein Büschel hinten links am Fluss (beide Hälften). F halten erntet, danach wächst es langsam nach.
-// Mit Zuckerrohr in der Hand pflanzt man neue Büschel am Flussufer (wie in Minecraft).
-const SPOTS = [[-28, 45.5]];
+// Mit Zuckerrohr in der Hand pflanzt man neue Büschel am Flussufer (wie in Minecraft). Startplatz kommt aus der Karte.
 
 function stalkGeo(rng) {
   const parts = [], leaves = [], col = new THREE.Color();
@@ -69,7 +68,13 @@ export function createCane(scene, world) {
     const k = Math.max(0, (p.grown - 0.15) / 0.85);
     p.leaves.visible = k > 0.02; p.leaves.scale.setScalar(Math.max(k, 0.01));
   }
-  SPOTS.forEach(([x, z], i) => { addPatch(x, z, 1, 's' + i); addPatch(x, -z, 1, 'se' + i); });
+  // Neue Karte: alle Büschel weg, Startbüschel der Karte setzen (eigene Seite + Gegenstück)
+  function reset() {
+    for (const p of patches) scene.remove(p.mesh, p.leaves);
+    patches.length = 0; nextId = 1; seed = 4242;
+    MAP.cane.forEach(([x, z], i) => { addPatch(x, z, 1, 's' + i); const [x2, z2] = otherSide(x, z); addPatch(x2, z2, 1, 'se' + i); });
+  }
+  reset();
 
   // Treffer über einen Zylinder um das Büschel (die Halme selbst haben Lücken, durch die der Blick rutscht)
   const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _hit = new THREE.Vector3();
@@ -92,7 +97,8 @@ export function createCane(scene, world) {
   }
   // Pflanzen: nur auf der eigenen Hälfte am Flussufer, mit Abstand zu anderen Büscheln
   function plantReason(x, z, blocked) {
-    if (z < CANE.plantZ[0] || z > CANE.plantZ[1] || Math.abs(x) > MAP.width / 2 - 2) return 'Zuckerrohr wächst nur direkt am Flussufer';
+    const rd = riverDist(x, z) - MAP.riverWidth / 2;
+    if (z <= MAP.barrierZ || rd < CANE.bank[0] || rd > CANE.bank[1] || Math.abs(x) > MAP.width / 2 - 2) return 'Zuckerrohr wächst nur direkt am Flussufer';
     if (patches.some(p => Math.hypot(p.x - x, p.z - z) < CANE.minGap)) return 'Zu nah am nächsten Zuckerrohr';
     if (blocked(x, z)) return 'Hier steht etwas im Weg';
     return '';
@@ -114,5 +120,5 @@ export function createCane(scene, world) {
   function update(dt) {
     for (const p of patches) if (p.grown < 1) { p.grown = Math.min(1, p.grown + dt / CANE.regrowSeconds); setGrowth(p); }
   }
-  return { patches, hooks, look, harvest, plant, plantReason, byId, showMarker, update };
+  return { patches, hooks, look, harvest, plant, plantReason, byId, showMarker, update, reset };
 }

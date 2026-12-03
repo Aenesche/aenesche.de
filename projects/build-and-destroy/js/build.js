@@ -1,5 +1,5 @@
 import * as THREE from './three.js';
-import { MAP, BUILD, PIECES, MECH } from './data.js';
+import { MAP, BUILD, PIECES, MECH, riverDist } from './data.js';
 import { createVisual, pieceBox } from './pieces.js';
 
 // Bauen in der Vorbereitungsphase: Vorschau, Einrasten, Platzieren, Abreißen
@@ -99,8 +99,11 @@ export function createBuilder(scene, pieces, world) {
     return best;
   }
 
-  const Z = MAP.coreZone;
-  const inCoreZone = b => b.min.x >= -Z.x && b.max.x <= Z.x && b.min.z >= Z.zMin && b.max.z <= Z.zMax;
+  // Kernzone der gewählten Karte; der Kern darf nicht im Fluss stehen
+  const inCoreZone = b => {
+    const Z = MAP.coreZone;
+    return b.min.x >= Z.x0 && b.max.x <= Z.x1 && b.min.z >= Z.z0 && b.max.z <= Z.z1 && riverDist((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2) > MAP.riverWidth / 2 + 3;
+  };
 
   // afford(def) -> '' wenn bezahlbar, sonst der Grund
   function update(camera, afford, playerBox, active) {
@@ -196,7 +199,8 @@ export function createBuilder(scene, pieces, world) {
     if (b.min.z < MAP.barrierZ || b.max.z > maxZ || b.min.x < -W2 || b.max.x > W2) reason = 'Nur auf deiner Hälfte';
     else if (b.max.y > 16) reason = 'Zu hoch';
     else if (def.unique && pieces.list.some(p => p.owner === 'me' && p.def === def)) reason = `${def.name} steht schon`;
-    else if (def.inRiver && Math.abs(z - MAP.riverZ) > 1.4) reason = 'Nur im Fluss';
+    else if (def.inRiver && riverDist(x, z) > 1.4) reason = 'Nur im Fluss';
+    else if (!def.inRiver && !def.riverOk && !isBelt(def) && riverDist(x, z) < MAP.riverWidth / 2 + 0.2) reason = 'Nicht im Fluss';
     else if (def.id === 'core' && !inCoreZone(b)) reason = 'Kerngebäude nur im markierten Bereich (nicht am Rand, nicht ganz hinten)';
     else if (def.nodeDist && !node) reason = def.id === 'lumberjack' ? 'Nur direkt neben einem Baum' : 'Nur direkt neben Fels, Erz oder Schwefel';
     else if (afford(def)) reason = afford(def);

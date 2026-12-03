@@ -1,14 +1,17 @@
 import * as THREE from './three.js';
-import { pieceById, machineById } from './data.js';
+import { pieceById, machineById, MAP } from './data.js';
 import { createAvatar } from './avatar.js';
 
 // Abgleich im 1v1. Jeder rechnet seine eigene Hälfte (Bauten, Maschinen, Inventar) und meldet Änderungen.
 // Treffer auf eigene Teile rechnet der Getroffene aus und schickt dem Schützen die Münzen.
 // Jeder sieht sich selbst auf z > 0: Positionen des Gegners werden an der Mitte gespiegelt (z -> -z).
 const defOf = id => pieceById[id] || machineById[id];
-const M = (x, y, z) => new THREE.Vector3(x, y, -z);
-const rotM = r => (540 - r) % 360;
-const yawM = y => Math.PI - y;
+// Gespiegelte Karten: z -> -z. Gedrehte Karten (schräger Fluss): x -> -x und z -> -z.
+const rot = () => MAP.sym === 'rotate';
+const M = (x, y, z) => new THREE.Vector3(rot() ? -x : x, y, -z);
+const rotM = r => (rot() ? r + 180 : 540 - r) % 360;
+const yawM = y => (rot() ? y + Math.PI : Math.PI - y);
+const XM = x => (rot() ? -x : x);
 const r2 = v => Math.round(v * 100) / 100;
 const R = id => 'x' + id;          // Kennungen des Gegners bekommen ein Präfix (sonst gleiche Nummern wie die eigenen)
 
@@ -43,10 +46,10 @@ export function createOnline({ link, role, peerName, scene, pieces, combat, mach
   link.on(m => {
     rx[m.t] = (rx[m.t] || 0) + 1;
     switch (m.t) {
-      case 'pl': avatar.push({ x: m.p[0], y: m.p[1], z: -m.p[2], yaw: yawM(m.p[3]), pitch: m.p[4], held: m.h, act: m.a, mine: !!m.m }); break;
+      case 'pl': avatar.push({ x: XM(m.p[0]), y: m.p[1], z: -m.p[2], yaw: yawM(m.p[3]), pitch: m.p[4], held: m.h, act: m.a, mine: !!m.m }); break;
       case 'add': {
         const def = defOf(m.d);
-        if (def && !pieces.byNid(R(m.id))) pieces.add(def, m.x, m.y, -m.z, rotM(m.r), 'enemy', R(m.id));
+        if (def && !pieces.byNid(R(m.id))) pieces.add(def, XM(m.x), m.y, -m.z, rotM(m.r), 'enemy', R(m.id));
         break;
       }
       case 'del': { const p = pieces.byNid(R(m.id)); if (p) pieces.remove(p); break; }
@@ -57,8 +60,8 @@ export function createOnline({ link, role, peerName, scene, pieces, combat, mach
         if (src) machines.remoteFire(src, vel);
         break;
       }
-      case 'bl': balloons.spawnRemote(R(m.id), M(...m.p), { x: m.d[0], y: -m.d[1] }, m.dist, m.auto, m.items, m.k); break;
-      case 'cp': if (!cane.byId(caneId(m.id))) cane.plant(m.x, -m.z, caneId(m.id)); break;
+      case 'bl': balloons.spawnRemote(R(m.id), M(...m.p), { x: XM(m.d[0]), y: -m.d[1] }, m.dist, m.auto, m.items, m.k); break;
+      case 'cp': if (!cane.byId(caneId(m.id))) cane.plant(XM(m.x), -m.z, caneId(m.id)); break;
       case 'ch': { const c = cane.byId(caneId(m.id)); if (c) cane.harvest(c, true); break; }
       case 'bd': { const b = balloons.byId(R(m.id)); if (b) balloons.doDrop(b, M(...m.p)); break; }
       case 'bp': { const b = balloons.byId(R(m.id)); if (b) balloons.doPop(b, M(...m.p)); break; }

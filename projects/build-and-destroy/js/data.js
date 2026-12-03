@@ -7,15 +7,60 @@ export const MAP = {
   wallHeight: 6,
   wallThickness: 1.2,
   barrierZ: 0.8,        // Spieler kommen nicht näher an die Mitte
-  riverZ: 48.5,         // Fluss am hinteren Rand jeder Hälfte
-  riverWidth: 3.4,
-  hill: { x: -14, z: 40, r: 9, h: 2.2 },
-  buildMaxZ: 46.4,      // dahinter liegt der Fluss
   buildReach: 10,       // m, wie weit man bauen kann
   spawn: { x: 0, z: 42 },
-  // Kerngebäude nur hier: nicht ganz am Rand, nicht ganz hinten (damit man sich nicht hinter Bäumen versteckt)
-  coreZone: { x: 18, zMin: 1, zMax: 32 },
+  // Rest kommt aus der gewählten Karte (applyMap)
 };
+
+// ---------- Karten ----------
+// sym: wie die Gegnerhälfte entsteht. 'mirror' = an der Mitte gespiegelt (z -> -z),
+// 'rotate' = um die Mitte gedreht (x -> -x, z -> -z); so sieht ein schräger Fluss auf beiden Seiten gleich aus.
+// river.kind 'back' = je ein Fluss am hinteren Rand (z = ±river.z), 'line' = eine Gerade durch die Mitte (Richtung dx, dz).
+// coreZone: Rechteck auf der eigenen Hälfte, in dem das Kerngebäude stehen darf.
+const deg = a => [Math.cos(a * Math.PI / 180), Math.sin(a * Math.PI / 180)];
+export const MAPS = {
+  meadow: {
+    id: 'meadow', name: 'Wiesental', sym: 'mirror',
+    river: { kind: 'back', z: 48.5, width: 3.4 },
+    buildMaxZ: 46.4,
+    hills: [{ x: -14, z: 40, r: 9, h: 2.2 }],
+    coreZone: { x0: -18, x1: 18, z0: 1, z1: 32 },
+    cane: [[-28, 45.5]],
+    palette: {
+      sky: [0x4f86c6, 0xbcd6ea, 0xe8dcc4], fog: 0xbcd6ea, hemi: [0xcfe3ff, 0x5a4a35], sun: 0xfff1dc,
+      grass: [0x5f8f3e, 0x87a64a], dirt: 0x8a7354, sand: 0xc2ad84, gravel: 0x9a9286, rock: 0x8b8780, water: 0x3b7ea8,
+      leafHue: [0.24, 0.06], grassHue: [0.2, 0.08], stone: 0x9a958c,
+    },
+  },
+  delta: {
+    id: 'delta', name: 'Herbstdelta', sym: 'rotate',
+    river: { kind: 'line', dir: deg(34), width: 4 },
+    buildMaxZ: 49,
+    hills: [{ x: 2, z: 30, r: 8, h: 2 }, { x: -30, z: 46, r: 7, h: 1.6 }],
+    coreZone: { x0: -20, x1: 10, z0: 1, z1: 30 },
+    cane: [[19.8, 17.2]],
+    palette: {
+      sky: [0x6b80b6, 0xe6cfb0, 0xf0d9b8], fog: 0xe2c9a8, hemi: [0xffe6c8, 0x6a4a30], sun: 0xffdcae,
+      grass: [0x7c853c, 0x9c9548], dirt: 0x8e5f3e, sand: 0xd2b07a, gravel: 0xa38c76, rock: 0xa1846c, water: 0x3e8c8f,
+      leafHue: [0.04, 0.09], grassHue: [0.13, 0.06], stone: 0xa88f7a,
+    },
+  },
+};
+export const MAP_LIST = Object.values(MAPS);
+export function applyMap(id) {
+  const m = MAPS[id] || MAPS.meadow;
+  Object.assign(MAP, m, { riverZ: m.river.kind === 'back' ? m.river.z : null, riverWidth: m.river.width });
+  return MAP;
+}
+applyMap('meadow');
+// Gegenstück auf der anderen Hälfte (je nach Symmetrie der Karte)
+export const otherSide = (x, z) => (MAP.sym === 'rotate' ? [-x, -z] : [x, -z]);
+// Abstand zum Fluss (Mitte des Wassers)
+export function riverDist(x, z) {
+  const r = MAP.river;
+  if (r.kind === 'back') return Math.abs(Math.abs(z) - r.z);
+  return Math.abs(x * r.dir[1] - z * r.dir[0]);
+}
 
 // Einstellungen beim Start eines Matches (Solo und online). Der Host legt sie fest.
 export const MATCH_OPTIONS = {
@@ -23,6 +68,7 @@ export const MATCH_OPTIONS = {
   battle: { label: 'Kampfzeit',    def: 1800, opts: [[900, '15 Min'], [1800, '30 Min'], [2700, '45 Min'], [3600, '60 Min'], [0, 'ohne Limit']] },
   coins:  { label: 'Start-Coins',  def: 3000, opts: [[2000, '2000'], [3000, '3000'], [5000, '5000']] },
   start:  { label: 'Startmaterial', def: 'little', opts: [['none', 'Nichts'], ['little', 'Wenig'], ['medium', 'Mittel'], ['lots', 'Viel']] },
+  map:    { label: 'Karte', def: 'meadow', opts: [['meadow', 'Wiesental'], ['delta', 'Herbstdelta']] },
 };
 // Startmaterial: kommt zu Beginn der Kampfphase ins Inventar (Rest fällt vor die Füße), dazu Münzen
 export const START_KITS = {
@@ -62,7 +108,7 @@ export const PIECES = [
   { id: 'roof_wood',    name: 'Holzdach',    material: 'wood',  shape: 'roof',   size: [2, 1, 2],    price: 40,  key: 'Digit0', label: '0' },
   { id: 'pillar_wood',  name: 'Holzpfeiler', material: 'wood',  shape: 'pillar', size: [0.4, 2, 0.4], price: 15,  key: 'Minus', label: 'ß' },
   { id: 'pillar_stone', name: 'Steinpfeiler',material: 'stone', shape: 'pillar', size: [0.6, 2, 0.6], price: 30,  key: 'KeyK', label: 'K' },
-  { id: 'block_stone',  name: 'Steinblock',  material: 'stone', shape: 'block',  size: [1, 1, 1],    price: 40,  key: 'Minus',  label: 'ß' },
+  { id: 'block_stone',  name: 'Steinblock',  material: 'stone', shape: 'block',  size: [1, 1, 1],    price: 40,  key: 'KeyL', label: 'L' },
 ];
 
 // Abwehr-Bauten: im Kampf im Inventar (E, Abschnitt Rüstung) herstellen und aus der Hotbar bauen.
@@ -290,7 +336,7 @@ export const SELL = { gold: 15 };
 export const GOLD = { perSieve: 1, min: 2 };
 // Zuckerrohr (hinten links am Fluss): F halten erntet, wächst nach
 // Am Anfang steht nur ein Büschel pro Seite; Zuckerrohr in der Hand + Linksklick am Flussufer pflanzt ein neues
-export const CANE = { harvestSeconds: 2.5, yield: 3, regrowSeconds: 90, plantZ: [43.4, 46.4], minGap: 1.5 };
+export const CANE = { harvestSeconds: 2.5, yield: 3, regrowSeconds: 90, bank: [0.2, 3.4], minGap: 1.5 };   // bank = Abstand zum Wasserrand
 // Rauchbombe: Wolke, in der Maschinen weder zielen noch getroffen werden können
 export const SMOKE = { radius: 6, seconds: 20 };
 // Späher-Drache: fliegt hoch über die gegnerische Hälfte und schickt ein Foto von oben

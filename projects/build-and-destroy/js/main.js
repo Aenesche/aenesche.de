@@ -1,7 +1,7 @@
 import * as THREE from './three.js';
 import { mergeGeometries } from './three.js';
 import { MECH } from './data.js';
-import { MAP, PIECES, DUMMY_BASE, pieceById, machineById, SHOP, CRAFT, CHEAT, ITEMS, START_KITS, defaultSettings, DEFENSES, DEFENSE_SCALE, SELL, GOLD, CANE, BALLOON, KITE, REPAIR } from './data.js';
+import { MAP, PIECES, DUMMY_BASE, pieceById, machineById, SHOP, CRAFT, CHEAT, ITEMS, START_KITS, defaultSettings, DEFENSES, DEFENSE_SCALE, SELL, GOLD, CANE, BALLOON, KITE, REPAIR, otherSide } from './data.js';
 import { runMenu, settingsText } from './lobby.js';
 import { createOnline } from './online.js';
 import { getIcons } from './icons.js';
@@ -69,7 +69,9 @@ combat.onExplosion = (at, spec) => {
 };
 
 // Erlaubter Bereich fürs Kerngebäude: gestrichelte Linie auf dem Boden (nur in der Vorbereitung)
-const coreZoneMesh = (() => {
+let coreZoneMesh = null;
+function buildCoreZone() {
+  if (coreZoneMesh) { scene.remove(coreZoneMesh); coreZoneMesh.geometry.dispose(); }
   const Z = MAP.coreZone, parts = [];
   const edge = (x0, z0, x1, z1) => {
     const len = Math.hypot(x1 - x0, z1 - z0), n = Math.round(len / 1.2);
@@ -79,18 +81,18 @@ const coreZoneMesh = (() => {
       g.translate(x, world.ground(x, z) + 0.06, z); parts.push(g);
     }
   };
-  edge(-Z.x, Z.zMin, Z.x, Z.zMin); edge(Z.x, Z.zMin, Z.x, Z.zMax); edge(Z.x, Z.zMax, -Z.x, Z.zMax); edge(-Z.x, Z.zMax, -Z.x, Z.zMin);
-  const m = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.75, depthWrite: false }));
-  m.visible = false; scene.add(m);
-  return m;
-})();
+  edge(Z.x0, Z.z0, Z.x1, Z.z0); edge(Z.x1, Z.z0, Z.x1, Z.z1); edge(Z.x1, Z.z1, Z.x0, Z.z1); edge(Z.x0, Z.z1, Z.x0, Z.z0);
+  coreZoneMesh = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.75, depthWrite: false }));
+  coreZoneMesh.visible = false; scene.add(coreZoneMesh);
+}
+buildCoreZone();
 
 // Dummy-Basis des Gegners für den Solo-Test (gespiegelt auf z < 0)
 function buildDummy() {
   for (const e of DUMMY_BASE) {
     const def = pieceById[e.id];
-    const z = -e.z;
-    pieces.add(def, e.x, e.y ?? world.ground(e.x, z), z, e.rot ?? 0, 'enemy');
+    const [x, z] = otherSide(e.x, e.z);
+    pieces.add(def, x, e.y ?? world.ground(x, z), z, ((e.rot ?? 0) + (MAP.sym === 'rotate' ? 180 : 0)) % 360, 'enemy');
   }
 }
 
@@ -509,12 +511,20 @@ hud.el('play').addEventListener('click', () => {
 });
 hud.el('leave').addEventListener('click', () => { online?.quit(); setTimeout(() => location.reload(), 200); });
 
+// Karte laden (Boden, Fluss, Ressourcen, Zuckerrohr, Kernzone) und Spieler an den Start
+function loadMap(id) {
+  if (world.mapId !== id) { world.load(id); cane.reset(); buildCoreZone(); }
+  const sp = MAP.spawn;
+  player.state.pos.set(sp.x, world.ground(sp.x, sp.z), sp.z);
+}
+
 // Startmenü -> Match beginnen
 function begin(res) {
   game.mode = res.mode; game.settings = { ...defaultSettings(), ...res.settings };
   game.time = game.settings.prep; game.limit = game.settings.battle; game.startCoins = game.settings.coins;
   hud.el('menu').hidden = true; hud.el('pauseCard').hidden = false;
   hud.el('pauseSub').textContent = (res.mode === 'online' ? `Online gegen ${res.peerName} · ` : 'Solo-Test · ') + settingsText(game.settings);
+  loadMap(game.settings.map);
   if (res.mode === 'solo') buildDummy();
   else {
     online = createOnline({ link: res.link, role: res.role, peerName: res.peerName, scene, pieces, combat, machines, player, game, balloons, cane,

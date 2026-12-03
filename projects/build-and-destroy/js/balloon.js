@@ -169,7 +169,7 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
           const step = KITE.speed * Math.min(1, b.age / 1.5) * dt;
           b.pos.x += b.dir.x * step; b.pos.z += b.dir.y * step; b.travelled += step;
           const there = b.owner === 'me' ? b.pos.z <= KITE.photoZ : b.pos.z >= -KITE.photoZ;
-          const out = Math.abs(b.pos.x) > MAP.width / 2 - 1 || Math.abs(b.pos.z) > MAP.riverZ || b.travelled > KITE.maxDist;
+          const out = Math.abs(b.pos.x) > MAP.width / 2 - 1 || Math.abs(b.pos.z) > MAP.halfDepth || b.travelled > KITE.maxDist;
           if (there || out) { b.phase = 'leave'; b.age = 0; if (b.owner === 'me') hooks.photo?.(b); }
         } else { b.pos.y += dt * 6; b.pos.x += b.dir.x * dt * 6; b.pos.z += b.dir.y * dt * 6; if (b.age > 4) remove(b); }
         b.mesh.rotation.z = Math.sin(b.bob * 2.2) * 0.12;
@@ -183,7 +183,7 @@ export function createBalloons({ scene, world, drops, combat, audio, hud, isOnli
         const step = BALLOON.speed * climb * dt;
         b.pos.x += b.dir.x * step; b.pos.z += b.dir.y * step;
         b.travelled += step;
-        const out = Math.abs(b.pos.x) > MAP.width / 2 - 1 || Math.abs(b.pos.z) > MAP.riverZ;
+        const out = Math.abs(b.pos.x) > MAP.width / 2 - 1 || Math.abs(b.pos.z) > MAP.halfDepth;
         if (b.travelled >= b.dist || out) {
           if (b.owner === 'me') {
             if (b.auto && b.items.length) { hooks.drop?.(b); doDrop(b); }
