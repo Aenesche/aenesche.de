@@ -74,6 +74,12 @@ input[type=checkbox] { accent-color: var(--amber); width: 18px; height: 18px; ju
 .list button.on { background: rgba(255,179,71,.1); color: var(--amber); }
 .list .ic { width: 16px; color: var(--amber); }
 .list .dot { width: 10px; height: 10px; border-radius: 50%; margin-left: auto; align-self: center; }
+.list .eye { width: 22px; text-align: center; color: var(--dim); font-size: 12px; align-self: center; }
+.list .dot + .eye { margin-left: 6px; }
+.list button:not(:has(.dot)) .eye { margin-left: auto; }
+.list .eye:hover { color: var(--amber); }
+.list .chips button { width: auto; border: 1px solid var(--line); background: var(--glass2); padding: 4px 10px; }
+.list button.hid > span:not(.eye) { opacity: .4; text-decoration: line-through; }
 .empty { color: var(--dim); padding: 10px 2px; }
 
 #tools { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; gap: 4px; padding: 5px; align-items: center; }
@@ -140,6 +146,7 @@ input[type=checkbox] { accent-color: var(--amber); width: 18px; height: 18px; ju
   <button id="tSnap" class="on" title="Am Raster einrasten">Raster 10 cm</button>
   <span class="sep"></span>
   <button id="tDrop" title="Auf Boden / Podest absetzen">⤓ Absetzen</button>
+  <button id="tHide" title="Verbergen / Einblenden (H)">◌ Verbergen</button>
   <button id="tDup" title="Duplizieren (Strg+D)">⧉</button>
   <button id="tDel" class="danger" title="Löschen (Entf)">✕</button>
 </div>

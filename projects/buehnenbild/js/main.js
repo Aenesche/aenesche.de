@@ -331,6 +331,34 @@ const builders = {
     return g;
   },
 
+  vorhang(o) {
+    const g = new THREE.Group(), op = o.opacity / 100;
+    if (o.kind === 'faden') {
+      const pts = [], n = Math.max(2, Math.round(o.w / 0.025));
+      for (let i = 0; i <= n; i++) { const x = -o.w / 2 + i * o.w / n, sway = Math.sin(i * 1.7) * 0.01; pts.push(new THREE.Vector3(x, 0, 0), new THREE.Vector3(x + sway, o.h, sway)); }
+      const lines = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color: o.color, transparent: true, opacity: Math.min(1, op * 1.5), depthWrite: false }));
+      lines.userData.noPick = true;
+      const pick = new THREE.Mesh(new THREE.PlaneGeometry(o.w, o.h), new THREE.MeshBasicMaterial({ visible: false }));
+      pick.position.y = o.h / 2; pick.userData.noShadow = true;
+      g.add(lines, pick);
+      return g;
+    }
+    const geo = o.kind === 'gaze' ? new THREE.PlaneGeometry(o.w, o.h) : curtainGeo(o.w, o.h);
+    geo.translate(0, o.h / 2, 0);
+    const mat = new THREE.MeshStandardMaterial({ color: o.color, roughness: 1, transparent: true, opacity: op, side: THREE.DoubleSide, depthWrite: false });
+    const m = new THREE.Mesh(geo, mat);
+    m.userData.noShadow = true;
+    g.add(m);
+    if (o.media) {
+      media.loadMedia(o.media, o.mediaType).then(({ tex }) => {
+        if (mat.userData.dead) return;
+        mat.emissiveMap = tex; mat.emissive.setScalar(o.brightness / 100); mat.needsUpdate = true;
+      }).catch(err => toast('Medium: ' + err.message));
+    }
+    return g;
+  },
+
   light(o) {
     const g = new THREE.Group(), col = new THREE.Color(o.color), dim = o.intensity / 100;
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 0.36, 18), std('#111112', 0.5, 0.4));
@@ -381,6 +409,7 @@ function buildObject(o) {
   g.position.set(o.pos.x, o.pos.y, o.pos.z);
   g.rotation.set(rad(o.rot.x), rad(o.rot.y), rad(o.rot.z));
   g.userData.id = o.id;
+  g.visible = !o.hidden;
   objRoot.add(g);
   objMap.set(o.id, g);
   if (o.id === selId) tc.attach(g);
@@ -461,7 +490,8 @@ canvas.addEventListener('pointerup', e => {
   down = null;
   ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const hits = ray.intersectObjects(objRoot.children, true).filter(h => !h.object.userData.noPick);
+  const shown = m => { for (; m && m !== objRoot; m = m.parent) if (!m.visible) return false; return true; };
+  const hits = ray.intersectObjects(objRoot.children, true).filter(h => !h.object.userData.noPick && shown(h.object));
   let hit = hits[0] && hits[0].object;
   while (hit && !hit.userData.id) hit = hit.parent;
   select(hit ? hit.userData.id : null);
@@ -490,6 +520,17 @@ function delSel() {
   tc.detach(); objRoot.remove(g); dispose(g); objMap.delete(selId);
   state.objects = state.objects.filter(o => o.id !== selId);
   select(null); commit();
+}
+function toggleHidden(id = selId) {
+  const o = byId(id); if (!o) return;
+  o.hidden = !o.hidden;
+  if (!o.hidden) delete o.hidden;
+  objMap.get(id).visible = !o.hidden;
+  renderPanel(); commit();
+}
+function showAll() {
+  state.objects.forEach(o => { delete o.hidden; objMap.get(o.id).visible = true; });
+  renderPanel(); commit();
 }
 function dupSel() {
   const o = byId(selId); if (!o) return;
@@ -761,6 +802,7 @@ function objPanel() {
     el('div', { className: 'chips' },
       el('button', { textContent: 'Absetzen', onclick: dropSel }),
       el('button', { textContent: 'Duplizieren', onclick: dupSel }),
+      el('button', { textContent: o.hidden ? 'Einblenden' : 'Verbergen', onclick: () => toggleHidden() }),
       el('button', { textContent: 'Drehung 0', onclick: () => { o.rot = { x: 0, y: 0, z: 0 }; buildObject(o); renderPanel(); commit(); } }),
       el('button', { textContent: 'Löschen', className: 'danger', onclick: delSel }))
   ];
@@ -780,15 +822,21 @@ function describe(o) {
     case 'truss': return `Traverse ${fmt(o.length)} m`;
     case 'box': return o.name || 'Quader';
     case 'person': return `Person ${fmt(o.h)} m`;
+    case 'vorhang': return { falten: 'Faltenvorhang', gaze: 'Gaze', faden: 'Fadenvorhang' }[o.kind] + ` ${fmt(o.w)}×${fmt(o.h)}`;
   }
 }
 function listPanel() {
   const wrap = el('div', { className: 'list' });
   if (!state.objects.length) wrap.append(el('div', { className: 'empty', textContent: 'Noch nichts auf der Bühne.' }));
+  if (state.objects.some(o => o.hidden)) wrap.append(el('div', { className: 'chips', style: 'margin:0 0 8px' }, el('button', { textContent: 'Alle einblenden', onclick: showAll })));
   for (const o of state.objects) {
     const b = el('button', { className: o.id === selId ? 'on' : '' },
       el('span', { className: 'ic', textContent: TYPES[o.type].icon }), el('span', { textContent: describe(o) }));
     if (['neon', 'light'].includes(o.type)) { const d = el('i', { className: 'dot' }); d.style.background = o.color; b.append(d); }
+    const eye = el('span', { className: 'eye' + (o.hidden ? ' off' : ''), textContent: o.hidden ? '◌' : '●', title: o.hidden ? 'Einblenden' : 'Verbergen' });
+    eye.onclick = e => { e.stopPropagation(); toggleHidden(o.id); };
+    b.append(eye);
+    if (o.hidden) b.classList.add('hid');
     b.onclick = () => { tab = 'list'; select(o.id); };
     wrap.append(b);
   }
@@ -798,7 +846,9 @@ function listPanel() {
 function refreshChrome() {
   $('bUndo').disabled = !undoStack.length;
   $('bRedo').disabled = !redoStack.length;
-  for (const id of ['tDup', 'tDel', 'tDrop']) $(id).disabled = !selId;
+  for (const id of ['tDup', 'tDel', 'tDrop', 'tHide']) $(id).disabled = !selId;
+  const so = byId(selId);
+  $('tHide').textContent = so && so.hidden ? '◌ Einblenden' : '◌ Verbergen';
   const S = state.stage;
   $('dims').textContent = `Bühne ${fmt(S.width)} × ${fmt(S.depth)} m · Höhe ${fmt(S.height)} m · ${state.objects.length} Objekte`;
 }
@@ -821,6 +871,7 @@ $('tSnap').onclick = () => { snapOn = !snapOn; applyTcSettings(); };
 $('tDel').onclick = delSel;
 $('tDup').onclick = dupSel;
 $('tDrop').onclick = dropSel;
+$('tHide').onclick = () => toggleHidden();
 $('bUndo').onclick = undo;
 $('bRedo').onclick = redo;
 $('bShot').onclick = screenshot;
@@ -842,6 +893,7 @@ addEventListener('keydown', e => {
   else if (mod && k === 'd') { e.preventDefault(); dupSel(); }
   else if (k === 'delete' || k === 'backspace') { e.preventDefault(); delSel(); }
   else if (k === 'escape') select(null);
+  else if (k === 'h') toggleHidden();
   else if (k === 'g' || k === 'w') { mode = 'translate'; applyTcSettings(); }
   else if (k === 'r' || k === 'e') { mode = 'rotate'; applyTcSettings(); }
 });

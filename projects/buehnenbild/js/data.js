@@ -102,6 +102,20 @@ export const TYPES = {
     ]
   },
 
+  vorhang: {
+    label: 'Vorhang (transparent)', icon: '▒',
+    defaults: { kind: 'falten', w: 8, h: 5, color: '#3a3a40', opacity: 35, media: '', mediaType: 'image', brightness: 100, pos: { x: 0, y: 0, z: 0 } },
+    fields: [
+      { k: 'kind', t: 'select', label: 'Art', options: [['falten', 'Faltenvorhang'], ['gaze', 'Gaze (glatt)'], ['faden', 'Fadenvorhang']] },
+      { k: 'w', t: 'num', label: 'Breite', unit: 'm', min: 0.2, max: 60, step: 0.1 },
+      { k: 'h', t: 'num', label: 'Höhe', unit: 'm', min: 0.2, max: 40, step: 0.1 },
+      { k: 'opacity', t: 'num', label: 'Deckkraft', unit: '%', min: 2, max: 100, step: 1, range: true },
+      { k: 'color', t: 'color', label: 'Farbe' },
+      { k: 'media', t: 'media', label: 'Projektion', show: o => o.kind !== 'faden' },
+      { k: 'brightness', t: 'num', label: 'Helligkeit Projektion', unit: '%', min: 0, max: 300, step: 1, range: true, show: o => o.kind !== 'faden' && !!o.media }
+    ]
+  },
+
   truss: {
     label: 'Traverse', icon: '⊞',
     defaults: { length: 8, size: 0.3, color: BLACK, pos: { x: 0, y: 5.8, z: 1.5 } },
