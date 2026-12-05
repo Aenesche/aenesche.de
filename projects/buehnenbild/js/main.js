@@ -25,11 +25,12 @@ function normalize(o) {
   return { ...clone(d), ...o, pos: { x: 0, y: 0, z: 0, ...d.pos, ...o.pos }, rot: { x: 0, y: 0, z: 0, ...d.rot, ...o.rot } };
 }
 const make = (type, extra = {}) => normalize({ id: uid(), type, ...extra });
-const fresh = () => ({ stage: clone(DEFAULT_STAGE), objects: [] });
+const fresh = () => ({ stage: clone(DEFAULT_STAGE), objects: [], groups: [] });
 function migrate(s) {
   const d = clone(DEFAULT_STAGE);
   s.stage = { ...d, ...s.stage, soffits: { ...d.soffits, ...(s.stage || {}).soffits }, env: { ...d.env, ...(s.stage || {}).env } };
   s.objects = (s.objects || []).filter(o => TYPES[o.type]).map(normalize);
+  s.groups = (s.groups || []).map(g => ({ name: 'Gruppe', effect: 'an', bpm: 120, members: [], ...g }));
   return s;
 }
 function demo() {
@@ -125,6 +126,14 @@ function curtainGeo(w, h) {
   geo.computeVertexNormals();
   return geo;
 }
+// Stoff lässt Licht durch: Licht von hinten erhellt auch die Vorderseite (inkl. Schatten darauf)
+const LAMBERT_TRANSLUCENT = THREE.ShaderChunk.lights_lambert_pars_fragment
+  .replace('float dotNL = saturate( dot( geometryNormal, directLight.direction ) );', 'float dNL = dot( geometryNormal, directLight.direction ); float dotNL = dNL > 0.0 ? dNL : -dNL * 0.15;');
+function translucent(mat) {
+  mat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <lights_lambert_pars_fragment>', LAMBERT_TRANSLUCENT); };
+  mat.customProgramCacheKey = () => 'translucent';
+  return mat;
+}
 function cylBetween(a, b, r, seg = 6) {
   const len = a.distanceTo(b);
   const geo = new THREE.CylinderGeometry(r, r, len, seg, 1, true);
@@ -210,8 +219,15 @@ function applyEnv() {
   renderer.toneMappingExposure = E.exposure;
   bloom.strength = E.bloom;
   scene.fog.density = 0.006 + E.haze / 100 * 0.012;
-  renderer.shadowMap.enabled = E.shadows;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  updateShadowMap();
+}
+
+function updateShadowMap() {
+  const want = !!(state.stage.env.shadows || state.objects.some(o => o.type === 'light' && o.shadow && !o.hidden));
+  if (renderer.shadowMap.enabled === want) return;
+  renderer.shadowMap.enabled = want;
+  scene.traverse(m => { if (m.material) [].concat(m.material).forEach(x => x.needsUpdate = true); });
 }
 
 // ================= Objekte =================
@@ -303,10 +319,13 @@ const builders = {
     const tube = new THREE.Mesh(geo, mat);
     tube.userData.noShadow = true;
     g.add(tube);
+    let pl = null;
     if (o.castLight && o.glow > 0) {
-      const pl = new THREE.PointLight(col, o.glow / 100 * 30 * Math.max(1, o.length), 7, 2);
+      pl = new THREE.PointLight(col, o.glow / 100 * 30 * Math.max(1, o.length), 7, 2);
       g.add(pl);
     }
+    const on = mat.color.clone(), off = col.clone().multiplyScalar(0.1), plBase = pl ? pl.intensity : 0;
+    g.userData.fx = f => { mat.color.copy(off).lerp(on, f); if (pl) pl.intensity = plBase * f; };
     return g;
   },
 
@@ -346,9 +365,10 @@ const builders = {
     }
     const geo = o.kind === 'gaze' ? new THREE.PlaneGeometry(o.w, o.h) : curtainGeo(o.w, o.h);
     geo.translate(0, o.h / 2, 0);
-    const mat = new THREE.MeshStandardMaterial({ color: o.color, roughness: 1, transparent: true, opacity: op, side: THREE.DoubleSide, depthWrite: false });
+    const mat = translucent(new THREE.MeshLambertMaterial({ color: o.color, transparent: true, opacity: op, side: THREE.DoubleSide, depthWrite: false }));
     const m = new THREE.Mesh(geo, mat);
-    m.userData.noShadow = true;
+    m.userData.noShadow = true;     // wirft keinen Schatten,
+    m.receiveShadow = true;         // fängt aber Schatten auf (Schattenspiel)
     g.add(m);
     if (o.media) {
       media.loadMedia(o.media, o.mediaType).then(({ tex }) => {
@@ -373,9 +393,9 @@ const builders = {
     spot.position.y = -0.16;
     const tgt = new THREE.Object3D(); tgt.position.y = -10;
     g.add(spot, tgt); spot.target = tgt;
-    if (state.stage.env.shadows) {
+    if (state.stage.env.shadows || o.shadow) {
       spot.castShadow = true;
-      spot.shadow.mapSize.set(512, 512);
+      spot.shadow.mapSize.setScalar(o.shadow ? 1024 : 512);
       spot.shadow.bias = -0.0004;
       spot.shadow.camera.near = 0.3; spot.shadow.camera.far = 40;
     }
@@ -390,6 +410,10 @@ const builders = {
       cone.userData.noPick = cone.userData.noShadow = true;
       g.add(cone);
     }
+    const spotBase = spot.intensity, lensBase = lens.material.color.clone();
+    const coneU = g.children.find(c => c.material && c.material.uniforms)?.material.uniforms.strength;
+    const coneBase = coneU ? coneU.value : 0;
+    g.userData.fx = f => { spot.intensity = spotBase * f; lens.material.color.copy(lensBase).multiplyScalar(Math.max(f, 0.05)); if (coneU) coneU.value = coneBase * f; };
     return g;
   }
 };
@@ -553,6 +577,7 @@ function delSel() {
   tc.detach();
   for (const id of sel) { const g = objMap.get(id); objRoot.remove(g); dispose(g); objMap.delete(id); }
   state.objects = state.objects.filter(o => !sel.includes(o.id));
+  state.groups.forEach(gr => gr.members = gr.members.filter(id => !sel.includes(id)));
   select(null); commit();
 }
 // id gegeben: nur dieses Objekt (Liste), sonst ganze Auswahl
@@ -720,6 +745,8 @@ function field(def, obj, onChange) {
       chips.append(b);
     }
     frag.append(el('div', { className: 'row wide' }, lab, chips));
+  } else if (def.t === 'hint') {
+    frag.append(el('div', { className: 'hint', textContent: def.text }));
   } else if (def.t === 'media') {
     frag.append(mediaField(obj, onChange));
   }
@@ -770,6 +797,89 @@ async function fitAspect(o) {
 
 function sec(title, ...kids) { return el('div', { className: 'sec' }, el('h3', { textContent: title }), ...kids); }
 
+// ================= Gruppen & Effekte =================
+let fxPlaying = true, fxT = 0;
+const isFx = id => ['light', 'neon'].includes(byId(id)?.type);
+const hash = (a, b) => { const x = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return x - Math.floor(x); };
+// Helligkeit 0..1 für Mitglied i von n
+function fxValue(gr, i, n, t) {
+  const ph = t * gr.bpm / 60;
+  switch (gr.effect) {
+    case 'aus': return 0;
+    case 'blinken': return ph % 1 < 0.5 ? 1 : 0;
+    case 'pulsieren': return 0.5 - 0.5 * Math.cos(ph * Math.PI * 2);
+    case 'flackern': { const r = hash(Math.floor(ph * 6 + i * 3.7), i); return r < 0.3 ? 0.08 : 0.7 + 0.3 * r; }
+    case 'lauflicht': { const d = ((ph - i) % n + n) % n; return d < 1 ? 1 - d * 0.7 : 0; }
+    case 'welle': return 0.5 + 0.5 * Math.sin((ph - i / n) * Math.PI * 2);
+    case 'zufall': return Math.floor(hash(Math.floor(ph), 7) * n) === i ? 1 : 0;
+    default: return 1;
+  }
+}
+function applyFx(dt) {
+  if (fxPlaying) fxT += dt;
+  const memb = new Map();
+  for (const gr of state.groups) {
+    const ids = gr.members.filter(id => objMap.has(id));
+    ids.forEach((id, i) => memb.set(id, [gr, i, ids.length]));
+  }
+  for (const [id, g] of objMap) {
+    if (!g.userData.fx) continue;
+    const m = memb.get(id);
+    g.userData.fx(m ? fxValue(m[0], m[1], m[2], fxT) : 1);
+  }
+}
+function takeIds(ids) { state.groups.forEach(gr => gr.members = gr.members.filter(id => !ids.includes(id))); }
+function groupFromSel() {
+  const ids = sel.filter(isFx);
+  if (!ids.length) return toast('Nur Scheinwerfer und Neon lassen sich gruppieren');
+  takeIds(ids);
+  state.groups.push({ id: uid(), name: 'Gruppe ' + (state.groups.length + 1), effect: 'an', bpm: 120, members: ids });
+  tab = 'groups'; renderPanel(); commit();
+  toast('Gruppe erstellt - Reihenfolge = Auswahl-Reihenfolge');
+}
+function groupSelect(o) {
+  const cur = state.groups.find(gr => gr.members.includes(o.id));
+  const s = el('select');
+  s.append(el('option', { value: '', textContent: '- keine -' }));
+  for (const gr of state.groups) s.append(el('option', { value: gr.id, textContent: gr.name, selected: gr === cur }));
+  s.onchange = () => { takeIds([o.id]); const gr = state.groups.find(x => x.id === s.value); if (gr) gr.members.push(o.id); commit(); };
+  return el('div', { className: 'row' }, el('label', { textContent: 'Gruppe' }), s);
+}
+const EFFECTS = [['an', 'An'], ['aus', 'Aus'], ['blinken', 'Blinken'], ['pulsieren', 'Pulsieren'], ['flackern', 'Flackern'], ['lauflicht', 'Lauflicht (Reihenfolge)'], ['welle', 'Welle'], ['zufall', 'Zufall']];
+function groupsPanel() {
+  const out = [el('div', { className: 'chips', style: 'margin-bottom:6px' },
+    el('button', { textContent: fxPlaying ? '❚❚ Effekte pausieren' : '▶ Effekte abspielen', onclick: () => { fxPlaying = !fxPlaying; renderPanel(); } }),
+    el('button', { textContent: '+ Gruppe aus Auswahl', onclick: groupFromSel, disabled: !sel.some(isFx) }))];
+  if (!state.groups.length) out.push(el('div', { className: 'hint', textContent: 'Scheinwerfer und Neon mit Shift + Klick (oder „Mehrfach“) nacheinander auswählen, dann „Gruppe aus Auswahl“. Die Klick-Reihenfolge ist die Reihenfolge fürs Lauflicht.' }));
+  const live = l => { if (l) commit(); };
+  state.groups.forEach((gr, gi) => {
+    gr.members = gr.members.filter(id => byId(id));
+    const box = el('div', { className: 'grp' });
+    box.append(field({ k: 'name', t: 'text', label: 'Name' }, gr, live),
+      field({ k: 'effect', t: 'select', label: 'Effekt', options: EFFECTS }, gr, live),
+      field({ k: 'bpm', t: 'num', label: 'Tempo', unit: 'BPM', min: 10, max: 300, step: 1, range: true }, gr, live));
+    const list = el('div', { className: 'mlist' });
+    gr.members.forEach((id, i) => {
+      const o = byId(id);
+      const mv = d => () => { const j = i + d; if (j < 0 || j >= gr.members.length) return; [gr.members[i], gr.members[j]] = [gr.members[j], gr.members[i]]; renderPanel(); commit(); };
+      list.append(el('div', { className: 'mrow' },
+        el('span', { className: 'ic', textContent: (i + 1) + '.' }),
+        el('span', { className: 'n', textContent: describe(o) }),
+        o.color ? Object.assign(el('i', { className: 'dot' }), { style: 'background:' + o.color }) : null,
+        el('button', { textContent: '↑', title: 'Früher', onclick: mv(-1), disabled: i === 0 }),
+        el('button', { textContent: '↓', title: 'Später', onclick: mv(1), disabled: i === gr.members.length - 1 }),
+        el('button', { textContent: '✕', title: 'Aus Gruppe entfernen', onclick: () => { gr.members.splice(i, 1); renderPanel(); commit(); } })));
+    });
+    if (!gr.members.length) list.append(el('div', { className: 'hint', textContent: 'Leer - Objekte auswählen und „+ Auswahl“ tippen.' }));
+    box.append(list, el('div', { className: 'chips' },
+      el('button', { textContent: 'Auswählen', onclick: () => { sel = []; gr.members.forEach((id, k) => select(id, k > 0)); tab = 'groups'; renderPanel(); } }),
+      el('button', { textContent: '+ Auswahl', disabled: !sel.some(isFx), onclick: () => { const ids = sel.filter(isFx).filter(id => !gr.members.includes(id)); takeIds(ids); gr.members.push(...ids); renderPanel(); commit(); } }),
+      el('button', { textContent: 'Löschen', className: 'danger', onclick: () => { state.groups.splice(gi, 1); renderPanel(); commit(); } })));
+    out.push(box);
+  });
+  return out;
+}
+
 function renderPanel() {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   const body = $('pbody');
@@ -777,6 +887,7 @@ function renderPanel() {
   xyzInputs = null;
   if (tab === 'stage') body.append(...stagePanel());
   else if (tab === 'obj') body.append(...objPanel());
+  else if (tab === 'groups') body.append(...groupsPanel());
   else body.append(listPanel());
 }
 
@@ -827,6 +938,7 @@ function multiPanel() {
       el('button', { textContent: 'Duplizieren', onclick: dupSel }),
       el('button', { textContent: allHidden ? 'Einblenden' : 'Verbergen', onclick: () => toggleHidden() }),
       el('button', { textContent: 'Auswahl aufheben', onclick: () => select(null) }),
+      sel.some(isFx) ? el('button', { textContent: 'Als Gruppe', onclick: groupFromSel }) : null,
       el('button', { textContent: 'Löschen', className: 'danger', onclick: delSel }))
   ];
 }
@@ -860,7 +972,7 @@ function objPanel() {
   const r = xyz('rot', { x: 'X kippen', y: 'Y drehen', z: 'Z rollen' }, '°', 15);
   xyzInputs = { pos: p.ins, rot: r.ins };
   return [
-    sec(T.icon + '  ' + T.label, ...fields),
+    sec(T.icon + '  ' + T.label, ...fields, isFx(o.id) ? groupSelect(o) : null),
     sec('Position (m)', p.grid),
     sec('Drehung (°)', r.grid),
     el('div', { className: 'chips' },
@@ -985,10 +1097,12 @@ renderer.setAnimationLoop(() => {
     if (tween.t >= 1) tween = null;
   }
   orbit.update();
+  updateShadowMap();
+  applyFx(dt);
   while (selBoxes.length < sel.length) { const h = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#ffb347')); selBoxes.push(h); selGroup.add(h); }
   selBoxes.forEach((h, i) => { const g = objMap.get(sel[i]); h.visible = !!g; if (g) h.box.copy(bbox(g)); });
   composer.render();
 });
 
 // Für Tests
-window.__bb = { state: () => state, addObject, select, toast, sel: () => sel, screenOf: () => { const v = pivot.getWorldPosition(new THREE.Vector3()).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; } };
+window.__bb = { scene, renderer, state: () => state, addObject, select, toast, sel: () => sel, screenOf: () => { const v = pivot.getWorldPosition(new THREE.Vector3()).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; } };

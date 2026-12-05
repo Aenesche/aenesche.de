@@ -98,7 +98,8 @@ export const TYPES = {
       { k: 'intensity', t: 'num', label: 'Dimmer', unit: '%', min: 0, max: 100, step: 1, range: true },
       { k: 'angle', t: 'num', label: 'Abstrahlwinkel', unit: '°', min: 1, max: 90, step: 1, range: true },
       { k: 'penumbra', t: 'num', label: 'Weichheit', min: 0, max: 1, step: 0.05, range: true },
-      { k: 'beam', t: 'bool', label: 'Lichtkegel sichtbar' }
+      { k: 'beam', t: 'bool', label: 'Lichtkegel sichtbar' },
+      { k: 'shadow', t: 'bool', label: 'Wirft Schatten (z. B. auf Vorhang)' }
     ]
   },
 
@@ -112,6 +113,8 @@ export const TYPES = {
       { k: 'opacity', t: 'num', label: 'Deckkraft', unit: '%', min: 2, max: 100, step: 1, range: true },
       { k: 'color', t: 'color', label: 'Farbe' },
       { k: 'media', t: 'media', label: 'Projektion', show: o => o.kind !== 'faden' },
+      { k: 'note', t: 'hint', text: 'Schattenspiel: Scheinwerfer hinter den Vorhang hängen, auf das Publikum richten und dort „Wirft Schatten“ anhaken. Objekte dazwischen werfen dann Schatten auf den Vorhang.', show: o => o.kind !== 'faden' },
+      { k: 'note2', t: 'hint', text: 'Fadenvorhang fängt keine Schatten auf - dafür Falten oder Gaze nehmen.', show: o => o.kind === 'faden' },
       { k: 'brightness', t: 'num', label: 'Helligkeit Projektion', unit: '%', min: 0, max: 300, step: 1, range: true, show: o => o.kind !== 'faden' && !!o.media }
     ]
   },
