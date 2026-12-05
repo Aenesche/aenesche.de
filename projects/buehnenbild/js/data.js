@@ -6,7 +6,7 @@ export const BLACK = '#161617';
 export const DEFAULT_STAGE = {
   width: 10,          // Bühnenbreite
   depth: 7,           // Bühnentiefe
-  height: 1.0,        // Bühnenhöhe über Saalboden
+  height: 1.0,        // Podesthöhe der Bühne über Saalboden
   roomHeight: 8,      // Höhe bis Decke (über Bühnenboden)
   color: BLACK,
   gloss: 0.35,        // Glanz Tanzteppich 0..1
@@ -54,9 +54,9 @@ export const TYPES = {
       { k: 'hpre', t: 'preset', label: 'Höhe', options: [
         ['20', { h: 0.2 }], ['40', { h: 0.4 }], ['60', { h: 0.6 }], ['80', { h: 0.8 }], ['100 cm', { h: 1 }]
       ] },
-      { k: 'w', t: 'num', label: 'Breite', unit: 'm', min: 0.1, max: 20, step: 0.1 },
-      { k: 'd', t: 'num', label: 'Tiefe', unit: 'm', min: 0.1, max: 20, step: 0.1 },
-      { k: 'h', t: 'num', label: 'Höhe', unit: 'm', min: 0.05, max: 4, step: 0.05 },
+      { k: 'w', t: 'num', label: 'Breite', unit: 'm', min: 0.1, max: 60, step: 0.1 },
+      { k: 'd', t: 'num', label: 'Tiefe', unit: 'm', min: 0.1, max: 60, step: 0.1 },
+      { k: 'h', t: 'num', label: 'Höhe', unit: 'm', min: 0.05, max: 6, step: 0.05 },
       { k: 'skirt', t: 'bool', label: 'Molton-Verkleidung' },
       { k: 'color', t: 'color', label: 'Farbe' }
     ]
@@ -67,8 +67,8 @@ export const TYPES = {
     defaults: { shape: 'gerade', length: 2, h: 1, thick: 0.035, color: '#ff2d55', glow: 70, castLight: true, pos: { x: 0, y: 1.5, z: 0 } },
     fields: [
       { k: 'shape', t: 'select', label: 'Form', options: [['gerade', 'Gerade Röhre'], ['ring', 'Ring'], ['rechteck', 'Rechteck'], ['bogen', 'Bogen']] },
-      { k: 'length', t: 'num', label: 'Länge / Ø / Breite', unit: 'm', min: 0.1, max: 20, step: 0.1 },
-      { k: 'h', t: 'num', label: 'Höhe (Rechteck)', unit: 'm', min: 0.1, max: 10, step: 0.1, show: o => o.shape === 'rechteck' },
+      { k: 'length', t: 'num', label: 'Länge / Ø / Breite', unit: 'm', min: 0.1, max: 40, step: 0.1 },
+      { k: 'h', t: 'num', label: 'Höhe (Rechteck)', unit: 'm', min: 0.1, max: 40, step: 0.1, show: o => o.shape === 'rechteck' },
       { k: 'thick', t: 'num', label: 'Dicke', unit: 'm', min: 0.005, max: 0.3, step: 0.005 },
       { k: 'color', t: 'color', label: 'Farbe', swatches: true },
       { k: 'glow', t: 'num', label: 'Helligkeit', unit: '%', min: 0, max: 100, step: 1, range: true },
@@ -82,8 +82,8 @@ export const TYPES = {
     fields: [
       { k: 'kind', t: 'select', label: 'Art', options: [['led', 'LED-Wand'], ['leinwand', 'Leinwand (Projektion)'], ['tv', 'Monitor / TV']] },
       { k: 'media', t: 'media', label: 'Bild / Video' },
-      { k: 'w', t: 'num', label: 'Breite', unit: 'm', min: 0.2, max: 30, step: 0.1 },
-      { k: 'h', t: 'num', label: 'Höhe', unit: 'm', min: 0.2, max: 15, step: 0.05 },
+      { k: 'w', t: 'num', label: 'Breite', unit: 'm', min: 0.2, max: 60, step: 0.1 },
+      { k: 'h', t: 'num', label: 'Höhe', unit: 'm', min: 0.2, max: 40, step: 0.05 },
       { k: 'brightness', t: 'num', label: 'Helligkeit', unit: '%', min: 0, max: 200, step: 1, range: true },
       { k: 'color', t: 'color', label: 'Farbe ohne Medium' }
     ]
@@ -106,7 +106,7 @@ export const TYPES = {
     label: 'Traverse', icon: '⊞',
     defaults: { length: 8, size: 0.3, color: BLACK, pos: { x: 0, y: 5.8, z: 1.5 } },
     fields: [
-      { k: 'length', t: 'num', label: 'Länge', unit: 'm', min: 0.5, max: 30, step: 0.5 },
+      { k: 'length', t: 'num', label: 'Länge', unit: 'm', min: 0.5, max: 60, step: 0.5 },
       { k: 'size', t: 'num', label: 'Querschnitt', unit: 'm', min: 0.15, max: 0.6, step: 0.05 },
       { k: 'color', t: 'color', label: 'Farbe' }
     ]
@@ -117,9 +117,9 @@ export const TYPES = {
     defaults: { name: 'Amp', w: 0.7, d: 0.4, h: 0.6, color: '#1e1e20' },
     fields: [
       { k: 'name', t: 'text', label: 'Name' },
-      { k: 'w', t: 'num', label: 'Breite', unit: 'm', min: 0.05, max: 20, step: 0.05 },
-      { k: 'd', t: 'num', label: 'Tiefe', unit: 'm', min: 0.05, max: 20, step: 0.05 },
-      { k: 'h', t: 'num', label: 'Höhe', unit: 'm', min: 0.05, max: 10, step: 0.05 },
+      { k: 'w', t: 'num', label: 'Breite', unit: 'm', min: 0.05, max: 60, step: 0.05 },
+      { k: 'd', t: 'num', label: 'Tiefe', unit: 'm', min: 0.05, max: 60, step: 0.05 },
+      { k: 'h', t: 'num', label: 'Höhe', unit: 'm', min: 0.05, max: 40, step: 0.05 },
       { k: 'color', t: 'color', label: 'Farbe' }
     ]
   },

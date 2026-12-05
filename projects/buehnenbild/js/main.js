@@ -61,7 +61,7 @@ renderer.toneMapping = THREE.NeutralToneMapping;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#050506');
 scene.fog = new THREE.FogExp2('#050506', 0.012);
-const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 300);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 500);
 camera.position.set(...VIEWS.totale.pos);
 
 const composer = new EffectComposer(renderer);
@@ -84,7 +84,7 @@ scene.add(stageRoot);
 const orbit = new OrbitControls(camera, canvas);
 orbit.enableDamping = true;
 orbit.maxPolarAngle = Math.PI * 0.495;
-orbit.minDistance = 1; orbit.maxDistance = 70;
+orbit.minDistance = 1; orbit.maxDistance = 150;
 orbit.target.set(...VIEWS.totale.target);
 
 const tc = new TransformControls(camera, canvas);
@@ -145,7 +145,7 @@ function buildStage() {
   const S = state.stage, so = S.soffits, W = S.width, D = S.depth, H = S.height;
   stageRoot.position.y = H;
 
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), std('#08080a', 1));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(300, 300), std('#08080a', 1));
   floor.rotation.x = -Math.PI / 2; floor.position.y = -H; floor.userData.noPick = true;
   stageMesh.add(floor);
 
@@ -170,6 +170,11 @@ function buildStage() {
     const grid = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts),
       new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.07 }));
     stageMesh.add(grid);
+    // Umriss des Bühnenraums bis zur Decke
+    const room = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(W, S.roomHeight, D)),
+      new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.06 }));
+    room.position.y = S.roomHeight / 2;
+    stageMesh.add(room);
   }
 
   // Soffitten, Gassen, Rückprospekt
@@ -177,20 +182,20 @@ function buildStage() {
   const n = Math.max(0, Math.round(so.count));
   const zs = [];
   for (let i = 0; i < n; i++) zs.push(n === 1 ? D / 2 - 0.3 : D / 2 - 0.3 - i * (D - 0.9) / (n - 1));
-  const topY = so.bottom + so.drop;
+  const topY = so.bottom + so.drop, RH = S.roomHeight;
   for (const z of zs) {
     const sf = new THREE.Mesh(curtainGeo(W + 1, so.drop), vel());
     sf.position.set(0, so.bottom + so.drop / 2, z);
     stageMesh.add(sf);
     if (so.legs) for (const side of [-1, 1]) {
-      const leg = new THREE.Mesh(curtainGeo(so.legWidth, topY), vel());
-      leg.position.set(side * (W / 2 - so.legWidth / 2 + 0.2), topY / 2, z - 0.08);
+      const leg = new THREE.Mesh(curtainGeo(so.legWidth, RH), vel());
+      leg.position.set(side * (W / 2 - so.legWidth / 2 + 0.2), RH / 2, z - 0.08);
       stageMesh.add(leg);
     }
   }
   if (so.backdrop) {
-    const bd = new THREE.Mesh(curtainGeo(W + 1, Math.max(topY, 1)), vel());
-    bd.position.set(0, Math.max(topY, 1) / 2, -D / 2 + 0.06);
+    const bd = new THREE.Mesh(curtainGeo(W + 1, RH), vel());
+    bd.position.set(0, RH / 2, -D / 2 + 0.06);
     stageMesh.add(bd);
   }
   stageMesh.traverse(m => { if (m.isMesh) { m.userData.noPick = true; if (!m.userData.noShadow) m.receiveShadow = m.castShadow = true; } });
@@ -348,7 +353,7 @@ const builders = {
     }
     const haze = state.stage.env.haze / 100;
     if (o.beam && haze > 0 && dim > 0) {
-      const L = 16, R = Math.tan(rad(Math.min(89, o.angle) / 2)) * L;
+      const L = Math.max(16, state.stage.roomHeight * 2.5), R = Math.tan(rad(Math.min(89, o.angle) / 2)) * L;
       const geo = new THREE.ConeGeometry(R, L, 40, 1, true);
       geo.translate(0, -L / 2, 0);
       const k = THREE.MathUtils.clamp(20 / o.angle, 0.35, 3);
@@ -510,7 +515,7 @@ function dropSel() {
 // Kamera-Ansichten
 let tween = null;
 function goView(key) {
-  const v = VIEWS[key], s = Math.max(state.stage.width / 10, state.stage.depth / 7, 0.6);
+  const v = VIEWS[key], s = Math.max(state.stage.width / 10, state.stage.depth / 7, state.stage.roomHeight / 8, 0.6);
   const H = state.stage.height;
   const to = new THREE.Vector3(v.pos[0] * s, v.pos[1] * (key === 'publikum' ? 1 : s) + (key === 'publikum' ? 0 : H), v.pos[2] * s);
   if (key === 'publikum') to.set(0, H + 0.6, state.stage.depth / 2 + 9 * s);
@@ -693,16 +698,17 @@ function stagePanel() {
   const f = (defs, obj, rebuildObjs) => defs.map(d => field(d, obj, live => st(live, rebuildObjs)));
   return [
     sec('Bühne', ...f([
-      { k: 'width', t: 'num', label: 'Breite', unit: 'm', min: 1, max: 40, step: 0.1 },
-      { k: 'depth', t: 'num', label: 'Tiefe', unit: 'm', min: 1, max: 30, step: 0.1 },
-      { k: 'height', t: 'num', label: 'Bühnenhöhe', unit: 'm', min: 0, max: 3, step: 0.05 },
+      { k: 'width', t: 'num', label: 'Breite', unit: 'm', min: 1, max: 60, step: 0.1 },
+      { k: 'depth', t: 'num', label: 'Tiefe', unit: 'm', min: 1, max: 60, step: 0.1 },
+      { k: 'height', t: 'num', label: 'Podest-Höhe über Saal', unit: 'm', min: 0, max: 6, step: 0.05 },
+      { k: 'roomHeight', t: 'num', label: 'Raumhöhe (bis Decke)', unit: 'm', min: 2, max: 40, step: 0.1 },
       { k: 'color', t: 'color', label: 'Farbe' },
       { k: 'gloss', t: 'num', label: 'Glanz Boden', min: 0, max: 1, step: 0.05, range: true }
     ], S)),
     sec('Soffitten & Vorhänge', ...f([
       { k: 'count', t: 'num', label: 'Anzahl Soffitten', min: 0, max: 12, step: 1 },
       { k: 'bottom', t: 'num', label: 'Unterkante', unit: 'm', min: 0.5, max: 20, step: 0.1 },
-      { k: 'drop', t: 'num', label: 'Soffitten-Höhe', unit: 'm', min: 0.2, max: 10, step: 0.1 },
+      { k: 'drop', t: 'num', label: 'Soffitten-Höhe', unit: 'm', min: 0.2, max: 20, step: 0.1 },
       { k: 'legs', t: 'bool', label: 'Seitenschals (Gassen)' },
       { k: 'legWidth', t: 'num', label: 'Schal-Breite', unit: 'm', min: 0.3, max: 5, step: 0.1 },
       { k: 'backdrop', t: 'bool', label: 'Rückprospekt' },
