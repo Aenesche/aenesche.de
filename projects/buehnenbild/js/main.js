@@ -91,9 +91,9 @@ const tc = new TransformControls(camera, canvas);
 tc.setSize(matchMedia('(pointer: coarse)').matches ? 1.3 : 0.9);
 scene.add(tc.getHelper());
 
-const selBox = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#ffb347'));
-selBox.visible = false;
-scene.add(selBox);
+const selBoxes = [];   // ein Rahmen pro ausgewähltem Objekt
+const selGroup = new THREE.Group();
+scene.add(selGroup);
 
 function resize() {
   const w = innerWidth, h = innerHeight;
@@ -395,7 +395,7 @@ const builders = {
 };
 
 const objMap = new Map();
-let selId = null;
+let sel = [], selId = null;   // selId nur bei genau einem Objekt
 
 function buildObject(o) {
   const old = objMap.get(o.id);
@@ -412,14 +412,14 @@ function buildObject(o) {
   g.visible = !o.hidden;
   objRoot.add(g);
   objMap.set(o.id, g);
-  if (o.id === selId) tc.attach(g);
+  if (sel.includes(o.id)) attachGizmo();
   return g;
 }
 function buildAll() {
   for (const g of objMap.values()) { if (tc.object === g) tc.detach(); objRoot.remove(g); dispose(g); }
   objMap.clear();
   state.objects.forEach(buildObject);
-  if (selId && !objMap.has(selId)) select(null);
+  if (sel.some(id => !objMap.has(id))) select(null); else attachGizmo();
 }
 const byId = id => state.objects.find(o => o.id === id);
 
@@ -453,33 +453,67 @@ function undo() { if (!undoStack.length) return; redoStack.push(snap); restore(u
 function redo() { if (!redoStack.length) return; undoStack.push(snap); restore(redoStack.pop()); }
 
 // ================= Auswahl & Transform =================
-let mode = 'translate', snapOn = true;
-function select(id) {
-  selId = id && objMap.has(id) ? id : null;
-  const g = selId ? objMap.get(selId) : null;
-  if (g) tc.attach(g); else tc.detach();
-  selBox.visible = !!g;
-  if (g && tab !== 'obj' && tab !== 'list') tab = 'obj';
+let mode = 'translate', snapOn = true, multiMode = false;
+const pivot = new THREE.Object3D();   // Griff für Mehrfachauswahl
+objRoot.add(pivot);
+let multi0 = null;
+// id = null: Auswahl leeren (außer add). add = Shift/Mehrfach: umschalten
+function select(id, add = false) {
+  if (!id) { if (!add) sel = []; }
+  else if (add) sel = sel.includes(id) ? sel.filter(x => x !== id) : [...sel, id];
+  else sel = [id];
+  sel = sel.filter(x => objMap.has(x));
+  selId = sel.length === 1 ? sel[0] : null;
+  attachGizmo();
+  if (sel.length && tab === 'stage') tab = 'obj';
   renderPanel(); refreshChrome();
+}
+function attachGizmo() {
+  tc.detach();
+  if (sel.some(id => !objMap.has(id))) return;   // noch im Aufbau
+  if (sel.length === 1) tc.attach(objMap.get(sel[0]));
+  else if (sel.length > 1) {
+    pivot.position.copy(objMap.get(sel.at(-1)).position);
+    pivot.rotation.set(0, 0, 0);
+    tc.attach(pivot);
+  }
 }
 function applyTcSettings() {
   tc.setMode(mode);
-  tc.setSpace(mode === 'rotate' ? 'local' : 'world');
+  tc.setSpace(mode === 'rotate' && sel.length < 2 ? 'local' : 'world');
   tc.setTranslationSnap(snapOn ? 0.1 : null);
   tc.setRotationSnap(snapOn ? rad(15) : null);
   $('tMove').classList.toggle('on', mode === 'translate');
   $('tRot').classList.toggle('on', mode === 'rotate');
   $('tSnap').classList.toggle('on', snapOn);
+  $('tMulti').classList.toggle('on', multiMode);
 }
 function syncFromGizmo() {
-  const o = byId(selId), g = objMap.get(selId);
-  if (!o || !g) return;
-  o.pos = { x: r3(g.position.x), y: r3(g.position.y), z: r3(g.position.z) };
-  o.rot = { x: Math.round(deg(g.rotation.x) * 10) / 10, y: Math.round(deg(g.rotation.y) * 10) / 10, z: Math.round(deg(g.rotation.z) * 10) / 10 };
+  for (const id of sel) {
+    const o = byId(id), g = objMap.get(id);
+    if (!o || !g) continue;
+    o.pos = { x: r3(g.position.x), y: r3(g.position.y), z: r3(g.position.z) };
+    o.rot = { x: Math.round(deg(g.rotation.x) * 10) / 10, y: Math.round(deg(g.rotation.y) * 10) / 10, z: Math.round(deg(g.rotation.z) * 10) / 10 };
+  }
   updateXYZInputs();
 }
-tc.addEventListener('dragging-changed', e => { orbit.enabled = !e.value; if (!e.value) { syncFromGizmo(); commit(); } });
-tc.addEventListener('objectChange', syncFromGizmo);
+tc.addEventListener('dragging-changed', e => {
+  orbit.enabled = !e.value;
+  if (e.value && sel.length > 1) {
+    pivot.updateMatrix();
+    const inv = pivot.matrix.clone().invert();
+    multi0 = sel.map(id => { const g = objMap.get(id); g.updateMatrix(); return [g, inv.clone().multiply(g.matrix)]; });
+  }
+  if (!e.value) { syncFromGizmo(); multi0 = null; commit(); if (sel.length > 1) attachGizmo(); }
+});
+const _m = new THREE.Matrix4();
+tc.addEventListener('objectChange', () => {
+  if (multi0) {
+    pivot.updateMatrix();
+    for (const [g, rel] of multi0) { _m.multiplyMatrices(pivot.matrix, rel).decompose(g.position, g.quaternion, g.scale); g.scale.set(1, 1, 1); }
+  }
+  syncFromGizmo();
+});
 
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 let down = null;
@@ -494,7 +528,7 @@ canvas.addEventListener('pointerup', e => {
   const hits = ray.intersectObjects(objRoot.children, true).filter(h => !h.object.userData.noPick && shown(h.object));
   let hit = hits[0] && hits[0].object;
   while (hit && !hit.userData.id) hit = hit.parent;
-  select(hit ? hit.userData.id : null);
+  select(hit ? hit.userData.id : null, e.shiftKey || multiMode);
 });
 
 // ================= Aktionen =================
@@ -515,42 +549,55 @@ function addObject(type) {
   commit();
 }
 function delSel() {
-  if (!selId) return;
-  const g = objMap.get(selId);
-  tc.detach(); objRoot.remove(g); dispose(g); objMap.delete(selId);
-  state.objects = state.objects.filter(o => o.id !== selId);
+  if (!sel.length) return;
+  tc.detach();
+  for (const id of sel) { const g = objMap.get(id); objRoot.remove(g); dispose(g); objMap.delete(id); }
+  state.objects = state.objects.filter(o => !sel.includes(o.id));
   select(null); commit();
 }
-function toggleHidden(id = selId) {
-  const o = byId(id); if (!o) return;
-  o.hidden = !o.hidden;
-  if (!o.hidden) delete o.hidden;
-  objMap.get(id).visible = !o.hidden;
-  renderPanel(); commit();
+// id gegeben: nur dieses Objekt (Liste), sonst ganze Auswahl
+function toggleHidden(id) {
+  const ids = id ? [id] : sel;
+  const objs = ids.map(byId).filter(Boolean); if (!objs.length) return;
+  const hide = !objs.every(o => o.hidden);
+  for (const o of objs) { if (hide) o.hidden = true; else delete o.hidden; objMap.get(o.id).visible = !hide; }
+  renderPanel(); refreshChrome(); commit();
 }
 function showAll() {
   state.objects.forEach(o => { delete o.hidden; objMap.get(o.id).visible = true; });
-  renderPanel(); commit();
+  renderPanel(); refreshChrome(); commit();
 }
 function dupSel() {
-  const o = byId(selId); if (!o) return;
-  const c = clone(o); c.id = uid();
-  c.pos.x = r3(c.pos.x + (o.type === 'podest' || o.type === 'box' ? o.w : 0.5));
-  state.objects.push(c); buildObject(c); select(c.id); commit();
+  if (!sel.length) return;
+  const single = sel.length === 1 && byId(sel[0]);
+  const off = single && (single.type === 'podest' || single.type === 'box') ? single.w : 0.5;
+  const ids = [];
+  for (const id of sel) {
+    const c = clone(byId(id)); c.id = uid();
+    c.pos.x = r3(c.pos.x + off);
+    state.objects.push(c); buildObject(c); ids.push(c.id);
+  }
+  sel = ids; select(ids[0]); ids.slice(1).forEach(id => select(id, true));
+  commit();
 }
-function dropSel() {
-  const o = byId(selId), g = objMap.get(selId); if (!o) return;
+function dropOne(o) {
+  const g = objMap.get(o.id);
   const b = bbox(g), H = state.stage.height;
   let surface = 0;
   for (const x of state.objects) {
-    if (x.id === o.id || !['podest', 'box'].includes(x.type)) continue;
+    if (sel.includes(x.id) || !['podest', 'box'].includes(x.type)) continue;
     const xb = bbox(objMap.get(x.id));
     if (xb.max.x <= b.min.x + 0.01 || xb.min.x >= b.max.x - 0.01 || xb.max.z <= b.min.z + 0.01 || xb.min.z >= b.max.z - 0.01) continue;
     const top = xb.max.y - H;
     if (top <= b.min.y - H + 0.3) surface = Math.max(surface, top);
   }
   o.pos.y = r3(o.pos.y + surface - (b.min.y - H));
-  buildObject(o); renderPanel(); commit();
+  buildObject(o);
+}
+function dropSel() {
+  if (!sel.length) return;
+  sel.map(byId).forEach(dropOne);
+  attachGizmo(); renderPanel(); commit();
 }
 
 // Kamera-Ansichten
@@ -565,11 +612,11 @@ function goView(key) {
 }
 
 function screenshot() {
-  const vis = [tc.getHelper().visible, selBox.visible];
-  tc.getHelper().visible = false; selBox.visible = false;
+  const vis = [tc.getHelper().visible, selGroup.visible];
+  tc.getHelper().visible = false; selGroup.visible = false;
   composer.render();
   canvas.toBlob(b => download(b, 'buehnenbild.png'));
-  [tc.getHelper().visible, selBox.visible] = vis;
+  [tc.getHelper().visible, selGroup.visible] = vis;
 }
 function download(blob, name) {
   const a = document.createElement('a');
@@ -590,7 +637,7 @@ async function importProject(file) {
     if (!data.state || !data.state.stage) throw new Error('keine Bühnenbild-Datei');
     await media.importMedia(data.media);
     state = migrate(data.state);
-    selId = null; tc.detach();
+    sel = []; selId = null; tc.detach();
     buildStage(); buildAll(); renderPanel(); commit();
     toast('Projekt geladen');
   } catch (e) { toast('Fehler: ' + e.message); }
@@ -767,9 +814,26 @@ function stagePanel() {
   ];
 }
 
+function multiPanel() {
+  const objs = sel.map(byId);
+  const allHidden = objs.every(o => o.hidden);
+  return [
+    sec(`${objs.length} Objekte ausgewählt`,
+      el('div', { className: 'list' }, ...objs.map(o => el('button', { onclick: e => select(o.id, true) },
+        el('span', { className: 'ic', textContent: TYPES[o.type].icon }), el('span', { textContent: describe(o) }), el('span', { className: 'eye', textContent: '✕', title: 'Aus Auswahl entfernen' }))))),
+    el('div', { className: 'hint', textContent: 'Mit dem Griff verschiebst/drehst du alle zusammen. Shift + Klick (oder „Mehrfach“) nimmt Objekte dazu oder raus.' }),
+    el('div', { className: 'chips' },
+      el('button', { textContent: 'Absetzen', onclick: dropSel }),
+      el('button', { textContent: 'Duplizieren', onclick: dupSel }),
+      el('button', { textContent: allHidden ? 'Einblenden' : 'Verbergen', onclick: () => toggleHidden() }),
+      el('button', { textContent: 'Auswahl aufheben', onclick: () => select(null) }),
+      el('button', { textContent: 'Löschen', className: 'danger', onclick: delSel }))
+  ];
+}
 function objPanel() {
+  if (sel.length > 1) return multiPanel();
   const o = byId(selId);
-  if (!o) return [el('div', { className: 'empty', textContent: 'Objekt in der 3D-Ansicht antippen oder links etwas hinzufügen.' })];
+  if (!o) return [el('div', { className: 'empty', textContent: 'Objekt in der 3D-Ansicht antippen oder links etwas hinzufügen. Shift + Klick wählt mehrere aus.' })];
   const T = TYPES[o.type];
   let prevKind = o.kind;
   const onChange = (live, rerender) => {
@@ -830,14 +894,14 @@ function listPanel() {
   if (!state.objects.length) wrap.append(el('div', { className: 'empty', textContent: 'Noch nichts auf der Bühne.' }));
   if (state.objects.some(o => o.hidden)) wrap.append(el('div', { className: 'chips', style: 'margin:0 0 8px' }, el('button', { textContent: 'Alle einblenden', onclick: showAll })));
   for (const o of state.objects) {
-    const b = el('button', { className: o.id === selId ? 'on' : '' },
+    const b = el('button', { className: sel.includes(o.id) ? 'on' : '' },
       el('span', { className: 'ic', textContent: TYPES[o.type].icon }), el('span', { textContent: describe(o) }));
     if (['neon', 'light'].includes(o.type)) { const d = el('i', { className: 'dot' }); d.style.background = o.color; b.append(d); }
     const eye = el('span', { className: 'eye' + (o.hidden ? ' off' : ''), textContent: o.hidden ? '◌' : '●', title: o.hidden ? 'Einblenden' : 'Verbergen' });
     eye.onclick = e => { e.stopPropagation(); toggleHidden(o.id); };
     b.append(eye);
     if (o.hidden) b.classList.add('hid');
-    b.onclick = () => { tab = 'list'; select(o.id); };
+    b.onclick = e => { tab = 'list'; select(o.id, e.shiftKey || multiMode); };
     wrap.append(b);
   }
   return wrap;
@@ -846,9 +910,10 @@ function listPanel() {
 function refreshChrome() {
   $('bUndo').disabled = !undoStack.length;
   $('bRedo').disabled = !redoStack.length;
-  for (const id of ['tDup', 'tDel', 'tDrop', 'tHide']) $(id).disabled = !selId;
-  const so = byId(selId);
-  $('tHide').textContent = so && so.hidden ? '◌ Einblenden' : '◌ Verbergen';
+  for (const id of ['tDup', 'tDel', 'tDrop', 'tHide']) $(id).disabled = !sel.length;
+  const allHidden = sel.length && sel.every(id => byId(id)?.hidden);
+  $('tHide').textContent = allHidden ? '◌ Einblenden' : '◌ Verbergen';
+  applyTcSettings();
   const S = state.stage;
   $('dims').textContent = `Bühne ${fmt(S.width)} × ${fmt(S.depth)} m · Höhe ${fmt(S.height)} m · ${state.objects.length} Objekte`;
 }
@@ -872,6 +937,7 @@ $('tDel').onclick = delSel;
 $('tDup').onclick = dupSel;
 $('tDrop').onclick = dropSel;
 $('tHide').onclick = () => toggleHidden();
+$('tMulti').onclick = () => { multiMode = !multiMode; applyTcSettings(); toast(multiMode ? 'Mehrfachauswahl an - Objekte antippen' : 'Mehrfachauswahl aus'); };
 $('bUndo').onclick = undo;
 $('bRedo').onclick = redo;
 $('bShot').onclick = screenshot;
@@ -880,7 +946,7 @@ $('bImport').onclick = () => $('fileProject').click();
 $('fileProject').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importProject(f); };
 $('bNew').onclick = () => {
   if (!confirm('Neue leere Bühne? (Vorher "Speichern", wenn du das aktuelle behalten willst.)')) return;
-  state = fresh(); selId = null; tc.detach(); buildStage(); buildAll(); tab = 'stage'; renderPanel(); commit();
+  state = fresh(); sel = []; selId = null; tc.detach(); buildStage(); buildAll(); tab = 'stage'; renderPanel(); commit();
 };
 $('panelToggle').onclick = () => $('panel').classList.toggle('closed');
 if (matchMedia('(max-width: 860px)').matches) $('panel').classList.add('closed');
@@ -919,10 +985,10 @@ renderer.setAnimationLoop(() => {
     if (tween.t >= 1) tween = null;
   }
   orbit.update();
-  if (selId && objMap.has(selId)) { selBox.box.copy(bbox(objMap.get(selId))); selBox.visible = true; }
-  else selBox.visible = false;
+  while (selBoxes.length < sel.length) { const h = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#ffb347')); selBoxes.push(h); selGroup.add(h); }
+  selBoxes.forEach((h, i) => { const g = objMap.get(sel[i]); h.visible = !!g; if (g) h.box.copy(bbox(g)); });
   composer.render();
 });
 
 // Für Tests
-window.__bb = { state: () => state, addObject, select, toast };
+window.__bb = { state: () => state, addObject, select, toast, sel: () => sel, screenOf: () => { const v = pivot.getWorldPosition(new THREE.Vector3()).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; } };

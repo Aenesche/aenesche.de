@@ -82,7 +82,7 @@ input[type=checkbox] { accent-color: var(--amber); width: 18px; height: 18px; ju
 .list button.hid > span:not(.eye) { opacity: .4; text-decoration: line-through; }
 .empty { color: var(--dim); padding: 10px 2px; }
 
-#tools { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; gap: 4px; padding: 5px; align-items: center; }
+#tools { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; gap: 4px; padding: 5px; align-items: center; max-width: calc(100vw - 20px); overflow-x: auto; }
 #tools button { border: 0; background: transparent; }
 #tools .sep { width: 1px; height: 22px; background: var(--line); margin: 0 3px; }
 #tools button.on { background: rgba(255,179,71,0.1); }
@@ -144,6 +144,7 @@ input[type=checkbox] { accent-color: var(--amber); width: 18px; height: 18px; ju
   <button id="tRot" title="Drehen (R)">⟳ Drehen</button>
   <span class="sep"></span>
   <button id="tSnap" class="on" title="Am Raster einrasten">Raster 10 cm</button>
+  <button id="tMulti" title="Mehrfachauswahl (oder Shift + Klick)">⊕ Mehrfach</button>
   <span class="sep"></span>
   <button id="tDrop" title="Auf Boden / Podest absetzen">⤓ Absetzen</button>
   <button id="tHide" title="Verbergen / Einblenden (H)">◌ Verbergen</button>
