@@ -83,7 +83,7 @@ stageRoot.add(stageMesh, objRoot);
 scene.add(stageRoot);
 
 const orbit = new OrbitControls(camera, canvas);
-orbit.enableDamping = true;
+orbit.enableDamping = false;   // Kamera stoppt sofort beim Loslassen
 orbit.maxPolarAngle = Math.PI * 0.495;
 orbit.minDistance = 1; orbit.maxDistance = 150;
 orbit.target.set(...VIEWS.totale.target);
