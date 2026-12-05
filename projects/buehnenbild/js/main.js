@@ -5,6 +5,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { DEFAULT_STAGE, TYPES, LIGHT_KINDS, SWATCHES, VIEWS } from './data.js';
 import * as media from './media.js';
@@ -67,6 +68,21 @@ camera.position.set(...VIEWS.totale.pos);
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
+// Fängt kaputte Pixel (NaN/Inf, z. B. Lampe sehr nah an einer Fläche) ab,
+// sonst verschmiert der Glow sie zu flackernden schwarzen Quadraten.
+composer.addPass(new ShaderPass({
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      vec3 rgb = c.rgb;
+      rgb = mix(rgb, vec3(0.0), vec3(isnan(rgb)));
+      rgb = mix(rgb, vec3(40.0), vec3(isinf(rgb)));
+      float a = isnan(c.a) || isinf(c.a) ? 1.0 : clamp(c.a, 0.0, 1.0);
+      gl_FragColor = vec4(clamp(rgb, 0.0, 40.0), a);
+    }`
+}));
 const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.9, 0.5, 0.82);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
