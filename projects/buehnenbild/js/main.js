@@ -67,7 +67,10 @@ const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 500);
 camera.position.set(...VIEWS.totale.pos);
 
 const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
+const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -100, 1000);   // ohne Perspektive
+let cam = camera;   // aktive Kamera
+const renderPass = new RenderPass(scene, camera);
+composer.addPass(renderPass);
 // Fängt kaputte Pixel (NaN/Inf, z. B. Lampe sehr nah an einer Fläche) ab,
 // sonst verschmiert der Glow sie zu flackernden schwarzen Quadraten.
 composer.addPass(new ShaderPass({
@@ -117,6 +120,7 @@ function resize() {
   renderer.setSize(w, h, false);
   composer.setSize(w, h);
   camera.aspect = w / h; camera.updateProjectionMatrix();
+  if (typeof fitOrtho === 'function' && cam === ortho) fitOrtho(false);
 }
 addEventListener('resize', resize);
 resize();
@@ -161,6 +165,37 @@ function capsuleX(len, r) {
   const g = new THREE.CapsuleGeometry(r, Math.max(0.001, len - 2 * r), 4, 12);
   g.rotateZ(Math.PI / 2);
   return g;
+}
+
+// ================= Perspektive an/aus =================
+const tanHalf = () => Math.tan(rad(camera.fov / 2));
+// Ortho-Ausschnitt so groß wie die Perspektive in Zielentfernung; reset = Zoom zurücksetzen
+function fitOrtho(reset) {
+  const h = 2 * cam.position.distanceTo(orbit.target) * tanHalf();
+  const a = innerWidth / innerHeight;
+  if (!reset) { const keepH = (ortho.top - ortho.bottom); ortho.top = keepH / 2; ortho.bottom = -keepH / 2; ortho.left = -keepH / 2 * a; ortho.right = keepH / 2 * a; }
+  else { ortho.top = h / 2; ortho.bottom = -h / 2; ortho.left = -h / 2 * a; ortho.right = h / 2 * a; ortho.zoom = 1; }
+  ortho.updateProjectionMatrix();
+}
+function setOrtho(on) {
+  const want = on ? ortho : camera;
+  if (cam !== want) {
+    if (on) {
+      ortho.position.copy(camera.position); ortho.quaternion.copy(camera.quaternion);
+      cam = ortho; fitOrtho(true);
+    } else {
+      // Perspektive mit gleichem Bildausschnitt wiederherstellen
+      const h = (ortho.top - ortho.bottom) / ortho.zoom;
+      const dir = ortho.position.clone().sub(orbit.target).normalize();
+      camera.position.copy(orbit.target).addScaledVector(dir, h / 2 / tanHalf());
+      camera.quaternion.copy(ortho.quaternion);
+      cam = camera;
+    }
+    orbit.object = cam; tc.camera = cam; renderPass.camera = cam;
+    orbit.update();
+  }
+  const b = document.getElementById('vOrtho');
+  if (b) b.classList.toggle('on', on);
 }
 
 // ================= Bühne =================
@@ -233,6 +268,7 @@ function applyEnv() {
   hemi.intensity = E.work / 100 * 1.6;
   work.intensity = E.work / 100 * 2.2;
   renderer.toneMappingExposure = E.exposure;
+  setOrtho(!!E.ortho);
   bloom.strength = E.bloom;
   scene.fog.density = 0.006 + E.haze / 100 * 0.012;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -563,7 +599,7 @@ canvas.addEventListener('pointerup', e => {
   if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) { down = null; return; }
   down = null;
   ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
-  ray.setFromCamera(ndc, camera);
+  ray.setFromCamera(ndc, cam);
   const shown = m => { for (; m && m !== objRoot; m = m.parent) if (!m.visible) return false; return true; };
   const hits = ray.intersectObjects(objRoot.children, true).filter(h => !h.object.userData.noPick && shown(h.object));
   let hit = hits[0] && hits[0].object;
@@ -648,8 +684,8 @@ function goView(key) {
   const H = state.stage.height;
   const to = new THREE.Vector3(v.pos[0] * s, v.pos[1] * (key === 'publikum' ? 1 : s) + (key === 'publikum' ? 0 : H), v.pos[2] * s);
   if (key === 'publikum') to.set(0, H + 0.6, state.stage.depth / 2 + 9 * s);
-  tween = { t: 0, fp: camera.position.clone(), ft: orbit.target.clone(), tp: to, tt: new THREE.Vector3(v.target[0], v.target[1] * s + H, v.target[2]) };
-  document.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.v === key));
+  tween = { t: 0, fp: cam.position.clone(), ft: orbit.target.clone(), tp: to, tt: new THREE.Vector3(v.target[0], v.target[1] * s + H, v.target[2]) };
+  document.querySelectorAll('#views button[data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === key));
 }
 
 function screenshot() {
@@ -934,6 +970,7 @@ function stagePanel() {
       { k: 'haze', t: 'num', label: 'Dunst (Lichtkegel)', unit: '%', min: 0, max: 100, step: 1, range: true },
       { k: 'bloom', t: 'num', label: 'Glow', min: 0, max: 3, step: 0.05, range: true },
       { k: 'exposure', t: 'num', label: 'Belichtung', min: 0.2, max: 3, step: 0.05, range: true },
+      { k: 'ortho', t: 'bool', label: 'Ohne Perspektive (Grundriss-Look)' },
       { k: 'grid', t: 'bool', label: 'Raster 1 m' },
       { k: 'shadows', t: 'bool', label: 'Schatten (langsamer)' }
     ], S.env, true)),
@@ -1057,6 +1094,14 @@ for (const [k, v] of Object.entries(VIEWS)) {
   b.onclick = () => goView(k);
   $('views').append(b);
 }
+function toggleOrtho() {
+  state.stage.env.ortho = !state.stage.env.ortho;
+  setOrtho(state.stage.env.ortho);
+  if (tab === 'stage') renderPanel();
+  commit();
+  toast(state.stage.env.ortho ? 'Ohne Perspektive' : 'Mit Perspektive');
+}
+$('views').append(el('button', { id: 'vOrtho', textContent: '⟂ Ortho', title: 'Perspektive aus/an (O)', onclick: toggleOrtho }));
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; renderPanel(); $('panel').classList.remove('closed'); });
 $('tMove').onclick = () => { mode = 'translate'; applyTcSettings(); };
 $('tRot').onclick = () => { mode = 'rotate'; applyTcSettings(); };
@@ -1088,6 +1133,7 @@ addEventListener('keydown', e => {
   else if (k === 'delete' || k === 'backspace') { e.preventDefault(); delSel(); }
   else if (k === 'escape') select(null);
   else if (k === 'h') toggleHidden();
+  else if (k === 'o') toggleOrtho();
   else if (k === 'g' || k === 'w') { mode = 'translate'; applyTcSettings(); }
   else if (k === 'r' || k === 'e') { mode = 'rotate'; applyTcSettings(); }
 });
@@ -1100,7 +1146,8 @@ renderPanel();
 refreshChrome();
 goView('totale');
 tween.t = 1;
-camera.position.copy(tween.tp); orbit.target.copy(tween.tt); tween = null;
+cam.position.copy(tween.tp); orbit.target.copy(tween.tt); tween = null;
+if (cam === ortho) fitOrtho(true);
 
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
@@ -1108,8 +1155,9 @@ renderer.setAnimationLoop(() => {
   if (tween) {
     tween.t = Math.min(1, tween.t + dt / 0.7);
     const e = 1 - Math.pow(1 - tween.t, 3);
-    camera.position.lerpVectors(tween.fp, tween.tp, e);
+    cam.position.lerpVectors(tween.fp, tween.tp, e);
     orbit.target.lerpVectors(tween.ft, tween.tt, e);
+    if (cam === ortho) fitOrtho(true);
     if (tween.t >= 1) tween = null;
   }
   orbit.update();
@@ -1121,4 +1169,4 @@ renderer.setAnimationLoop(() => {
 });
 
 // Für Tests
-window.__bb = { scene, renderer, state: () => state, addObject, select, toast, sel: () => sel, screenOf: () => { const v = pivot.getWorldPosition(new THREE.Vector3()).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; } };
+window.__bb = { scene, renderer, state: () => state, addObject, select, toast, sel: () => sel, screenOf: () => { const v = pivot.getWorldPosition(new THREE.Vector3()).project(cam); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; } };

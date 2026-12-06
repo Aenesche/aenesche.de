@@ -24,6 +24,7 @@ export const DEFAULT_STAGE = {
     exposure: 1.0,
     bloom: 0.9,
     haze: 40,         // Dunst % (sichtbare Lichtkegel)
+    ortho: false,     // ohne Perspektive
     grid: true,
     shadows: false
   }
