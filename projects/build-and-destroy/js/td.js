@@ -1,8 +1,9 @@
 import * as THREE from './three.js';
 import { mergeGeometries } from './three.js';
-import { MAP, TD, tdWave, tdMobHp } from './data.js';
+import { MAP, TD, tdWave, tdCoins } from './data.js';
 
-// Tower-Defense (Koop): Runden mit Pause (Shop offen, Maschinen stehen) und Welle (Shop zu, Maschinen arbeiten).
+// Tower-Defense (Koop): Pause (beliebig lang, Shop offen, Bauen mit B, Maschinen stehen, kein Abbauen von Hand)
+// und Runde (Shop zu, Maschinen arbeiten, Abbauen geht). Weiter geht es erst, wenn alle bereit sind (Enter).
 // Klassisch: Gegner laufen einen festen Weg, wer durchkommt kostet Leben.
 // Belagerung: Basis in der Mitte, Gegner kommen von allen Rändern und greifen Bauten an.
 // Gegner rechnet nur der Host (offline: man selbst), die anderen bekommen Positionen.
@@ -28,18 +29,20 @@ export function createTD({ scene, world, pieces, combat, hud, audio, game, mode,
   const siege = mode === 'td_siege';
   const auth = !online || online.host;          // rechnet Gegner, Runden, Leben
   const diff = settings.diff || 'normal', rounds = settings.rounds || 15;
-  const st = { round: 0, state: 'prep', t: 0, lives: (TD.diff[diff] || TD.diff.normal).lives, queue: [], spawnT: 0, left: 0, over: false };
+  const players = () => (online ? online.players : 1);
+  const st = { round: 0, state: 'break', t: 0, lives: TD.lives[diff] || TD.lives.normal, queue: [], spawnT: 0, left: 0, over: false };
   const mobs = [];
   let nextId = 1;
 
   // ---------- Karte vorbereiten ----------
   let path = null, segLen = [], pathLen = 0, pathMesh = null;
+  // Keine Mauer, keine unsichtbare Grenze: das ganze Feld gehört euch
+  MAP.fullField = true;
+  world.removeWall(false);
   if (siege) {
     const cfg = TD.siege[MAP.id] || TD.siege.meadow;
-    MAP.fullField = true; MAP.coreZone = cfg.coreZone; MAP.spawn = cfg.spawn;
-    world.removeWall(false);
+    MAP.coreZone = cfg.coreZone; MAP.spawn = cfg.spawn;
   } else {
-    world.removeWall(true);
     path = (TD.paths[MAP.id] || TD.paths.meadow).map(([x, z]) => new THREE.Vector2(x, z));
     for (let i = 0; i < path.length - 1; i++) { const l = path[i].distanceTo(path[i + 1]); segLen.push(l); pathLen += l; }
     buildPathMesh();
@@ -163,7 +166,7 @@ export function createTD({ scene, world, pieces, combat, hud, audio, game, mode,
     }
   }
   function kill(m) {
-    const coins = m.d.coins;
+    const coins = tdCoins(m.maxHp);
     combat.state.coins += coins;
     hud.floatText(m.box.getCenter(new THREE.Vector3()).setY(m.box.max.y + 0.3), `+${coins}`, '#ffb347');
     online?.send({ t: 'mk', id: m.id });
@@ -175,16 +178,15 @@ export function createTD({ scene, world, pieces, combat, hud, audio, game, mode,
   combat.net.mobDamage = damage;
   combat.net.mobBlast = blast;
   if (!online) combat.net.onCoreLost = () => finish(false, 'core');
+  combat.net.noDrops = true;                             // Geschosse bleiben nicht liegen
+  combat.net.mineBlocked = () => (st.state === 'break' ? 'Abbauen geht nur während der Runde' : '');
 
   // ---------- Runden ----------
-  function begin() {                       // Vorbereitung vorbei
-    st.state = 'break'; st.round = 0; st.t = TD.firstBreak;
-    send();
-  }
+  function begin() { st.state = 'break'; st.round = 0; st.t = 0; send(); }
   function startWave() {
     if (st.state !== 'break' || st.over) return;
     st.round++; st.state = 'wave'; st.t = 0;
-    st.queue = tdWave(st.round, diff); st.spawnT = 0.5;
+    st.queue = tdWave(st.round, diff, players()); st.spawnT = 0.5;
     online?.resetReady();
     hud.toast(`Runde ${st.round} - ${st.queue.length} Gegner`);
     audio.wallRumble?.(1);
@@ -193,9 +195,12 @@ export function createTD({ scene, world, pieces, combat, hud, audio, game, mode,
   function endWave() {
     const bonus = TD.roundBonus(st.round);
     combat.state.coins += bonus;
+    // Belagerung: der Kern heilt in der Pause wieder voll
+    const core = siege && pieces.core('us');
+    if (core && core.hp < core.maxHp) pieces.heal(core, core.maxHp - core.hp);
     hud.toast(`Runde ${st.round} geschafft, +${bonus} Münzen`);
     if (st.round >= rounds) return finish(true, 'td');
-    st.state = 'break'; st.t = TD.breakTime;
+    st.state = 'break'; st.t = 0;
     send();
   }
   function finish(win, why) {
@@ -209,14 +214,76 @@ export function createTD({ scene, world, pieces, combat, hud, audio, game, mode,
   // Spawnpunkt: Klassisch am Wegbeginn, Belagerung an einem zufälligen Rand
   function spawnPoint() {
     if (!siege) return pathAt(0, new THREE.Vector2());
-    const W = MAP.width / 2 - 1.5, D = MAP.halfDepth - 1.5, side = Math.floor(Math.random() * 4), k = Math.random() * 2 - 1;
-    return side === 0 ? new THREE.Vector2(-W, k * D) : side === 1 ? new THREE.Vector2(W, k * D) : side === 2 ? new THREE.Vector2(k * W, -D) : new THREE.Vector2(k * W, D);
+    // zufällige freie Randzelle, von der aus der Kern erreichbar ist
+    flow.ensure();
+    for (let k = 0; k < 40; k++) {
+      const i = flow.edge[Math.floor(Math.random() * flow.edge.length)];
+      if (i != null && flow.dist[i] < 1e8) return flow.center(i, new THREE.Vector2());
+    }
+    return new THREE.Vector2(0, -MAP.halfDepth + EDGE);
   }
-  function spawn(kind) {
-    const p = spawnPoint(), hp = tdMobHp(kind, st.round, diff);
-    const m = makeMob(nextId++, kind, p.x, p.y, hp, hp);
+  function spawn(w) {
+    const p = spawnPoint();
+    const m = makeMob(nextId++, w.kind, p.x, p.y, w.hp, w.hp);
+    m.dps = Math.max(1, Math.round(m.d.dps * Math.max(1, w.unit / 20) ** 0.6));
     m.target.copy(m.pos);
   }
+
+  // ---------- Belagerung: Wegekarte zum Kern (Breitensuche über 1-m-Raster, Bäume/Felsen blockieren) ----------
+  const EDGE = 4;                                       // Abstand zum Kartenrand (dort beginnen die Berge)
+  const X0 = -MAP.width / 2 + EDGE, Z0 = -MAP.halfDepth + EDGE;
+  const NX = Math.floor(MAP.width - 2 * EDGE), NZ = Math.floor(2 * MAP.halfDepth - 2 * EDGE);
+  const flow = {
+    dist: new Float32Array(NX * NZ), edge: [], key: '',
+    cell: (x, z) => { const i = Math.floor(x - X0), k = Math.floor(z - Z0); return i < 0 || k < 0 || i >= NX || k >= NZ ? -1 : k * NX + i; },
+    center: (c, out) => out.set(X0 + (c % NX) + 0.5, Z0 + Math.floor(c / NX) + 0.5),
+    ensure() {
+      const core = pieces.core('us');
+      const key = core ? core.nid : '';
+      if (key === this.key) return;
+      this.key = key;
+      const blocked = new Uint8Array(NX * NZ);
+      for (const c of world.colliders) {
+        if (!c.tag || c.tag === 'wall') continue;
+        for (let z = Math.floor(c.min.z - 0.4); z <= Math.ceil(c.max.z + 0.4); z++) for (let x = Math.floor(c.min.x - 0.4); x <= Math.ceil(c.max.x + 0.4); x++) {
+          const i = this.cell(x + 0.5, z + 0.5); if (i >= 0) blocked[i] = 1;
+        }
+      }
+      this.dist.fill(1e9);
+      const q = [];
+      if (core) {
+        const b = core.box;
+        for (let z = Math.floor(b.min.z) - 1; z <= Math.ceil(b.max.z); z++) for (let x = Math.floor(b.min.x) - 1; x <= Math.ceil(b.max.x); x++) {
+          const i = this.cell(x + 0.5, z + 0.5); if (i >= 0) { this.dist[i] = 0; q.push(i); }
+        }
+      }
+      for (let h = 0; h < q.length; h++) {
+        const i = q[h], x = i % NX, z = (i / NX) | 0, d = this.dist[i];
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, nz = z + dz; if (nx < 0 || nz < 0 || nx >= NX || nz >= NZ) continue;
+          const j = nz * NX + nx; if (blocked[j] || this.dist[j] <= d + 1) continue;
+          this.dist[j] = d + 1; q.push(j);
+        }
+      }
+      this.edge = [];
+      for (let x = 0; x < NX; x++) { this.edge.push(x, (NZ - 1) * NX + x); }
+      for (let z = 0; z < NZ; z++) { this.edge.push(z * NX, z * NX + NX - 1); }
+      this.edge = this.edge.filter(i => this.dist[i] < 1e8);
+    },
+    // Richtung zur Nachbarzelle mit der kleinsten Entfernung
+    dir(x, z, out) {
+      const c = this.cell(x, z); if (c < 0) return out.set(-x, 0, -z).normalize();
+      const cx = c % NX, cz = (c / NX) | 0; let best = this.dist[c], bi = -1;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const nx = cx + dx, nz = cz + dz; if (nx < 0 || nz < 0 || nx >= NX || nz >= NZ) continue;
+        const j = nz * NX + nx, d = this.dist[j] + (dx && dz ? 0.4 : 0);
+        if (d < best) { best = d; bi = j; }
+      }
+      if (bi < 0) return null;
+      const t = this.center(bi, new THREE.Vector2());
+      return out.set(t.x - x, 0, t.y - z).normalize();
+    },
+  };
 
   // ---------- Bewegung (nur wer rechnet) ----------
   const _v2 = new THREE.Vector2(), _d = new THREE.Vector3(), _n = new THREE.Vector3(), _bx = new THREE.Box3();
@@ -227,14 +294,6 @@ export function createTD({ scene, world, pieces, combat, hud, audio, game, mode,
     }
     return null;
   };
-  const blockedWorld = (x, z, r) => world.colliders.some(c => c.tag && c.tag !== 'wall' && x > c.min.x - r && x < c.max.x + r && z > c.min.z - r && z < c.max.z + r);
-  function nearestTarget(m) {
-    const core = pieces.core('us');
-    if (core) return core;
-    let best = null, bd = Infinity;
-    for (const p of pieces.list) { if (p.owner === 'enemy') continue; const c = p.box.getCenter(_n), d = Math.hypot(c.x - m.pos.x, c.z - m.pos.z); if (d < bd) { bd = d; best = p; } }
-    return best;
-  }
   function stepMob(m, dt) {
     const sp = m.d.speed;
     if (!siege) {
@@ -255,42 +314,33 @@ export function createTD({ scene, world, pieces, combat, hud, audio, game, mode,
       m.pos.set(_v2.x, ny, _v2.y);
       return;
     }
-    // Belagerung: auf den Kern zu, was im Weg steht wird angegriffen
-    const goal = nearestTarget(m);
+    // Belagerung: der Wegekarte zum Kern folgen; was im Weg steht, wird angegriffen
+    const goal = pieces.core('us');
     if (!goal) { m.vel.set(0, 0, 0); return; }
-    const gc = goal.box.getCenter(_n), r = 0.45 * m.d.size;
-    _d.set(gc.x - m.pos.x, 0, gc.z - m.pos.z);
-    const dist = _d.length(); _d.normalize();
+    flow.ensure();
+    const r = 0.45 * m.d.size;
     const touching = goal.box.distanceToPoint(_c.set(m.pos.x, Math.min(Math.max(m.pos.y + 0.8, goal.box.min.y), goal.box.max.y), m.pos.z)) < r + 0.35;
     let attack = touching ? goal : null;
-    if (!attack && dist > 0.01) {
-      const step = sp * dt;
-      let moved = false;
-      // Bäume/Felsen umgehen (gemerkte Ausweich-Richtung), notfalls durchdrücken
-      const angles = m.detour ? [m.detour, 0, -m.detour] : [0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8, 2.4, -2.4];
-      m.detourT = (m.detourT || 0) - dt;
-      if (m.detourT <= 0) m.detour = 0;
-      for (const a of [...angles, 'force']) {
-        const f = a === 'force', ang = f ? 0 : a;
-        const dx = _d.x * Math.cos(ang) - _d.z * Math.sin(ang), dz = _d.x * Math.sin(ang) + _d.z * Math.cos(ang);
-        const nx = m.pos.x + dx * step, nz = m.pos.z + dz * step;
-        const p = blockedBy(nx, nz, m.pos.y, r);
-        if (p && p.owner !== 'enemy') { if (ang === 0) { attack = p; break; } continue; }
-        if (!f && blockedWorld(nx, nz, r)) continue;
-        if (ang && !m.detour) { m.detour = ang; m.detourT = 0.8; }
-        m.vel.set(dx * sp, 0, dz * sp);
-        m.yaw = Math.atan2(dx, dz) + Math.PI;
-        m.pos.set(nx, world.ground(nx, nz), nz);
-        moved = true; break;
+    if (!attack) {
+      const gc = goal.box.getCenter(_n);
+      const d = flow.dir(m.pos.x, m.pos.z, _d) || _d.set(gc.x - m.pos.x, 0, gc.z - m.pos.z).normalize();
+      const step = sp * dt, nx = m.pos.x + d.x * step, nz = m.pos.z + d.z * step;
+      const p = blockedBy(nx, nz, m.pos.y, r);
+      if (p && p.owner !== 'enemy') attack = p;
+      else {
+        m.vel.set(d.x * sp, 0, d.z * sp);
+        m.yaw = Math.atan2(d.x, d.z) + Math.PI;
+        // nie aus dem Feld (in die Berge) laufen
+        const cx = Math.min(-X0, Math.max(X0, nx)), cz = Math.min(-Z0, Math.max(Z0, nz));
+        m.pos.set(cx, world.ground(cx, cz), cz);
       }
-      if (!moved && !attack) m.vel.set(0, 0, 0);
     }
     if (attack) {
       m.vel.set(0, 0, 0);
       const ac = attack.box.getCenter(_n);
       m.yaw = Math.atan2(ac.x - m.pos.x, ac.z - m.pos.z) + Math.PI;
       m.atkT += dt; m.swing = Math.min(1, (m.swing || 0) + dt * 2);
-      if (m.atkT >= 1) { m.atkT = 0; m.swing = 0; combat.damagePiece(attack, m.d.dps, attack.box.clampPoint(m.box.getCenter(_c), new THREE.Vector3())); online?.send({ t: 'hit', id: m.id }); }
+      if (m.atkT >= 1) { m.atkT = 0; m.swing = 0; combat.damagePiece(attack, m.dps || m.d.dps, attack.box.clampPoint(m.box.getCenter(_c), new THREE.Vector3())); online?.send({ t: 'hit', id: m.id }); }
     } else m.atkT = Math.max(0, m.atkT - dt);
   }
 
@@ -330,8 +380,7 @@ export function createTD({ scene, world, pieces, combat, hud, audio, game, mode,
     if (game.phase === 'prep' || st.over) { animate(dt, camera); return; }
     if (auth) {
       if (st.state === 'break') {
-        st.t -= dt;
-        if (st.t <= 0 || (online && online.players > 0 && online.allReady())) startWave();
+        if (online && online.allReady()) startWave();
       } else if (st.state === 'wave') {
         st.t += dt;
         if (st.queue.length) { st.spawnT -= dt; if (st.spawnT <= 0) { st.spawnT = TD.spawnGap * (siege ? 0.7 : 1); spawn(st.queue.shift()); } }
@@ -344,7 +393,7 @@ export function createTD({ scene, world, pieces, combat, hud, audio, game, mode,
         if (stateT <= 0) { stateT = 1; send(); }
       }
     } else {
-      if (st.state === 'break') st.t = Math.max(0, st.t - dt); else st.t += dt;
+      if (st.state === 'wave') st.t += dt;
       // Positionen weich nachziehen
       for (const m of mobs) {
         const k = Math.min(1, dt * 8);

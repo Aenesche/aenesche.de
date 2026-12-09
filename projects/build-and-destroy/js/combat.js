@@ -69,7 +69,7 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
   const opposed = (p, from) => (from === 'enemy') !== (p.owner === 'enemy');
   const canHurt = (p, from) => (net.online ? p.owner === 'me' && from === 'enemy' : p.owner === 'enemy' && from === 'me');
   // Liegenbleibende Items nur auf der eigenen Hälfte; online legt sie nur einer hin (eigene Würfe ich, gegnerische der Team-Leiter)
-  const dropOk = (at, from) => !net.online || ((at.z > 0 || MAP.fullField) && (from === 'me' || (from === 'enemy' && net.lead)));
+  const dropOk = (at, from) => !net.noDrops && (!net.online || ((at.z > 0 || MAP.fullField) && (from === 'me' || (from === 'enemy' && net.lead))));
 
   // Explosion: Flächenschaden an gegnerischen Bauteilen (weniger am Rand) + Knockback für Spieler in der Nähe
   const flash = new THREE.PointLight(0xffa040, 0, 18, 2); scene.add(flash);
@@ -359,7 +359,11 @@ export function createCombat(scene, world, pieces, hud, audio, inv, drops) {
     let mineInfo = null;
     st.mining = false;
     const held = inv.held, canMine = !ITEMS[held]?.throw && held !== 'crossbow';
-    if (canMine && mouseDown) {
+    const blockedMsg = canMine && mouseDown ? net.mineBlocked?.() : '';
+    if (blockedMsg) {
+      st.mineHint = (st.mineHint || 0) - dt;
+      if (st.mineHint <= 0 && lookNode(camera)) { st.mineHint = 2.5; hud.toast(blockedMsg); }
+    } else if (canMine && mouseDown) {
       const l = lookNode(camera);
       const enemyNode = l && Math.sign(l.node.z) !== Math.sign(playerZ);
       if (l && !enemyNode) {
