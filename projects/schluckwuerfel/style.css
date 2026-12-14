@@ -341,3 +341,72 @@ details.tv summary { font-size: 12px; color: var(--muted); cursor: pointer; }
 #summaryBody, #mineAgg, #tabGlobal, #tabMine { display: flex; flex-direction: column; gap: 10px; }
 #mineAgg:empty { display: none; }
 .split-legend { flex-wrap: wrap; gap: 6px 14px; justify-content: flex-start; }
+
+/* ── 3D-Arena ── */
+.arena {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 18px;
+  overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 40%, #1a1a1f 0%, #0c0c0e 75%);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.arena canvas { display: block; }
+.dice2d {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center; gap: 18px;
+  pointer-events: none;
+}
+.arena.has3d .dice2d { display: none; }
+.arena-btn {
+  position: absolute; top: 8px; right: 8px;
+  width: 34px; height: 34px; border-radius: 10px;
+  background: rgba(12, 12, 14, 0.6); border: 1px solid var(--line);
+  font-size: 15px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+.arena-btn[hidden] { display: none; }
+.arena-hint {
+  position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%);
+  font-size: 10px; color: var(--muted); letter-spacing: .06em;
+  opacity: 0; transition: opacity .3s; pointer-events: none;
+}
+.arena.playing .arena-hint { opacity: .8; }
+.arena.loading::after {
+  content: '3D lädt …'; position: absolute; left: 12px; bottom: 10px;
+  font-family: 'Space Mono', monospace; font-size: 10px; color: var(--muted);
+}
+
+/* Tisch jetzt unter dem Würfeln, kompakter */
+.table-wrap { max-width: 300px; }
+
+/* Wahl-Phase: Sitze pulsieren */
+.table .seat.choosable circle { stroke: var(--amber); stroke-dasharray: 4 3; stroke-width: 2; }
+.table .seat.choosable { animation: breathe 1.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes breathe { 50% { transform: scale(1.07); } }
+.result.choosing .r-main em { animation: blink 1s steps(2, start) infinite; }
+@keyframes blink { to { opacity: .35; } }
+
+/* ── Ziel-Würfel-Auswahl ── */
+.die-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.die-opt {
+  background: var(--bg-3); border: 1px solid var(--line); border-radius: 12px;
+  padding: 10px 8px; text-align: left; display: flex; flex-direction: column; gap: 3px;
+  transition: border-color .2s, background .2s;
+}
+.die-opt b { font-size: 14px; font-weight: 700; }
+.die-opt small { font-size: 10.5px; color: var(--muted); line-height: 1.35; }
+.die-opt.active { border-color: var(--amber); background: var(--amber-dim); }
+.die-opt.active b { color: var(--amber); }
+.face-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.face-chips span {
+  font-size: 11px; padding: 3px 8px; border-radius: 20px;
+  background: var(--bg-3); border: 1px solid var(--line); color: var(--text);
+}
+.face-chips span i { font-style: normal; color: var(--amber); margin-right: 4px; }
+.face-chips span small { color: var(--muted); font-family: 'Space Mono', monospace; margin-left: 4px; }
+
+.die.target span { font-size: calc(var(--s) * .42); }
+.die.target small { font-size: calc(var(--s) * .11); text-align: center; padding: 0 4px; }

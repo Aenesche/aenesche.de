@@ -2,6 +2,7 @@
    Schluckwürfel — Trinkspiel mit 2 Würfeln
    Speicherung ohne Account: geheimer Geräte-Key in localStorage,
    Supabase speichert nur dessen SHA-256-Hash (RPCs schluck_*).
+   3D-Würfel: dice3d.js (lädt als Modul nach, sonst 2D-Fallback)
    ============================================================ */
 (function () {
   'use strict';
@@ -21,6 +22,7 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const sipWord = (n) => (n === 1 ? 'Schluck' : 'Schlücke');
+  const dirLabel = (d) => D.dirLabels[d] || { icon: '?', short: d, face: d, long: d };
 
   /* ── Storage helpers ── */
   const mem = {};
@@ -49,9 +51,11 @@
   }
   const KEY = getKey();
 
+  // gleichverteilte Ganzzahl 0..n-1 ohne Modulo-Bias
   function randInt(n) {
     const a = new Uint32Array(1);
-    crypto.getRandomValues(a);
+    const lim = Math.floor(4294967296 / n) * n;
+    do { crypto.getRandomValues(a); } while (a[0] >= lim);
     return a[0] % n;
   }
 
@@ -84,9 +88,7 @@
   /* ── Screens ── */
   const screens = ['screenSetup', 'screenGame', 'screenSummary', 'screenStats'];
   let current = 'screenSetup';
-  let prevScreen = 'screenSetup';
   function show(id) {
-    if (id !== current) prevScreen = current;
     current = id;
     screens.forEach((s) => { $(s).hidden = s !== id; });
     window.scrollTo(0, 0);
@@ -95,13 +97,24 @@
   /* ════════════════════════════════════════════
      Spiellogik (rein)
      ════════════════════════════════════════════ */
-  function targetsOf(r, d, n) {
-    if (d === 'L') return [(r + 1) % n];
-    if (d === 'R') return [(r - 1 + n) % n];
-    if (d === 'S') return [r];
-    const out = [];
-    for (let i = 0; i < n; i++) if (i !== r) out.push(i);
-    return out;
+  // i+1 = links, i-1 = rechts (Liste = Sitzordnung im Uhrzeigersinn)
+  function targetsOf(r, d, n, w) {
+    const at = (k) => (((r + k) % n) + n) % n;
+    switch (d) {
+      case 'L': return [at(1)];
+      case 'R': return [at(-1)];
+      case 'L2': return [at(2)];
+      case 'R2': return [at(-2)];
+      case 'O': return [at(Math.floor(n / 2))];
+      case 'S': return [r];
+      case 'W': return typeof w === 'number' && w >= 0 && w < n ? [w] : [];
+      case 'A': {
+        const out = [];
+        for (let i = 0; i < n; i++) if (i !== r) out.push(i);
+        return out;
+      }
+      default: return [];
+    }
   }
 
   function computeStats(game) {
@@ -112,24 +125,24 @@
     const rolledSum = new Array(n).fill(0);
     const targeted = new Array(n).fill(0);
     const faces = {};
-    const dirs = { L: 0, R: 0, S: 0, A: 0 };
+    const dirs = {};
     let total = 0;
     let maxHit = null;
 
     game.rolls.forEach((roll) => {
-      const { r, s, d } = roll;
+      const { r, s, d, w } = roll;
       if (r < 0 || r >= n) return;
       rollsBy[r]++;
       rolledSum[r] += s;
       faces[s] = (faces[s] || 0) + 1;
       dirs[d] = (dirs[d] || 0) + 1;
-      const ts = targetsOf(r, d, n);
+      const ts = targetsOf(r, d, n, w);
       ts.forEach((t) => {
         received[t] += s;
         targeted[t]++;
         total += s;
       });
-      if (d !== 'S') given[r] += s * ts.length;
+      ts.forEach((t) => { if (t !== r) given[r] += s; });
       const hit = s * ts.length;
       if (!maxHit || hit > maxHit.hit) maxHit = { hit, s, r, d, ts };
     });
@@ -150,12 +163,44 @@
     return best;
   }
 
+  // Einstellungen normalisieren (alte Spiele hatten {chaos: bool})
+  function normSettings(st) {
+    st = st || {};
+    let target = st.target;
+    if (!D.targetDice[target]) target = st.chaos === true ? 'chaos' : st.chaos === false ? 'classic' : D.defaultTargetDie;
+    return { target, light: !!st.light };
+  }
+
   /* ════════════════════════════════════════════
      SETUP
      ════════════════════════════════════════════ */
   let setupPlayers = lsGet(LS.players, []);
   if (!Array.isArray(setupPlayers)) setupPlayers = [];
-  let settings = Object.assign({ chaos: false, light: false }, lsGet(LS.settings, {}));
+  const storedSettings = lsGet(LS.settings, {}) || {};
+  let settings = Object.assign(normSettings(storedSettings), { three: storedSettings.three !== false });
+  function saveSettings() { lsSet(LS.settings, settings); }
+
+  function faceSummary(faces) {
+    const counts = {};
+    faces.forEach((f) => { counts[f] = (counts[f] || 0) + 1; });
+    return D.dirOrder.filter((k) => counts[k]).map((k) =>
+      '<span><i>' + dirLabel(k).icon + '</i>' + dirLabel(k).short + (counts[k] > 1 ? '<small>×' + counts[k] + '</small>' : '') + '</span>'
+    ).join('');
+  }
+
+  function renderDiePick() {
+    $('diePick').innerHTML = Object.keys(D.targetDice).map((k) => {
+      const t = D.targetDice[k];
+      return '<button class="die-opt' + (settings.target === k ? ' active' : '') + '" data-k="' + k + '" role="radio" aria-checked="' + (settings.target === k) + '">' +
+        '<b>' + esc(t.label) + '</b><small>' + esc(t.desc) + '</small></button>';
+    }).join('');
+    $('diePick').querySelectorAll('.die-opt').forEach((b) => b.addEventListener('click', () => {
+      settings.target = b.dataset.k;
+      saveSettings();
+      renderDiePick();
+    }));
+    $('faceChips').innerHTML = faceSummary(D.targetDice[settings.target].faces);
+  }
 
   function renderSetup() {
     const ol = $('playerList');
@@ -183,11 +228,12 @@
     });
     $('playerCount').textContent = setupPlayers.length + ' / ' + D.maxPlayers;
     $('addName').disabled = setupPlayers.length >= D.maxPlayers;
-    $('optChaos').checked = !!settings.chaos;
     $('optLight').checked = !!settings.light;
+    $('opt3d').checked = !!settings.three;
+    renderDiePick();
 
     const cur = lsGet(LS.current, null);
-    $('resumeBox').hidden = !(cur && !cur.finished && cur.rolls && cur.rolls.length);
+    $('resumeBox').hidden = !(cur && !cur.finished && ((cur.rolls && cur.rolls.length) || cur.pending));
   }
 
   $('addForm').addEventListener('submit', (e) => {
@@ -202,8 +248,8 @@
     $('addName').focus();
   });
 
-  $('optChaos').addEventListener('change', (e) => { settings.chaos = e.target.checked; lsSet(LS.settings, settings); });
-  $('optLight').addEventListener('change', (e) => { settings.light = e.target.checked; lsSet(LS.settings, settings); });
+  $('optLight').addEventListener('change', (e) => { settings.light = e.target.checked; saveSettings(); });
+  $('opt3d').addEventListener('change', (e) => { settings.three = e.target.checked; saveSettings(); });
 
   $('btnStart').addEventListener('click', () => {
     const names = setupPlayers.map((p) => p.trim()).filter(Boolean);
@@ -217,32 +263,80 @@
       if (!confirm('Das laufende Spiel wird beendet und gespeichert. Neues Spiel starten?')) return;
       finishGame(cur, false);
     }
-    startGame(names, { chaos: !!settings.chaos, light: !!settings.light });
+    startGame(names, { target: settings.target, light: settings.light });
   });
 
   $('btnResume').addEventListener('click', () => {
     const cur = lsGet(LS.current, null);
     if (!cur) return;
     game = cur;
+    game.settings = normSettings(game.settings);
     enterGame();
   });
 
   $('toStats').addEventListener('click', openStats);
 
   /* ════════════════════════════════════════════
+     3D-ARENA
+     ════════════════════════════════════════════ */
+  let arena = null;
+  let arenaFailed = false;
+
+  function use3d() { return settings.three && !arenaFailed && window.SW_Dice3D && window.SW_Dice3D.supported; }
+
+  function ensureArena() {
+    const box = $('arena');
+    if (!settings.three || arenaFailed) {
+      box.classList.remove('has3d', 'loading');
+      if (arena) arena.renderer.domElement.hidden = true;
+      return;
+    }
+    if (!window.SW_Dice3D) { box.classList.add('loading'); return; } // Modul lädt noch
+    box.classList.remove('loading');
+    if (!window.SW_Dice3D.supported) { arenaFailed = true; ensureArena(); return; }
+    try {
+      if (!arena) arena = window.SW_Dice3D.create(box);
+      arena.renderer.domElement.hidden = false;
+      arena.setDice(amountFaces(), targetFaces());
+      box.classList.add('has3d');
+      $('btnMute').textContent = arena.muted ? '🔇' : '🔊';
+    } catch (e) {
+      console.error(e);
+      arenaFailed = true;
+      box.classList.remove('has3d');
+    }
+  }
+  window.addEventListener('sw-dice3d-ready', () => { if (game && current === 'screenGame') ensureArena(); });
+  // Modul konnte nicht laden (z. B. CDN blockiert) → nach 8 s 2D
+  setTimeout(() => {
+    if (!window.SW_Dice3D) { arenaFailed = true; $('arena').classList.remove('loading'); }
+  }, 8000);
+
+  $('btnMute').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!arena) return;
+    arena.setMuted(!arena.muted);
+    $('btnMute').textContent = arena.muted ? '🔇' : '🔊';
+  });
+  $('arena').addEventListener('click', () => {
+    if (rolling && arena && arena.playing) arena.skip();
+    else if (!rolling && game && !game.pending) roll();
+  });
+
+  /* ════════════════════════════════════════════
      SPIEL
      ════════════════════════════════════════════ */
   let game = null;
   let rolling = false;
-  let lastShown = null;
 
   function startGame(players, opts) {
     game = {
       id: null,
       players: players.slice(),
-      settings: { chaos: !!opts.chaos, light: !!opts.light },
+      settings: normSettings(opts),
       rolls: [],
       next: 0,
+      pending: null,
       startedMs: Date.now(),
       finished: false
     };
@@ -251,18 +345,19 @@
   }
 
   function enterGame() {
-    lastShown = null;
     show('screenGame');
-    setDie($('dieAmount'), 'amount', game.rolls.length ? game.rolls[game.rolls.length - 1].s : 1);
-    setDie($('dieTarget'), 'target', game.rolls.length ? game.rolls[game.rolls.length - 1].d : 'L');
-    renderGame(false);
+    const last = game.rolls[game.rolls.length - 1];
+    setDie($('dieAmount'), 'amount', last ? last.s : 1);
+    setDie($('dieTarget'), 'target', last ? last.d : 'L');
+    ensureArena();
+    renderGame(!!last);
     setSync(game.id ? 'ok' : '');
   }
 
-  function amountFaces() { return game.settings.light ? D.amountDice.light : D.amountDice.normal; }
-  function targetFaces() { return game.settings.chaos ? D.targetDice.chaos : D.targetDice.classic; }
+  function amountFaces() { return game && game.settings.light ? D.amountDice.light : D.amountDice.normal; }
+  function targetFaces() { return D.targetDice[(game && game.settings.target) || D.defaultTargetDie].faces; }
 
-  // Pip-Positionen im 3×3-Raster (0..8)
+  // 2D-Würfel (Fallback)
   const PIPS = { 1: [4], 2: [2, 6], 3: [2, 4, 6], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
   function setDie(el, kind, v) {
     if (kind === 'amount') {
@@ -273,7 +368,7 @@
       el.innerHTML = h;
       el.setAttribute('aria-label', v + ' ' + sipWord(v));
     } else {
-      const L = D.dirLabels[v];
+      const L = dirLabel(v);
       el.innerHTML = '<span>' + L.icon + '</span><small>' + L.short + '</small>';
       el.setAttribute('aria-label', L.short);
     }
@@ -287,24 +382,30 @@
     const seatR = Math.max(17, Math.min(30, R * Math.sin(Math.PI / n) - 5));
     const pos = (i) => {
       const a = -Math.PI / 2 + (i / n) * Math.PI * 2;   // Uhrzeigersinn: i+1 = links von i
-      return { x: C + R * Math.cos(a), y: C + R * Math.sin(a), a };
+      return { x: C + R * Math.cos(a), y: C + R * Math.sin(a) };
     };
     const maxChars = seatR > 26 ? 8 : seatR > 21 ? 6 : 4;
+    const choosing = game.pending;
 
     let h = '<defs><marker id="ah" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">' +
       '<path class="arrow-head" d="M0,0 L10,5 L0,10 z"/></marker></defs>';
     h += '<circle class="rim" cx="' + C + '" cy="' + C + '" r="' + (R - seatR - 8) + '"/>';
 
-    // Pfeil vom Werfer zum Ziel (L/R)
-    if (highlight && (highlight.d === 'L' || highlight.d === 'R') && n > 1) {
+    // Pfeil vom Werfer zum Ziel (alle Einzel-Ziele außer selbst)
+    if (highlight && highlight.d !== 'A' && highlight.ts.length === 1 && highlight.ts[0] !== highlight.r) {
       const p1 = pos(highlight.r), p2 = pos(highlight.ts[0]);
-      const pull = 0.62;
-      const shrink = (p, q) => {
-        const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy) || 1;
+      const pull = 0.55;
+      let mx = C + ((p1.x + p2.x) / 2 - C) * pull, my = C + ((p1.y + p2.y) / 2 - C) * pull;
+      // genau gegenüber: Kurve leicht seitlich ziehen
+      if (Math.hypot(mx - C, my - C) < 6) {
+        const dx = p2.x - p1.x, dy = p2.y - p1.y, l = Math.hypot(dx, dy) || 1;
+        mx = C - (dy / l) * 30; my = C + (dx / l) * 30;
+      }
+      const shrink = (p) => {
+        const dx = mx - p.x, dy = my - p.y, len = Math.hypot(dx, dy) || 1;
         return { x: p.x + (dx / len) * (seatR + 5), y: p.y + (dy / len) * (seatR + 5) };
       };
-      const mx = C + ((p1.x + p2.x) / 2 - C) * pull, my = C + ((p1.y + p2.y) / 2 - C) * pull;
-      const a = shrink(p1, { x: mx, y: my }), b = shrink(p2, { x: mx, y: my });
+      const a = shrink(p1), b = shrink(p2);
       h += '<path class="arrow" marker-end="url(#ah)" d="M' + a.x.toFixed(1) + ',' + a.y.toFixed(1) +
         ' Q' + mx.toFixed(1) + ',' + my.toFixed(1) + ' ' + b.x.toFixed(1) + ',' + b.y.toFixed(1) + '"/>';
     }
@@ -315,8 +416,13 @@
       const name = game.players[i];
       const label = name.length > maxChars ? name.slice(0, maxChars - 1) + '…' : name;
       const cls = ['seat'];
-      if (i === game.next && !rolling) cls.push('active');
-      if (targets.includes(i)) cls.push('target');
+      if (choosing) {
+        if (i === choosing.r) cls.push('active');
+        else cls.push('choosable');
+      } else {
+        if (i === game.next && !rolling) cls.push('active');
+        if (targets.includes(i)) cls.push('target');
+      }
       h += '<g class="' + cls.join(' ') + '" data-i="' + i + '" role="button" aria-label="' + esc(name) + '">' +
         '<title>' + esc(name) + ': ' + st.received[i] + ' ' + sipWord(st.received[i]) + '</title>' +
         '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + seatR.toFixed(1) + '"/>' +
@@ -325,53 +431,92 @@
         '</g>';
     }
     svg.innerHTML = h;
-    svg.querySelectorAll('.seat').forEach((g) => g.addEventListener('click', () => {
-      if (rolling) return;
-      game.next = +g.dataset.i;
-      lsSet(LS.current, game);
-      renderGame(false);
-    }));
+    svg.querySelectorAll('.seat').forEach((g) => g.addEventListener('click', () => onSeat(+g.dataset.i)));
   }
 
-  function renderBars(container, names, values, alt) {
+  function onSeat(i) {
+    if (rolling || !game) return;
+    if (game.pending) {
+      if (i === game.pending.r) return toast('Jemand anderes wählen');
+      const p = game.pending;
+      game.pending = null;
+      commitRoll({ r: p.r, s: p.s, d: 'W', w: i, t: p.t });
+      return;
+    }
+    game.next = i;
+    lsSet(LS.current, game);
+    renderGame(false);
+  }
+
+  function barsHTML(names, values, opts) {
+    opts = opts || {};
     const max = Math.max(1, ...values);
-    const order = names.map((_, i) => i).sort((a, b) => values[b] - values[a]);
-    container.innerHTML = order.map((i) =>
+    const order = names.map((_, i) => i);
+    if (opts.sort !== false) order.sort((a, b) => values[b] - values[a]);
+    return order.map((i) =>
       '<div class="bar-row" title="' + esc(names[i]) + ': ' + values[i] + '">' +
         '<span class="nm">' + esc(names[i]) + '</span>' +
-        '<span class="track"><span class="fill' + (alt ? ' alt' : '') + '" style="width:' + (values[i] / max * 100).toFixed(1) + '%"></span></span>' +
-        '<span class="val">' + values[i] + '</span>' +
+        '<span class="track"><span class="fill' + (opts.alt ? ' alt' : '') + '" style="width:' + (values[i] / max * 100).toFixed(1) + '%"></span></span>' +
+        '<span class="val">' + values[i] + (opts.suffix || '') + '</span>' +
       '</div>'
     ).join('');
+  }
+  function renderBars(container, names, values, alt) {
+    container.innerHTML = barsHTML(names, values, { alt });
+  }
+
+  function describeRoll(roll, n) {
+    const P = game.players;
+    const roller = P[roll.r];
+    const ts = targetsOf(roll.r, roll.d, n, roll.w);
+    const L = dirLabel(roll.d);
+    let main;
+    if (roll.d === 'A') main = '<em>Alle</em> außer ' + esc(roller) + ' trinken <em>' + roll.s + '</em>';
+    else if (roll.d === 'S') main = esc(roller) + ' trinkt selbst <em>' + roll.s + '</em>';
+    else main = esc(P[ts[0]]) + ' trinkt <em>' + roll.s + '</em>';
+    const sub = roll.d === 'S' || roll.d === 'A'
+      ? roll.s + ' ' + sipWord(roll.s) + ' · von ' + roller
+      : roll.s + ' ' + sipWord(roll.s) + ' · ' + roller + ' verteilt ' + L.long;
+    return { main, sub };
   }
 
   function renderGame(withHighlight) {
     const n = game.players.length;
     const last = game.rolls[game.rolls.length - 1];
+    const pend = game.pending;
     let hl = null;
-    if (withHighlight && last) hl = { r: last.r, d: last.d, ts: targetsOf(last.r, last.d, n) };
+    if (withHighlight && last && !pend) hl = { r: last.r, d: last.d, ts: targetsOf(last.r, last.d, n, last.w) };
     renderTable(hl);
 
-    $('rollCounter').textContent = 'Wurf ' + game.rolls.length;
-    $('rollLabel').textContent = rolling ? 'Rollt …' : game.players[game.next] + ' würfelt';
-    $('btnRoll').disabled = rolling;
-    $('btnUndo').disabled = rolling || !game.rolls.length;
+    $('rollCounter').textContent = 'Wurf ' + (game.rolls.length + (pend ? 1 : 0));
+    $('btnRoll').disabled = rolling || !!pend;
+    $('btnUndo').disabled = rolling || (!game.rolls.length && !pend);
+    $('result').classList.toggle('choosing', !!pend);
 
-    if (last) {
-      const ts = targetsOf(last.r, last.d, n);
-      const roller = game.players[last.r];
-      let main;
-      if (last.d === 'A') main = '<em>Alle</em> außer ' + esc(roller) + ' trinken <em>' + last.s + '</em>';
-      else if (last.d === 'S') main = esc(roller) + ' trinkt selbst <em>' + last.s + '</em>';
-      else main = esc(game.players[ts[0]]) + ' trinkt <em>' + last.s + '</em>';
-      $('rMain').innerHTML = main;
-      $('rSub').textContent = last.d === 'S' || last.d === 'A'
-        ? last.s + ' ' + sipWord(last.s) + ' · von ' + roller
-        : last.s + ' ' + sipWord(last.s) + ' · ' + roller + ' verteilt ' + D.dirLabels[last.d].long;
+    if (rolling) {
+      $('rollLabel').textContent = 'Rollt …';
+    } else if (pend) {
+      $('rollLabel').textContent = game.players[pend.r] + ' wählt …';
+    } else {
+      $('rollLabel').textContent = game.players[game.next] + ' würfelt';
+    }
+
+    if (pend) {
+      $('rMain').innerHTML = esc(game.players[pend.r]) + ' wählt, wer <em>' + pend.s + '</em> trinkt';
+      $('rSub').textContent = 'Deine Wahl · Person unten am Tisch antippen';
+      $('seatHint').textContent = 'Person antippen = bekommt die Schlücke';
+    } else if (rolling) {
+      $('rMain').innerHTML = '&nbsp;';
+      $('rSub').innerHTML = '&nbsp;';
+    } else if (last) {
+      const dsc = describeRoll(last, n);
+      $('rMain').innerHTML = dsc.main;
+      $('rSub').textContent = dsc.sub;
     } else {
       $('rMain').innerHTML = 'Los geht’s';
       $('rSub').textContent = 'Würfeln oder Spieler antippen, um zu wählen, wer anfängt';
     }
+    if (!pend) $('seatHint').textContent = 'Spieler antippen = ist dran';
 
     const st = computeStats(game);
     $('totalSips').textContent = st.total + ' ' + sipWord(st.total);
@@ -380,46 +525,91 @@
 
   $('btnRoll').addEventListener('click', roll);
 
-  function roll() {
-    if (rolling || !game) return;
+  async function roll() {
+    if (rolling || !game || game.pending) return;
     rolling = true;
-    const dA = $('dieAmount'), dT = $('dieTarget');
     const aF = amountFaces(), tF = targetFaces();
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    dA.classList.remove('landed'); dT.classList.remove('landed');
-    if (!reduced) { dA.classList.add('rolling'); dT.classList.add('rolling'); }
+    // Ergebnis: gleichverteilt per Krypto-Zufall
+    const sa = randInt(aF.length), sd = randInt(tF.length);
+    const s = aF[sa], d = tF[sd];
+    const r = game.next;
     renderGame(false);
     if (navigator.vibrate) navigator.vibrate(15);
 
-    const flick = setInterval(() => {
-      setDie(dA, 'amount', aF[randInt(aF.length)]);
-      setDie(dT, 'target', tF[randInt(tF.length)]);
-    }, 70);
+    let done = false;
+    if (use3d()) {
+      ensureArena();
+      if (arena) {
+        $('arena').classList.add('playing');
+        try {
+          arena.setDice(aF, tF);
+          await arena.roll([sa, sd]);
+          done = true;
+        } catch (e) { console.error(e); arenaFailed = true; ensureArena(); }
+        $('arena').classList.remove('playing');
+      }
+    }
+    if (!done) await roll2D(s, d, aF, tF);
+    setDie($('dieAmount'), 'amount', s);
+    setDie($('dieTarget'), 'target', d);
 
-    setTimeout(() => {
-      clearInterval(flick);
-      const s = aF[randInt(aF.length)];
-      const d = tF[randInt(tF.length)];
-      const r = game.next;
-      setDie(dA, 'amount', s);
-      setDie(dT, 'target', d);
-      dA.classList.remove('rolling'); dT.classList.remove('rolling');
-      void dA.offsetWidth;
-      dA.classList.add('landed'); dT.classList.add('landed');
-
-      const t = Math.round((Date.now() - game.startedMs) / 1000);
-      game.rolls.push({ r, s, d, t });
-      game.next = (r + 1) % game.players.length;
-      rolling = false;
+    rolling = false;
+    const t = Math.round((Date.now() - game.startedMs) / 1000);
+    if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
+    if (d === 'W' && game.players.length === 2) {
+      commitRoll({ r, s, d, w: 1 - r, t });   // bei 2 Spielern gibt es nur eine Wahl
+      return;
+    }
+    if (d === 'W') {
+      game.pending = { r, s, t };
       lsSet(LS.current, game);
-      renderGame(true);
-      if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
-      scheduleSave();
-    }, reduced ? 200 : D.rollMs);
+      renderGame(false);
+      return;
+    }
+    commitRoll({ r, s, d, t });
+  }
+
+  function roll2D(s, d, aF, tF) {
+    return new Promise((resolve) => {
+      const dA = $('dieAmount'), dT = $('dieTarget');
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      dA.classList.remove('landed'); dT.classList.remove('landed');
+      if (!reduced) { dA.classList.add('rolling'); dT.classList.add('rolling'); }
+      const flick = setInterval(() => {
+        setDie(dA, 'amount', aF[randInt(aF.length)]);
+        setDie(dT, 'target', tF[randInt(tF.length)]);
+      }, 70);
+      setTimeout(() => {
+        clearInterval(flick);
+        setDie(dA, 'amount', s);
+        setDie(dT, 'target', d);
+        dA.classList.remove('rolling'); dT.classList.remove('rolling');
+        void dA.offsetWidth;
+        dA.classList.add('landed'); dT.classList.add('landed');
+        resolve();
+      }, reduced ? 200 : D.rollMs);
+    });
+  }
+
+  function commitRoll(rollObj) {
+    game.rolls.push(rollObj);
+    game.next = (rollObj.r + 1) % game.players.length;
+    lsSet(LS.current, game);
+    renderGame(true);
+    scheduleSave();
   }
 
   $('btnUndo').addEventListener('click', () => {
-    if (rolling || !game.rolls.length) return;
+    if (rolling) return;
+    if (game.pending) {
+      game.next = game.pending.r;
+      game.pending = null;
+      lsSet(LS.current, game);
+      renderGame(true);
+      toast('Wahl abgebrochen – nochmal würfeln');
+      return;
+    }
+    if (!game.rolls.length) return;
     const last = game.rolls.pop();
     game.next = last.r;
     lsSet(LS.current, game);
@@ -441,14 +631,18 @@
       return;
     }
     if (!confirm('Spiel beenden und auswerten?')) return;
+    game.pending = null;
     finishGame(game, true);
   });
 
-  // Tastatur: Leertaste/Enter würfelt
+  // Tastatur: Leertaste/Enter würfelt, Zahlen wählen bei "Deine Wahl"
   document.addEventListener('keydown', (e) => {
-    if (current !== 'screenGame') return;
+    if (current !== 'screenGame' || !game) return;
     if (e.target && e.target.tagName === 'INPUT') return;
-    if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); roll(); }
+    if (e.code === 'Space' || e.code === 'Enter') {
+      e.preventDefault();
+      if (rolling && arena && arena.playing) arena.skip(); else roll();
+    }
     if ((e.ctrlKey || e.metaKey) && e.key === 'z') $('btnUndo').click();
   });
 
@@ -473,7 +667,7 @@
       p_key: KEY,
       p_id: g.id,
       p_players: g.players,
-      p_settings: g.settings,
+      p_settings: normSettings(g.settings),
       p_rolls: g.rolls,
       p_finished: !!g.finished
     };
@@ -499,6 +693,7 @@
   async function finishGame(g, showSummary) {
     clearTimeout(saveTimer);
     g.finished = true;
+    g.pending = null;
     lsDel(LS.current);
     const snapshot = JSON.parse(JSON.stringify(g));
     if (showSummary) openSummary(snapshot, 'after');
@@ -553,14 +748,15 @@
     }).join('') + '</div>';
   }
 
-  const DIR_COLORS = { L: 'var(--amber)', R: '#8fb3ff', S: '#8a8780', A: '#ff7aa8' };
-  function dirSplit(dirs) {
-    const keys = ['L', 'R', 'S', 'A'].filter((k) => dirs[k]);
+  // Ziel-Würfel-Verteilung als Balken (eine Farbe, Beschriftung direkt dran)
+  function dirBars(dirs) {
+    const keys = D.dirOrder.filter((k) => dirs[k]);
+    if (!keys.length) return '<div class="empty">Noch keine Würfe</div>';
     const sum = keys.reduce((a, k) => a + dirs[k], 0) || 1;
-    return '<div class="split">' + keys.map((k) =>
-      '<div style="flex:' + dirs[k] + ';background:' + DIR_COLORS[k] + '" title="' + D.dirLabels[k].short + ': ' + dirs[k] + '×"></div>').join('') + '</div>' +
-      '<div class="split-legend">' + keys.map((k) =>
-        '<span><i style="background:' + DIR_COLORS[k] + '"></i>' + D.dirLabels[k].short + ' ' + dirs[k] + '× · ' + Math.round(dirs[k] / sum * 100) + '%</span>').join('') + '</div>';
+    const names = keys.map((k) => dirLabel(k).icon + ' ' + dirLabel(k).short);
+    const vals = keys.map((k) => dirs[k]);
+    return '<div class="bars">' + barsHTML(names, vals, { sort: false, alt: true }) + '</div>' +
+      '<p class="hint mono">' + keys.map((k) => dirLabel(k).short + ' ' + Math.round(dirs[k] / sum * 100) + '%').join(' · ') + '</p>';
   }
 
   function award(title, who, detail) {
@@ -575,6 +771,7 @@
     const giver = argBy(st.given, (a, b) => a > b);
     const avg = st.rollsBy.map((c, i) => (c ? st.rolledSum[i] / c : 0));
     const lucky = argBy(avg, (a, b) => a > b);
+    const magnet = argBy(st.targeted, (a, b) => a > b);
 
     let h = statTiles([
       [st.rolls, 'Würfe'],
@@ -587,11 +784,13 @@
       award('Glückspilz', P[least], 'nur ' + st.received[least] + ' ' + sipWord(st.received[least])) +
       award('Spendierhosen', P[giver], st.given[giver] + ' verteilt') +
       award('Würfelkönig', P[lucky], 'Ø ' + avg[lucky].toFixed(1) + ' pro Wurf') +
+      award('Zielscheibe', P[magnet], st.targeted[magnet] + '× getroffen') +
+      award('Dauerwerfer', P[argBy(st.rollsBy, (a, b) => a > b)], st.rollsBy[argBy(st.rollsBy, (a, b) => a > b)] + ' Würfe') +
       '</div>';
 
     if (st.maxHit && st.maxHit.hit > 0) {
       const m = st.maxHit;
-      const who = m.d === 'A' ? 'alle außer ' + P[m.r] : m.d === 'S' ? P[m.r] + ' (selbst)' : P[m.ts[0]] + ' (von ' + P[m.r] + ')';
+      const who = m.d === 'A' ? 'alle außer ' + P[m.r] : m.d === 'S' ? P[m.r] + ' (selbst)' : P[m.ts[0]] + ' (von ' + P[m.r] + ', ' + dirLabel(m.d).short + ')';
       h += '<div class="card compact"><div class="card-head"><h2>Härtester Wurf</h2><span class="mono muted">' + m.hit + ' ' + sipWord(m.hit) + ' gesamt</span></div>' +
         '<div style="font-size:14px">' + m.s + ' ' + sipWord(m.s) + ' → ' + esc(who) + '</div></div>';
     }
@@ -599,9 +798,10 @@
     h += '<div class="card"><div class="card-head"><h2>Getrunken</h2><span class="mono muted">Schlücke</span></div><div class="bars" id="sbRec"></div></div>';
     h += '<div class="card"><div class="card-head"><h2>Verteilt</h2><span class="mono muted">an andere</span></div><div class="bars" id="sbGiv"></div></div>';
 
-    const faceKeys = g.settings && g.settings.light ? [1, 2, 3] : [1, 2, 3, 4, 5, 6];
+    const ns = normSettings(g.settings);
+    const faceKeys = ns.light ? [1, 2, 3] : [1, 2, 3, 4, 5, 6];
     h += '<div class="card"><div class="card-head"><h2>Mengen-Würfel</h2><span class="mono muted">Häufigkeit</span></div>' + histogram(st.faces, faceKeys) + '</div>';
-    h += '<div class="card"><div class="card-head"><h2>Ziel-Würfel</h2></div>' + dirSplit(st.dirs) + '</div>';
+    h += '<div class="card"><div class="card-head"><h2>Ziel-Würfel</h2><span class="mono muted">' + esc(D.targetDice[ns.target].label) + '</span></div>' + dirBars(st.dirs) + '</div>';
 
     h += '<div class="card compact"><details class="tv"><summary>Tabelle anzeigen</summary><table><thead><tr>' +
       '<th>Spieler</th><th>getrunken</th><th>verteilt</th><th>Würfe</th><th>Ø Wurf</th></tr></thead><tbody>' +
@@ -629,7 +829,7 @@
       const g2 = summaryGame;
       setupPlayers = g2.players.slice();
       lsSet(LS.players, setupPlayers);
-      startGame(g2.players, g2.settings || {});
+      startGame(g2.players, normSettings(g2.settings));
     });
     const bn = $('btnNew');
     if (bn) bn.addEventListener('click', () => { renderSetup(); show('screenSetup'); });
@@ -741,14 +941,14 @@
       return;
     }
     const faces = g.faces || {};
-    const dirs = Object.assign({ L: 0, R: 0, S: 0, A: 0 }, g.dirs || {});
+    const dirs = g.dirs || {};
     const totalFaces = Object.values(faces).reduce((a, b) => a + b, 0);
     let h = statTiles([[g.games, 'Spiele'], [g.rolls, 'Würfe'], [g.sips, sipWord(g.sips)]]);
     h += statTiles([[g.avg_players || 0, 'Ø Spieler'], [g.avg_rolls || 0, 'Ø Würfe/Spiel'], [g.longest || 0, 'Längstes Spiel']]);
     h += '<div class="card"><div class="card-head"><h2>Mengen-Würfel</h2><span class="mono muted">alle Würfe</span></div>' +
       histogram(faces, [1, 2, 3, 4, 5, 6]) +
       '<p class="hint">Bei einem fairen Würfel landet jede Zahl auf ca. ' + (totalFaces ? Math.round(totalFaces / 6) : 0) + '× (im Leicht-Modus nur 1–3).</p></div>';
-    h += '<div class="card"><div class="card-head"><h2>Ziel-Würfel</h2><span class="mono muted">alle Würfe</span></div>' + dirSplit(dirs) + '</div>';
+    h += '<div class="card"><div class="card-head"><h2>Ziel-Würfel</h2><span class="mono muted">alle Würfe</span></div>' + dirBars(dirs) + '</div>';
     box.innerHTML = h;
   }
 

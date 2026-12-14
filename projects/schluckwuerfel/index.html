@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#0c0c0e">
 <title>Schluckwürfel</title>
-<meta name="description" content="Trinkspiel mit zwei Würfeln: wie viel und an wen – links oder rechts.">
+<meta name="description" content="Trinkspiel mit zwei 3D-Würfeln: wie viel und an wen.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎲</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
@@ -43,16 +43,22 @@
   </div>
 
   <div class="card">
-    <h2>Würfel</h2>
-    <label class="toggle">
-      <input type="checkbox" id="optChaos">
-      <span class="tg"></span>
-      <span class="tl"><b>Chaos-Würfel</b><small>Ziel-Würfel hat zusätzlich „Selbst“ und „Alle“</small></span>
-    </label>
+    <h2>Ziel-Würfel</h2>
+    <div class="die-pick" id="diePick" role="radiogroup"></div>
+    <div class="face-chips" id="faceChips"></div>
+  </div>
+
+  <div class="card">
+    <h2>Optionen</h2>
     <label class="toggle">
       <input type="checkbox" id="optLight">
       <span class="tg"></span>
       <span class="tl"><b>Leicht</b><small>Mengen-Würfel nur 1–3 Schlücke</small></span>
+    </label>
+    <label class="toggle">
+      <input type="checkbox" id="opt3d">
+      <span class="tg"></span>
+      <span class="tl"><b>3D-Arena</b><small>Würfel mit echter Physik werfen (aus = schnelle 2D-Würfel)</small></span>
     </label>
   </div>
 
@@ -72,12 +78,13 @@
     <span class="sync mono" id="syncState" title="Speicherstatus"></span>
   </header>
 
-  <div class="table-wrap">
-    <svg class="table" id="tableSvg" viewBox="0 0 320 320" aria-label="Spieltisch"></svg>
-    <div class="dice-center">
+  <div class="arena" id="arena">
+    <div class="dice2d" id="dice2d">
       <div class="die amount" id="dieAmount" data-v="1"></div>
       <div class="die target" id="dieTarget"><span>←</span></div>
     </div>
+    <button class="arena-btn mono" id="btnMute" aria-label="Ton an/aus">🔊</button>
+    <div class="arena-hint mono" id="arenaHint">Tippen zum Überspringen</div>
   </div>
 
   <div class="result" id="result" aria-live="polite">
@@ -91,7 +98,11 @@
 
   <div class="game-tools">
     <button class="link mono" id="btnUndo" disabled>↶ Rückgängig</button>
-    <span class="muted tiny">Spieler antippen = ist dran</span>
+    <span class="muted tiny" id="seatHint">Spieler antippen = ist dran</span>
+  </div>
+
+  <div class="table-wrap">
+    <svg class="table" id="tableSvg" viewBox="0 0 320 320" aria-label="Spieltisch"></svg>
   </div>
 
   <div class="card compact">
@@ -144,7 +155,17 @@
 
 <div class="toast mono" id="toast"></div>
 
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+    "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"
+  }
+}
+</script>
 <script src="data.js"></script>
 <script src="app.js"></script>
+<script type="module" src="dice3d.js"></script>
 </body>
 </html>
