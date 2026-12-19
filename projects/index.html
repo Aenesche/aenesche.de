@@ -541,6 +541,87 @@
     0%, 100% { transform: translateX(-50%) scaleX(1); opacity: 1; }
     50%      { transform: translateX(-50%) scaleX(0.85); opacity: 0.7; }
 }
+
+        /* ── Build and Destroy Card: Katapult gegen Burg (Loop 5 s) ── */
+        .bnd-thumb { background: #14141c; }
+        .bnd-scene { width: 100%; height: 100%; display: block; transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1); }
+        .card:hover .bnd-scene { transform: scale(1.05); }
+        .bnd-scene * { transform-box: fill-box; }
+        .bnd-arm { transform-origin: 50% 100%; animation: bnd-arm 5s infinite; }
+        .bnd-shot { offset-path: path('M66 104 Q 158 20 248 108'); offset-rotate: 0deg; animation: bnd-shot 5s infinite; }
+        .bnd-tower { transform-origin: 50% 100%; animation: bnd-shake 5s infinite; }
+        .bnd-block { transform-origin: 50% 50%; animation: bnd-block 5s infinite; }
+        .bnd-burst { transform-origin: 50% 50%; animation: bnd-burst 5s infinite; }
+        .bnd-chip { animation: 5s infinite; }
+        .bnd-chip.c1 { animation-name: bnd-chip1; }
+        .bnd-chip.c2 { animation-name: bnd-chip2; }
+        .bnd-chip.c3 { animation-name: bnd-chip3; }
+        .bnd-dmg, .bnd-coin { font: 700 13px 'Space Mono', monospace; opacity: 0; }
+        .bnd-dmg { fill: #ff6b5b; animation: bnd-float 5s infinite; animation-delay: 0s; }
+        .bnd-coin { fill: #f5c77e; animation: bnd-coin 5s infinite; }
+        .bnd-wall { transform-origin: 50% 100%; animation: bnd-wall 10s ease-in-out infinite; }
+        .bnd-core { animation: bnd-pulse 2.5s ease-in-out infinite; }
+        .bnd-coreglow { transform-origin: 50% 50%; animation: bnd-glow 2.5s ease-in-out infinite; }
+
+        @keyframes bnd-arm {
+            0%, 2%   { transform: rotate(-58deg); animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.4); }
+            8%       { transform: rotate(18deg); }
+            11%      { transform: rotate(10deg); }
+            30%      { transform: rotate(12deg); animation-timing-function: ease-in-out; }
+            75%, 100% { transform: rotate(-58deg); }
+        }
+        @keyframes bnd-shot {
+            0%, 7%   { offset-distance: 0%; opacity: 0; }
+            8%       { offset-distance: 0%; opacity: 1; animation-timing-function: cubic-bezier(0.3, 0.15, 0.7, 0.85); }
+            40%      { offset-distance: 100%; opacity: 1; }
+            40.5%, 100% { offset-distance: 100%; opacity: 0; }
+        }
+        @keyframes bnd-burst {
+            0%, 40%  { transform: scale(0); opacity: 0; }
+            41%      { transform: scale(0.6); opacity: 1; }
+            50%      { transform: scale(1.6); opacity: 0; }
+            100%     { transform: scale(0); opacity: 0; }
+        }
+        @keyframes bnd-shake {
+            0%, 40%, 48%, 100% { transform: translate(0, 0); }
+            42% { transform: translate(-1.5px, 0.5px) rotate(-0.8deg); }
+            44% { transform: translate(1.5px, 0) rotate(0.6deg); }
+            46% { transform: translate(-0.8px, 0); }
+        }
+        @keyframes bnd-block {
+            0%, 40%  { transform: translate(0, 0) rotate(0); opacity: 1; }
+            41%      { animation-timing-function: cubic-bezier(0.4, 0, 1, 1); }
+            62%      { transform: translate(16px, 40px) rotate(150deg); opacity: 1; }
+            72%      { transform: translate(18px, 40px) rotate(160deg); opacity: 0; }
+            88%      { transform: translate(0, -6px) rotate(0); opacity: 0; }
+            96%, 100% { transform: translate(0, 0); opacity: 1; }
+        }
+        @keyframes bnd-chip1 { 0%, 40% { transform: translate(0, 0); opacity: 0; } 41% { opacity: 1; } 58% { transform: translate(-22px, 14px) rotate(200deg); opacity: 0; } 100% { opacity: 0; } }
+        @keyframes bnd-chip2 { 0%, 40% { transform: translate(0, 0); opacity: 0; } 41% { opacity: 1; } 56% { transform: translate(12px, -14px) rotate(-160deg); opacity: 0; } 100% { opacity: 0; } }
+        @keyframes bnd-chip3 { 0%, 40% { transform: translate(0, 0); opacity: 0; } 41% { opacity: 1; } 60% { transform: translate(-6px, 22px) rotate(120deg); opacity: 0; } 100% { opacity: 0; } }
+        @keyframes bnd-float {
+            0%, 41%  { transform: translateY(4px); opacity: 0; }
+            45%      { transform: translateY(0); opacity: 1; }
+            70%      { transform: translateY(-14px); opacity: 0; }
+            100%     { opacity: 0; }
+        }
+        @keyframes bnd-coin {
+            0%, 46%  { transform: translateY(4px); opacity: 0; }
+            50%      { transform: translateY(0); opacity: 1; }
+            74%      { transform: translateY(-14px); opacity: 0; }
+            100%     { opacity: 0; }
+        }
+        @keyframes bnd-wall {
+            0%, 40%  { transform: scaleY(1); }
+            50%, 90% { transform: scaleY(0.12); }
+            100%     { transform: scaleY(1); }
+        }
+        @keyframes bnd-pulse { 0%, 100% { fill: #f5c77e; } 50% { fill: #ffdca3; } }
+        @keyframes bnd-glow { 0%, 100% { transform: scale(0.9); opacity: 0.55; } 50% { transform: scale(1.1); opacity: 0.85; } }
+        @media (prefers-reduced-motion: reduce) {
+            .bnd-scene *, .bnd-scene { animation: none !important; }
+            .bnd-shot, .bnd-burst, .bnd-chip { opacity: 0; }
+        }
     </style>
 </head>
 <body class="logged-out">
@@ -895,6 +976,99 @@
                 <div class="card-meta">
                     <span class="tag">Fun</span>
                     <span class="tag">Game</span>
+                </div>
+            </div>
+        </a>
+
+        <!-- ── Build and Destroy ── -->
+        <a class="card" href="/projects/build-and-destroy/index.html">
+            <div class="card-thumb bnd-thumb">
+                <svg class="bnd-scene" viewBox="42 40 258 161.25" preserveAspectRatio="xMidYMid slice" aria-label="Katapult schießt auf eine Burg">
+                    <defs>
+                        <linearGradient id="bndSky" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0" stop-color="#14141c"/>
+                            <stop offset="0.55" stop-color="#3a2a2a"/>
+                            <stop offset="1" stop-color="#b8743c"/>
+                        </linearGradient>
+                        <radialGradient id="bndGlow" cx="0.5" cy="0.5" r="0.5">
+                            <stop offset="0" stop-color="#f5c77e" stop-opacity="0.9"/>
+                            <stop offset="1" stop-color="#f5c77e" stop-opacity="0"/>
+                        </radialGradient>
+                    </defs>
+                    <rect width="320" height="200" fill="url(#bndSky)"/>
+                    <!-- Berge -->
+                    <polygon points="0,118 34,74 60,96 96,52 132,92 158,70 196,104 230,60 266,94 296,72 320,90 320,124 0,124" fill="#2a2228"/>
+                    <polygon points="96,52 110,70 100,74 84,66" fill="#3a3036"/>
+                    <polygon points="230,60 246,80 232,82 218,74" fill="#3a3036"/>
+                    <polygon points="0,124 40,104 82,116 128,100 176,114 220,102 268,116 320,104 320,130 0,130" fill="#33302a"/>
+                    <!-- Wiese -->
+                    <polygon points="0,128 70,122 160,130 250,121 320,127 320,200 0,200" fill="#5f6b2c"/>
+                    <polygon points="0,150 90,142 180,152 320,140 320,200 0,200" fill="#6f7c33"/>
+                    <polygon points="0,176 120,168 220,178 320,166 320,200 0,200" fill="#7c8a3a"/>
+                    <!-- Bäume -->
+                    <g fill="#3f4f24">
+                        <polygon points="18,132 26,108 34,132"/><polygon points="30,136 40,104 50,136"/>
+                        <polygon points="292,134 300,112 308,134"/>
+                    </g>
+                    <g fill="#5a4030"><rect x="25" y="132" width="2" height="5"/><rect x="39" y="136" width="2" height="5"/><rect x="299" y="134" width="2" height="5"/></g>
+                    <!-- Mittelmauer (versinkt und kommt wieder) -->
+                    <g class="bnd-wall">
+                        <rect x="150" y="118" width="20" height="34" fill="#8c8781"/>
+                        <rect x="150" y="118" width="20" height="4" fill="#a7a29b"/>
+                        <rect x="152" y="126" width="7" height="5" fill="#77726c"/><rect x="161" y="134" width="7" height="5" fill="#77726c"/><rect x="152" y="142" width="7" height="5" fill="#77726c"/>
+                    </g>
+                    <rect x="146" y="150" width="28" height="6" fill="#6f7c33"/>
+                    <!-- Kerngebäude der Gegner (leuchtet) -->
+                    <circle class="bnd-coreglow" cx="286" cy="128" r="22" fill="url(#bndGlow)"/>
+                    <polygon points="276,146 276,124 286,114 296,124 296,146" fill="#4a3f36"/>
+                    <polygon points="281,140 281,126 286,121 291,126 291,140" fill="#f5c77e" class="bnd-core"/>
+                    <!-- Burg -->
+                    <g class="bnd-tower">
+                        <rect x="232" y="114" width="34" height="38" fill="#8c8781"/>
+                        <rect x="232" y="114" width="34" height="3" fill="#a7a29b"/>
+                        <rect x="236" y="122" width="8" height="6" fill="#77726c"/><rect x="250" y="130" width="10" height="6" fill="#77726c"/><rect x="238" y="140" width="9" height="6" fill="#77726c"/>
+                        <rect x="245" y="138" width="8" height="14" fill="#3a3030"/>
+                        <rect x="232" y="106" width="8" height="8" fill="#8c8781"/>
+                        <rect x="258" y="106" width="8" height="8" fill="#8c8781"/>
+                        <rect class="bnd-block" x="245" y="106" width="8" height="8" fill="#9a958e"/>
+                    </g>
+                    <!-- Katapult -->
+                    <g class="bnd-catapult">
+                        <rect x="46" y="148" width="40" height="6" fill="#7a5532"/>
+                        <circle cx="52" cy="156" r="5" fill="#4a3526"/><circle cx="80" cy="156" r="5" fill="#4a3526"/>
+                        <circle cx="52" cy="156" r="1.6" fill="#a8743f"/><circle cx="80" cy="156" r="1.6" fill="#a8743f"/>
+                        <polygon points="60,148 66,132 72,148" fill="#8a6038"/>
+                        <g class="bnd-arm">
+                            <rect x="64.5" y="104" width="3" height="32" fill="#a8743f"/>
+                            <path d="M61 104 q5 6 10 0" fill="none" stroke="#5a4030" stroke-width="2.4"/>
+                        </g>
+                    </g>
+                    <!-- Geschoss -->
+                    <circle class="bnd-shot" r="4" fill="#8f8b84" stroke="#5f5b55" stroke-width="1"/>
+                    <!-- Einschlag -->
+                    <g class="bnd-burst">
+                        <circle cx="249" cy="110" r="13" fill="#ff8a2a" opacity="0.75"/>
+                        <circle cx="249" cy="110" r="7" fill="#ffd08a"/>
+                    </g>
+                    <g class="bnd-chips" fill="#9a958e">
+                        <rect class="bnd-chip c1" x="247" y="108" width="4" height="4"/>
+                        <rect class="bnd-chip c2" x="247" y="108" width="3" height="3"/>
+                        <rect class="bnd-chip c3" x="247" y="108" width="3" height="3"/>
+                    </g>
+                    <text class="bnd-dmg" x="249" y="96" text-anchor="middle">-30</text>
+                    <text class="bnd-coin" x="72" y="98" text-anchor="middle">+6</text>
+                </svg>
+            </div>
+            <span class="card-arrow">
+                <svg viewBox="0 0 24 24"><path d="M7 17L17 7M17 7H7M17 7v10"/></svg>
+            </span>
+            <div class="card-body">
+                <div class="card-title">Build and Destroy</div>
+                <div class="card-desc">3D-Bau- & Belagerungsspiel: Maschinen bauen, die gegnerische Basis zerlegen. 1v1, 2v2, Tower-Defense</div>
+                <div class="card-meta">
+                    <span class="tag">Game</span>
+                    <span class="tag">Multiplayer</span>
+                    <span class="tag">Pre-Release</span>
                 </div>
             </div>
         </a>

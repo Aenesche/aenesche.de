@@ -71,7 +71,7 @@ export function runMenu(root) {
     function main(msg = '') {
       clean();
       const ib = infoBtn('menu', 'Im Versus baut ihr erst mit Start-Coins Kerngebäude und Verteidigung. Dann versinkt die Mauer: abbauen, Maschinen kaufen, Waffen bauen, den Kern der Gegner zerstören. Im Tower-Defense haltet ihr zusammen Wellen von Gegnern auf.');
-      const sub = el('p', 'sub', '1v1, 2v2 und Tower-Defense '); sub.append(ib.btn);
+      const sub = el('p', 'sub', '1v1, 2v2 und Tower-Defense · Pre-Release '); sub.append(ib.btn);
       const menu = el('div', 'menu-main');
       menu.append(
         btn('Tutorial', 'big', () => finish({ kind: 'tutorial' }), 'tutorial'),
