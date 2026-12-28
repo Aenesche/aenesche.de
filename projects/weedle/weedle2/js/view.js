@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Builder, Pool, blobTexture } from './scene/geo.js';
 import { plantGeo, goldenGeo } from './scene/models.js';
 import { Crowd, lookOf, setMatrix } from './scene/crowd.js';
+import { spring, settle } from './scene/jiggle.js';
 import { buildBed, selectGeo, tierOf, SOIL } from './scene/beds.js';
 import { THEMES } from './scene/themes.js';
 import { Overlay } from './scene/overlay.js';
@@ -76,7 +77,7 @@ export function createView(canvas, sim) {
         for (const st of world.loc.stations) {
             const i = info[st.id], key = i.unlocked ? `${tierOf(i)}/${i.slots}` : 'zu'; let b = world.beds[st.id]; if (b && b.key === key) continue;
             if (b) dropBed(b); const g = buildBed(st, i, world.th.bed), mk = (geo, mat, c) => { if (!geo) return null; const o = new THREE.Mesh(geo, mat); o.castShadow = o.receiveShadow = c; scene.add(o); return o; };
-            world.beds[st.id] = { key, lit: mk(g.lit, mats.lit, true), glow: mk(g.glow, mats.glow, false), pop: b ? 0 : 1 };
+            world.beds[st.id] = { key, lit: mk(g.lit, mats.lit, true), glow: mk(g.glow, mats.glow, false), grow: b?.grow, wob: b?.wob, was: b?.was }; if (b) bump(st.id);
         }
     }
 
@@ -112,13 +113,16 @@ export function createView(canvas, sim) {
         for (const st of world.loc.stations) {
             const i = info[st.id]; if (!i.unlocked) continue; const b = world.beds[st.id];
             b.grow ||= []; sim.slots(st.id).forEach((s, n) => {
-                const goal = 0.3 + (s.busy ? 0.7 * s.progress : 0); let g = b.grow[n] ?? goal; g += (goal - g) * (1 - Math.exp(-dt * (goal < g ? 14 : 20))); b.grow[n] = g;
-                const e = g * g * (3 - 2 * g), sway = reduced ? 0 : Math.sin(time * 1.7 + s.x * 2 + s.y) * 0.05 + (s.busy ? Math.sin(time * 13 + n) * 0.025 : 0), ry = s.x * 1.7 + s.y;
+                const goal = 0.3 + (s.busy ? 0.7 * s.progress : 0); let g = b.grow[n] ?? goal; g += (goal - g) * (1 - Math.exp(-dt * (goal < g ? 14 : 20))); 
+                // Pflanzen wackeln, wenn jemand vorbeiläuft, erntet oder das Beet wächst
+                const wob = (b.wob ||= [])[n] ||= spring(); if (!reduced) { if (goal < g - 0.4 && !s.busy && b.was?.[n]) wob.v += n % 2 ? 7 : -7; for (const w of sim.workers) if (w.moving && Math.abs(w.x - s.x) < 1.1 && Math.abs(w.y - s.y) < 1.1) wob.v += w.dirX * dt * 9; }
+                (b.was ||= [])[n] = s.busy; settle(wob, dt, 130, 5, 0, 0.5); b.grow[n] = g;
+                const e = g * g * (3 - 2 * g), sway = reduced ? 0 : Math.sin(time * 1.7 + s.x * 2 + s.y) * 0.05 + (s.busy ? Math.sin(time * 13 + n) * 0.025 : 0) + wob.x, ry = s.x * 1.7 + s.y;
                 // Trieb, dann Busch, dann Blüte
                 if (g < 0.32) { const q = 1.25 + g; plants.sprout.push(setMatrix(m, s.x, SOIL, s.y, 0, ry, sway * 2, q, q, q)); }
                 const bs = clamp((g - 0.12) / 0.6, 0, 1); if (bs > 0) { const q = 0.45 + bs * 0.7; plants.bush.push(setMatrix(m, s.x, SOIL, s.y, 0, ry, sway, q, q, q)); }
                 // schon am Anfang eine kleine Knospe, damit die Sorte erkennbar bleibt
-                const bl = 0.5 + 0.72 * clamp((g - 0.3) / 0.62, 0, 1), y = SOIL + 0.16 + e * 0.24; crowd.putProduct(st.product, s.x + sway * 0.5, y, s.y + 0.03, bl * (g > 0.94 ? 1 + Math.sin(time * 16) * 0.025 : 1), 0);
+                const bl = 0.5 + 0.72 * clamp((g - 0.3) / 0.62, 0, 1), y = SOIL + 0.16 + e * 0.24; const bq = bl * (g > 0.94 ? 1 + Math.sin(time * 16) * 0.05 : 1); crowd.product(st.product, setMatrix(m, s.x - Math.sin(sway) * (y - SOIL + 0.1), y, s.y + 0.03, 0, 0, sway * 1.5, bq, bq * (1 + wob.x * 0.3), bq));
             });
         }
         plants.sprout.end(); plants.bush.end();
@@ -137,7 +141,7 @@ export function createView(canvas, sim) {
             // Ware auf der Ablage
             if (sim.shelf) { let n = 0; for (const id in sim.shelf.items) for (let q = 0; q < sim.shelf.items[id] && n < 8; q++, n++) crowd.putProduct(id, sim.shelf.x - 0.36 + (n % 4) * 0.24, 0.87, sim.shelf.y - 0.14 + Math.floor(n / 4) * 0.3, 0.62); }
             crowd.end();
-            for (const b of Object.values(world.beds)) if (b.pop < 1) { b.pop = Math.min(1, b.pop + dt * 3.5); const q = reduced ? 1 : 1 + Math.sin(b.pop * Math.PI) * 0.16; for (const o of [b.lit, b.glow]) if (o) { o.scale.y = q; } }
+            for (const b of Object.values(world.beds)) if (b.jelly) { const J = b.jelly, q = reduced ? 0 : settle(J, dt, 210, 7, 0, 0.35), side = 1 - q * 0.22; if (Math.abs(J.x) + Math.abs(J.v) < 0.004) b.jelly = null; for (const o of [b.lit, b.glow]) if (o) { o.scale.set(side, 1 + q, side); o.position.set(b.cx * (1 - side), 0, b.cz * (1 - side)); } }
             const G = sim.golden; golden.visible = !!G; if (G) { const late = G.ttl < 3 && !reduced ? 1 + Math.sin(time * 14) * 0.06 : 1; golden.position.set(G.x, 0.3 + Math.sin(time * 2.4) * 0.05, G.y + 0.05); golden.rotation.y = Math.sin(time * 1.3) * 0.3; golden.scale.setScalar(1.25 * late); }
             if (select.visible) { mats.select.color.set(GREEN).lerp(new THREE.Color('#ffffff'), 0.55 + Math.sin(time * 5) * 0.25); }
             for (const o of world.movers) o.update(o.mesh, reduced ? 9 : time);
@@ -189,7 +193,17 @@ export function createView(canvas, sim) {
             else if (e.type === 'boost') { const p = toScreen(world.loc.w / 2, world.loc.counterY / 2); if (!reduced) for (let i = 0; i < 26; i++) over.bit({ x: p.x + (Math.random() - 0.5) * u * 9, y: p.y + (Math.random() - 0.3) * u * 6, vy: -u * (3 + Math.random() * 4), size: u * 0.16, col: i % 2 ? AMBER : '#fff0b0', life: 0.7, shape: 'dash', delay: Math.random() * 0.25 }); }
         }
     }
-    function bump(id) { const b = world.beds[id]; if (b) b.pop = 0; }
+    function bump(id, power = 1) {
+        const b = world.beds[id], st = world.loc.stations.find((s) => s.id === id); if (!b) return;
+        b.jelly ||= spring(); b.jelly.v = 3.6 * power; b.cx = st.x + (st.dir === 'v' ? 0.5 : 1.5); b.cz = st.y + (st.dir === 'v' ? 1.5 : 0.5);
+        if (!reduced) for (const w of b.wob || []) w.v += (Math.random() < 0.5 ? -4 : 4) * power;
+    }
+    // Figur antippen: sie wabbelt
+    function poke(px, py) {
+        if (!world || trans) return false; let best = null, bd = Math.max(26, u * 0.62);
+        for (const st of crowd.state.values()) { if (st.seen < crowd.frame - 1) continue; const p = toScreen(st.x, st.y, 0.45), d = Math.hypot(px - p.x, py - p.y); if (d < bd) { bd = d; best = st; } }
+        if (!best) return false; const p = toScreen(best.x, best.y, 0.45); best.jelly.poke(px < p.x ? 1 : -1, -0.4, reduced ? 0.3 : 1.2); return true;
+    }
 
     // ---------- Zeiger ----------
     function screenToWorld(px, py) { return { x: cx + (px - W / 2) / u, y: cz + (py - H / 2) / u / SIN }; }
@@ -206,7 +220,7 @@ export function createView(canvas, sim) {
     const relayout = () => { atlas.repaint(); over.cache.clear(); }; document.fonts?.ready.then(relayout); document.fonts?.addEventListener?.('loadingdone', relayout);
     resize(); build();
     return {
-        render, resize, handleEvents, screenToWorld, worldToScreen, pick, setSelected,
+        render, resize, handleEvents, screenToWorld, worldToScreen, pick, poke, setSelected,
         setInsets(i) { const n = { ...ins, ...i }; if (['top', 'bottom', 'left', 'right'].every((q) => n[q] === ins[q])) return; ins = n; layout(); },
         pan(dx, dy) { const o = panY; panY = clamp(panY + dy, -panMax, panMax); if (panY !== o) layout(); },
         setSim(s) { sim = s; trans = null; hatIn = 0; build(); },

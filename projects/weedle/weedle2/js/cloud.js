@@ -5,6 +5,8 @@
 // Geschrieben wird nur, wenn die zuletzt gesehene revision noch stimmt.
 // Stimmt sie nicht, hat ein anderes Gerät weitergespielt.
 
+import { SAVE_VERSION } from './sim.js';
+
 const SDK = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
 const AUTH = '/js/auth-global.js';
 const LINK_KEY = 'weedle2.cloud';       // {user, rev, play} vom letzten Abgleich
@@ -13,7 +15,7 @@ const PUSH_EVERY = 30;                  // Sekunden
 const SMALL_LOSS = 60;                  // so viel ungesicherte Spielzeit fragt nicht nach
 const TIMEOUT = 10000;
 
-export const LOGIN_URL = '/projects/index.html?login=1&redirect=' + encodeURIComponent('/projects/weedle2/');
+export const LOGIN_URL = '/projects/index.html?login=1&redirect=' + encodeURIComponent('/projects/weedle/weedle2/');
 
 const playTime = (save) => save?.stats?.playTime || 0;
 const isFresh = (save) => !save || (!save.locIndex && !save.round && (save.stats?.served || 0) < 5);
@@ -96,6 +98,7 @@ export function createCloud({ getSave, applySave, ask }) {
         const user = session.user.id;
         const [row] = await request('GET', `user_id=eq.${user}&select=save_data,revision,updated_at`);
         if (session?.user.id !== user) return;
+        if (row && row.save_data.v > SAVE_VERSION) throw new Error('Cloud-Stand stammt aus einer neueren Version, bitte Seite neu laden');
         const local = getSave();
         const mine = link?.user === user;
 

@@ -40,6 +40,14 @@ export function createUI(opts) {
     buttons: [{ label: o.yes, kind: o.danger ? 'danger' : 'go', run: o.onYes }, { label: o.no }],
   });
 
+  // Knöpfe wabbeln beim Antippen
+  root.addEventListener('pointerdown', e => {
+    const b = e.target.closest?.('.btn, .tab, .gear, .chip, .quest');
+    if (!b || app.settings.reduced) return;
+    b.classList.remove('jelly'); void b.offsetWidth; b.classList.add('jelly');
+  });
+  root.addEventListener('animationend', e => { if (e.animationName === 'jelly') e.target.classList.remove('jelly'); });
+
   // ---------- HUD ----------
   const money = el('span', 'num amount'), rate = el('span', 'num rate'), seeds = el('span', 'num');
   const tag = el('div', 'tag', icon('coin', 30), el('div', '', money, rate));
@@ -163,7 +171,8 @@ export function createUI(opts) {
     app.view.setSelected(id);
     if (id) app.click();
   };
-  app.tapWorld = hit => {
+  app.tapWorld = (hit, x, y) => {
+    if (!hit && app.view.poke(x, y)) return app.audio?.play('squish');
     if (hit?.type === 'golden') app.sim.tapGolden();
     else if (hit?.type === 'station') app.select(hit.id === card.id ? null : hit.id);
     else if (card.id) app.select(null);
@@ -199,7 +208,8 @@ export function createUI(opts) {
     } else if (wide()) {
       const p = app.panel ? panel.getBoundingClientRect().left : n.left;
       area = { t: m, l: m, r: p - m, b: H - m };
-      app.view.setInsets({ top: 12, bottom: 12, left: 0, right: Math.max(0, W - p) });
+      // Bei wenig Breite rückt der Raum neben das HUD, sonst verdeckt es das erste Beet
+      app.view.setInsets({ top: 12, bottom: 12, left: p < 1300 ? Math.round(h.right + 8) : 0, right: Math.max(0, W - p) });
     } else {
       const top = Math.max(h.bottom, q.height ? q.bottom : 0);
       area = { t: top + m, l: m, r: W - m, b: n.top - m };

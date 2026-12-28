@@ -51,7 +51,7 @@ export class Overlay {
     level(x, y, lv, can, max, t) {
         const h = Math.max(15, Math.min(25, this.u * 0.36)), w = h * (can ? 0.8 : 0.5) + String(lv).length * h * 0.4 + h * 0.36;
         const s = this.sprite(`l${lv}${can}${max}`, w + 6, h + 6, (c) => {
-            c.translate(3, 2); c.save(); c.shadowColor = 'rgba(58,36,64,.35)'; c.shadowBlur = 3 * this.dpr; c.shadowOffsetY = 1.5 * this.dpr; c.fillStyle = max ? AMBER : can ? GREEN : CREAM; c.beginPath(); c.roundRect(0, 0, w, h, h * 0.28); c.fill(); c.restore();
+            c.translate(3, 2); c.save(); c.shadowColor = 'rgba(58,36,64,.35)'; c.shadowBlur = 3 * this.dpr; c.shadowOffsetY = 1.5 * this.dpr; c.fillStyle = max ? AMBER : can ? GREEN : CREAM; c.beginPath(); c.roundRect(0, 0, w, h, h * 0.12); c.fill(); c.restore();
             c.fillStyle = INK; c.font = `700 ${h * 0.68}px ${MONO}`; c.textBaseline = 'middle'; c.textAlign = 'center'; const a = can ? h * 0.52 : 0;
             c.fillText(lv, (w + a) / 2, h * 0.54); if (can) { c.fillStyle = '#fffdf2'; c.beginPath(); c.moveTo(h * 0.52, h * 0.2); c.lineTo(h * 0.86, h * 0.54); c.lineTo(h * 0.64, h * 0.54); c.lineTo(h * 0.64, h * 0.8); c.lineTo(h * 0.4, h * 0.8); c.lineTo(h * 0.4, h * 0.54); c.lineTo(h * 0.18, h * 0.54); c.closePath(); c.fill(); }
         });
@@ -61,8 +61,8 @@ export class Overlay {
     price(x, y, product, cost, can, t) {
         const txt = cost > 0 ? fmt(cost) : 'Gratis', h = Math.max(27, Math.min(46, this.u * 0.72)), w = h * 1.12 + txt.length * h * 0.3 + h * 0.3;
         const s = this.sprite(`p${product}${txt}${can}`, w + 10, h + 12, (c) => {
-            c.translate(5, 3); c.save(); c.shadowColor = 'rgba(58,36,64,.4)'; c.shadowBlur = 5 * this.dpr; c.shadowOffsetY = 2 * this.dpr; c.fillStyle = can ? GREEN : '#b98556'; c.beginPath(); c.roundRect(0, 0, w, h, h * 0.2); c.fill(); c.restore();
-            c.fillStyle = CREAM; c.beginPath(); c.roundRect(2.5, 2.5, w - 5, h - 5, h * 0.14); c.fill(); for (const X of [5.5, w - 5.5]) { c.fillStyle = can ? '#3d8f2e' : '#8a5a3c'; c.beginPath(); c.arc(X, 5.5, 1.2, 0, 7); c.fill(); }
+            c.translate(5, 3); c.save(); c.shadowColor = 'rgba(58,36,64,.4)'; c.shadowBlur = 5 * this.dpr; c.shadowOffsetY = 2 * this.dpr; c.fillStyle = can ? GREEN : '#b98556'; c.beginPath(); c.roundRect(0, 0, w, h, h * 0.1); c.fill(); c.restore();
+            c.fillStyle = CREAM; c.beginPath(); c.roundRect(2.5, 2.5, w - 5, h - 5, h * 0.05); c.fill(); for (const X of [5.5, w - 5.5]) { c.fillStyle = can ? '#3d8f2e' : '#8a5a3c'; c.beginPath(); c.arc(X, 5.5, 1.2, 0, 7); c.fill(); }
             if (!can) c.globalAlpha = 0.85; c.drawImage(iconCanvas(product, 128), h * 0.1, h * 0.09, h * 0.8, h * 0.8); c.globalAlpha = 1;
             c.drawImage(iconCanvas('coin', 64), h * 0.95, h * 0.34, h * 0.32, h * 0.32); c.fillStyle = INK; c.font = `700 ${h * 0.44}px ${MONO}`; c.textBaseline = 'middle'; c.fillText(txt, h * 1.32, h * 0.52);
         });

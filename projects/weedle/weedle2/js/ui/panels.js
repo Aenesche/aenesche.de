@@ -285,7 +285,7 @@ export function settingsPanel(app) {
     el('div', 'set', icon('walk', 28), el('span', '', 'Weniger Bewegung'), sw),
     el('h3', '', 'Statistik'), stat,
     el('h3', '', 'Spielstand als Text'), area, el('div', 'row', exp, imp), note, reset,
-    el('nav', 'links', link('Alle Projekte', '/projects/'), link('Datenschutz', '/datenschutz/'), link('Impressum', '/impressum/')));
+    el('nav', 'links', link('Weedle-Auswahl', '../'), link('Alle Projekte', '/projects/'), link('Datenschutz', '/datenschutz/'), link('Impressum', '/impressum/')));
   return {
     title: 'Einstellungen', root,
     build() { sync(); },

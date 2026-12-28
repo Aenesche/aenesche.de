@@ -1,59 +1,109 @@
 <!DOCTYPE html>
 <html lang="de">
 <head>
-    <meta charset="UTF-8">
-    <!-- viewport-fit=cover: Notch-Bereich wird über die safe-area-Insets
-         behandelt statt einfach abgeschnitten.
-         user-scalable=no: verhindert versehentliches Zoomen beim Spielen. -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>Weedle</title>
-    <style>
-        html, body {
-            margin: 0;
-            padding: 0;
-            background-color: #050505;
-            overflow: hidden;
-            width: 100%;
-            height: 100%;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Weedle - Spiel wählen</title>
+<meta name="description" content="Drei Spiele, ein Weedle: das Original, Weedle 2.0 und bald Weedle 3.0.">
+<meta name="theme-color" content="#0b0b0d">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;800&family=Space+Mono&display=swap">
+<style>
+* { box-sizing: border-box; margin: 0; }
+body {
+    min-height: 100dvh; display: flex; flex-direction: column; background: #0b0b0d; color: #f3efe6;
+    font: 400 16px/1.5 'Sora', system-ui, sans-serif;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 20px; }
+h1 { font-size: 17px; font-weight: 600; }
+header a { color: #bdb6a8; text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
+header a:hover { color: #ffb347; }
 
-            /* Kein Wischen/Überscrollen, während man den Joystick zieht */
-            overscroll-behavior: none;
-            touch-action: none;
-            -webkit-user-select: none;
-            user-select: none;
-            -webkit-tap-highlight-color: transparent;
-        }
-        #game {
-            position: fixed;
-            inset: 0;
+main { flex: 1; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 3px; }
+.game { position: relative; display: flex; flex-direction: column; justify-content: flex-end; min-height: 200px; overflow: hidden; color: inherit; text-decoration: none; }
+.scene { position: absolute; inset: 0; display: grid; place-items: center; padding-bottom: 130px; }
+.text { position: relative; padding: 18px 20px 22px; min-height: 160px; }
+.text h2 { font-size: clamp(24px, 2.6vw, 36px); line-height: 1.1; letter-spacing: -.02em; font-weight: 800; }
+.text p { margin-top: 6px; max-width: 34ch; }
+.text .go { display: block; margin-top: 8px; font: 400 14px 'Space Mono', monospace; }
+a.game:focus-visible, header a:focus-visible { outline: 3px solid #ffb347; outline-offset: -3px; }
 
-            /* 100vh ist auf Handys die Höhe OHNE Browserleisten — dadurch war
-               das Spielfeld höher als der sichtbare Bereich und unten
-               abgeschnitten. dvh nimmt die tatsächlich sichtbare Höhe. */
-            width: 100vw;
-            height: 100vh;
-            height: 100dvh;
+/* 1: Neon-Drahtgitter */
+.one { background: #050505; }
+.one .scene {
+    background: repeating-linear-gradient(26.57deg, #0ff1 0 1px, transparent 1px 36px), repeating-linear-gradient(-26.57deg, #0ff1 0 1px, transparent 1px 36px);
+}
+.one .text { background: #050505; color: #d8ffe0; }
+.one .go { color: #0f0; }
+.cube { width: 92px; height: 92px; border: 4px solid #0f0; background: #00ff001f; display: grid; place-items: center; }
+.eyes { display: flex; gap: 16px; }
+.eyes i { width: 15px; height: 15px; background: #0f0; }
 
-            /* Notch/abgerundete Ecken aussparen, sonst wirkt alles verschoben */
-            padding-top: env(safe-area-inset-top, 0px);
-            padding-right: env(safe-area-inset-right, 0px);
-            padding-bottom: env(safe-area-inset-bottom, 0px);
-            padding-left: env(safe-area-inset-left, 0px);
-            box-sizing: border-box;
+/* 2: Spielzeugladen */
+.two { background: #f0c493; }
+.two .scene { padding: 0; }
+.two img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 35%; display: block; }
+.two .text { background: #fff4e0; color: #3a2440; }
+.two .go { color: #2b6d1a; }
 
-            display: flex;
-            justify-content: center;
-            align-items: center;
-        }
-        #game canvas {
-            display: block;
-        }
-    </style>
+/* 3: noch verdeckt */
+.three { background: #17161b; color: #a9a3b0; }
+.sheet { width: 128px; height: 116px; }
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .cube, .two img { transition: transform .25s ease-out; }
+    .one:hover .cube { transform: translateY(-8px); }
+    .one .eyes { transition: transform .25s ease-out; }
+    .one:hover .eyes { transform: translate(12px, -3px); }
+    .two:hover img { animation: wobble .7s ease-out; }
+    @keyframes wobble { 0%, 100% { transform: none; } 20% { transform: scale(1.04, .97) skewX(-1.2deg); } 45% { transform: scale(.99, 1.03) skewX(1deg); } 70% { transform: scale(1.015, .99) skewX(-.5deg); } }
+}
+@media (max-width: 760px) {
+    main { grid-template-columns: 1fr; grid-template-rows: 1fr 1.25fr .8fr; }
+    .scene { padding-bottom: 0; bottom: auto; height: calc(100% - 112px); }
+    .text { min-height: 112px; padding: 12px 20px 14px; }
+    .text p { margin-top: 2px; font-size: 14px; max-width: none; }
+    .text .go { margin-top: 4px; }
+    .game { min-height: 210px; }
+    .cube { width: 60px; height: 60px; border-width: 3px; } .eyes { gap: 11px; } .eyes i { width: 10px; height: 10px; }
+    .sheet { width: 76px; height: 70px; }
+    .two img { object-position: 50% 30%; }
+}
+</style>
 </head>
 <body>
-    <div id="game"></div>
-    <script src="https://cdn.jsdelivr.net/npm/phaser@3.70.0/dist/phaser-arcade-physics.min.js"></script>
-    <script type="module" src="./src/main.js"></script>
+<header>
+    <h1>Welches Weedle?</h1>
+    <a href="/projects/">Alle Projekte</a>
+</header>
+<main>
+    <a class="game one" href="weedle1/">
+        <div class="scene" aria-hidden="true"><div class="cube"><div class="eyes"><i></i><i></i></div></div></div>
+        <div class="text">
+            <h2>Weedle</h2>
+            <p>Das Original. Selbst pflanzen, ernten und verkaufen.</p>
+            <span class="go">Spielen</span>
+        </div>
+    </a>
+    <a class="game two" href="weedle2/">
+        <div class="scene"><img src="weedle2/vorschau.webp" alt="" width="900" height="1000"></div>
+        <div class="text">
+            <h2>Weedle 2.0</h2>
+            <p>Idle-Tycoon. Acht Läden, viel Personal, alles wackelt.</p>
+            <span class="go">Spielen</span>
+        </div>
+    </a>
+    <div class="game three">
+        <div class="scene" aria-hidden="true">
+            <svg class="sheet" viewBox="0 0 128 116"><path d="M20 112V34Q20 16 38 16H90Q108 16 108 34V112L98 104 88 112 76 104 64 112 52 104 40 112 30 104Z" fill="#2b2932"/><path d="M38 20C36 50 34 74 30 98M90 20C92 50 94 74 98 98" stroke="#211f27" stroke-width="4" fill="none"/></svg>
+        </div>
+        <div class="text">
+            <h2>Weedle 3.0</h2>
+            <p>Kommt bald.</p>
+        </div>
+    </div>
+</main>
 </body>
 </html>

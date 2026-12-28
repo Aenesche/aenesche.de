@@ -26,7 +26,7 @@ export function bindInput(app, canvas) {
     if (!p || e.pointerId !== p.id) return;
     const tap = !p.drag && e.type === 'pointerup' && e.timeStamp - p.t < 700;
     p = null;
-    if (tap) app.tapWorld(app.view.pick(...at(e)));
+    if (tap) app.tapWorld(app.view.pick(...at(e)), ...at(e));
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);

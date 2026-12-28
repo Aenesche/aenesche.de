@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Weedle 2.0</title>
+<meta name="description" content="Weedle übernimmt die Läden seines Onkels Nando: Beete pflegen, Kunden bedienen, umziehen. Ein ruhiges Aufbauspiel für Handy und PC.">
+<meta name="theme-color" content="#fff4e0">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Weedle 2.0">
+<meta name="format-detection" content="telephone=no">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 10C15 4 20 2 25 2c0 5-3 8-9 8z' fill='%232f7f86'/%3E%3Crect x='4' y='9' width='24' height='21' rx='6' fill='%2363c04b'/%3E%3Ccircle cx='12' cy='19' r='2.4' fill='%233a2440'/%3E%3Ccircle cx='20' cy='19' r='2.4' fill='%233a2440'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=Space+Mono:wght@400;700&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="stage" aria-label="Spielfeld"></canvas>
+<div id="ui"></div>
+
+<div id="loader" role="status">
+  <div class="ld-guy" aria-hidden="true"><i></i><b></b><b></b></div>
+  <h1>Weedle 2.0</h1>
+  <p id="ld-text">Nando sucht noch den Schlüssel</p>
+  <div id="ld-error" hidden>
+    <p>Das Spiel konnte nicht geladen werden. Prüfe deine Verbindung und versuche es noch einmal.</p>
+    <p id="ld-detail"></p>
+    <button type="button" class="btn go" id="ld-retry">Neu laden</button>
+    <a href="/projects/">Zurück zu den Projekten</a>
+  </div>
+</div>
+<noscript><p class="nojs">Weedle 2.0 braucht JavaScript.</p></noscript>
+
+<script>
+// Ladefehler sichtbar machen, bis main.js "ready" auf <body> setzt
+(function () {
+  var done = function () { return document.body.classList.contains('ready'); };
+  function fail(msg) {
+    if (done()) return;
+    document.getElementById('ld-text').hidden = true;
+    document.getElementById('ld-error').hidden = false;
+    document.getElementById('ld-detail').textContent = msg || '';
+    document.getElementById('loader').classList.add('failed');
+  }
+  window.addEventListener('error', function (e) {
+    if (e.target && (e.target.tagName === 'LINK' || e.target.dataset && 'optional' in e.target.dataset)) return;
+    fail(e.message || 'Eine Spieldatei fehlt.');
+  }, true);
+  window.addEventListener('unhandledrejection', function (e) {
+    fail(e.reason && e.reason.message || '');
+  });
+  setTimeout(function () { fail('Das Laden dauert ungewöhnlich lange.'); }, 25000);
+  document.getElementById('ld-retry').onclick = function () { location.reload(); };
+})();
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

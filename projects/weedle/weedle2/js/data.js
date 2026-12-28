@@ -27,10 +27,10 @@ export const LOCATIONS = [
     {
         id: 'garage', name: 'Nandos Garage', tagline: 'Hier fing alles an. Riecht noch nach Öl.',
         theme: 'garage', w: 9, h: 11, counterY: 7, counterSlots: [2, 4, 6], shelfX: 4,
-        roles: 'all', baseCustomers: 3, maxLevel: 50, moveCost: 64e3,
+        roles: 'all', baseCustomers: 3, maxLevel: 50, moveCost: 29e3,
         stations: [
-            bed('mint', 1, 2, 'h', 's', 0, 5, 1.109, 2, 2.2),
-            bed('lemon', 7, 2, 'v', 'w', 81, 28, 1.113, 16, 3),
+            bed('mint', 1, 2, 'h', 's', 0, 5, 1.133, 1, 2.2),
+            bed('lemon', 7, 2, 'v', 'w', 64, 23, 1.137, 3, 3),
         ],
         intro: [
             '¡Sobrino! Komm rein, Kopf einziehen. Das ist meine alte Garage, jetzt ist es dein Laden.',
@@ -41,11 +41,11 @@ export const LOCATIONS = [
     {
         id: 'hof', name: 'Hinterhof', tagline: 'Drei Beete, zwölf Fenster, ein neugieriger Hausmeister.',
         theme: 'hof', w: 9, h: 11, counterY: 7, counterSlots: [1, 4, 7], shelfX: 4,
-        roles: 'all', baseCustomers: 3, maxLevel: 75, moveCost: 81e6,
+        roles: 'all', baseCustomers: 3, maxLevel: 75, moveCost: 150e6,
         stations: [
-            bed('mint', 1, 2, 'v', 'e', 0, 60, 1.087, 9, 2.2),
-            bed('lemon', 3, 2, 'h', 's', 14e3, 3600, 1.091, 120, 3),
-            bed('haze', 7, 2, 'v', 'w', 840e3, 220e3, 1.095, 6600, 4),
+            bed('mint', 1, 2, 'v', 'e', 0, 60, 1.08, 2, 2.2),
+            bed('lemon', 3, 2, 'h', 's', 17e3, 1700, 1.084, 35, 3),
+            bed('haze', 7, 2, 'v', 'w', 4e6, 420e3, 1.088, 2700, 4),
         ],
         intro: [
             'Sonne, sobrino! Pflanzen mögen das. Ich persönlich bleibe im Schatten.',
@@ -56,12 +56,12 @@ export const LOCATIONS = [
     {
         id: 'kiosk', name: 'Spätkauf', tagline: 'Hat offen, wenn alle anderen schlafen.',
         theme: 'kiosk', w: 9, h: 12, counterY: 7, counterSlots: [1, 3, 5, 7], shelfX: 4,
-        roles: 'split', baseCustomers: 4, maxLevel: 100, moveCost: 1.2e9,
+        roles: 'split', baseCustomers: 4, maxLevel: 100, moveCost: 4.4e9,
         stations: [
-            bed('lemon', 1, 1, 'h', 's', 0, 900, 1.111, 240, 2.4),
-            bed('haze', 5, 1, 'h', 's', 74e3, 15e3, 1.115, 1100, 3.2),
-            bed('kush', 1, 4, 'h', 's', 1.5e6, 300e3, 1.119, 5800, 4),
-            bed('viola', 5, 4, 'h', 's', 36e6, 7.2e6, 1.123, 38e3, 5),
+            bed('lemon', 1, 1, 'h', 's', 0, 900, 1.102, 22, 2.4),
+            bed('haze', 5, 1, 'h', 's', 210e3, 18e3, 1.106, 240, 3.2),
+            bed('kush', 1, 4, 'h', 's', 5.8e6, 500e3, 1.11, 3200, 4),
+            bed('viola', 5, 4, 'h', 's', 230e6, 20e6, 1.114, 50e3, 5),
         ],
         intro: [
             'Ein echter Laden mit Klingel an der Tür. Wenn das deine Großtante sehen könnte.',
@@ -72,12 +72,12 @@ export const LOCATIONS = [
     {
         id: 'treibhaus', name: 'Altes Treibhaus', tagline: 'Warm, feucht, und irgendwo tropft es immer.',
         theme: 'treibhaus', w: 9, h: 12, counterY: 7, counterSlots: [1, 3, 5, 7], shelfX: 4,
-        roles: 'all', baseCustomers: 4, maxLevel: 100, moveCost: 260e9,
+        roles: 'all', baseCustomers: 4, maxLevel: 100, moveCost: 2.7e12,
         stations: [
-            bed('mint', 1, 1, 'v', 'e', 0, 100e3, 1.101, 13e3, 2.2),
-            bed('haze', 3, 3, 'v', 'e', 11e6, 1.5e6, 1.105, 49e3, 3.2),
-            bed('viola', 5, 1, 'v', 'e', 280e6, 38e6, 1.109, 220e3, 4.2),
-            bed('mango', 7, 3, 'v', 'w', 12e9, 1.7e9, 1.113, 1.1e6, 5.2),
+            bed('mint', 1, 1, 'v', 'e', 0, 100e3, 1.132, 1300, 2.2),
+            bed('haze', 3, 3, 'v', 'e', 27e6, 3.1e6, 1.136, 15e3, 3.2),
+            bed('viola', 5, 1, 'v', 'e', 840e6, 94e6, 1.14, 290e3, 4.2),
+            bed('mango', 7, 3, 'v', 'w', 26e9, 2.9e9, 1.144, 8.6e6, 5.2),
         ],
         intro: [
             'Dieses Treibhaus stand zwanzig Jahre leer. Die Spinnen waren übrigens sehr ordentlich.',
@@ -88,13 +88,13 @@ export const LOCATIONS = [
     {
         id: 'dach', name: 'Dachgarten', tagline: 'Beste Aussicht der Stadt, schlechtester Aufzug.',
         theme: 'dach', w: 9, h: 13, counterY: 8, counterSlots: [1, 3, 5, 7], shelfX: 4,
-        roles: 'split', baseCustomers: 5, maxLevel: 130, moveCost: 12e15,
+        roles: 'split', baseCustomers: 5, maxLevel: 130, moveCost: 210e15,
         stations: [
-            bed('lemon', 1, 1, 'v', 'e', 0, 5e6, 1.112, 2.6e6, 2.4),
-            bed('kush', 3, 1, 'h', 's', 1.8e9, 300e6, 1.116, 23e6, 3.2),
-            bed('mango', 7, 1, 'v', 'w', 110e9, 18e9, 1.12, 320e6, 4),
-            bed('crystal', 1, 5, 'h', 's', 6.5e12, 1.1e12, 1.124, 6.8e9, 5),
-            bed('og', 5, 5, 'h', 's', 390e12, 65e12, 1.128, 220e9, 6),
+            bed('lemon', 1, 1, 'v', 'e', 0, 5e6, 1.113, 640e3, 2.4),
+            bed('kush', 3, 1, 'h', 's', 3.4e9, 280e6, 1.117, 4.8e6, 3.2),
+            bed('mango', 7, 1, 'v', 'w', 200e9, 16e9, 1.121, 76e6, 4),
+            bed('crystal', 1, 5, 'h', 's', 12e12, 940e9, 1.125, 2.6e9, 5),
+            bed('og', 5, 5, 'h', 's', 720e12, 58e12, 1.129, 190e9, 6),
         ],
         intro: [
             'Elf Stockwerke, sobrino, und der Aufzug macht Siesta. Aber schau dir diesen Himmel an!',
@@ -105,13 +105,13 @@ export const LOCATIONS = [
     {
         id: 'ubahn', name: 'U-Bahnhof', tagline: 'Alle sind in Eile. Alle wollen noch schnell etwas.',
         theme: 'ubahn', w: 9, h: 13, counterY: 8, counterSlots: [1, 3, 5, 7], shelfX: 4,
-        roles: 'all', baseCustomers: 5, maxLevel: 130, moveCost: 7e18,
+        roles: 'all', baseCustomers: 5, maxLevel: 130, moveCost: 14e18,
         stations: [
-            bed('haze', 1, 1, 'h', 's', 0, 8e9, 1.145, 1e9, 2.4),
-            bed('viola', 5, 1, 'h', 's', 850e9, 280e9, 1.149, 7.1e9, 3.2),
-            bed('crystal', 3, 3, 'h', 's', 29e12, 9.6e12, 1.153, 91e9, 4),
-            bed('og', 1, 5, 'h', 's', 1e15, 340e12, 1.157, 2.1e12, 5),
-            bed('nebula', 5, 5, 'h', 's', 36e15, 12e15, 1.161, 88e12, 6),
+            bed('haze', 1, 1, 'h', 's', 0, 8e9, 1.119, 100e6, 2.4),
+            bed('viola', 5, 1, 'h', 's', 1.1e12, 380e9, 1.123, 1.3e9, 3.2),
+            bed('crystal', 3, 3, 'h', 's', 54e12, 18e12, 1.127, 22e9, 4),
+            bed('og', 1, 5, 'h', 's', 2.6e15, 880e12, 1.131, 470e9, 5),
+            bed('nebula', 5, 5, 'h', 's', 120e15, 42e15, 1.135, 13e12, 6),
         ],
         intro: [
             'Unter der Erde, sobrino. Pflanzen ohne Sonne, Menschen ohne Zeit. Passt doch.',
@@ -122,14 +122,14 @@ export const LOCATIONS = [
     {
         id: 'schiff', name: 'Kreuzfahrtschiff', tagline: 'Sieben Meere, sechs Beete, null Handyempfang.',
         theme: 'schiff', w: 9, h: 14, counterY: 9, counterSlots: [0, 2, 4, 6, 8], shelfX: 5,
-        roles: 'split', baseCustomers: 6, maxLevel: 160, moveCost: 4.4e21,
+        roles: 'split', baseCustomers: 6, maxLevel: 160, moveCost: 94e18,
         stations: [
-            bed('mango', 1, 1, 'h', 's', 0, 300e9, 1.156, 330e9, 2.4),
-            bed('kush', 5, 1, 'h', 's', 71e12, 7.3e12, 1.16, 2.7e12, 3),
-            bed('viola', 1, 4, 'v', 'e', 2.3e15, 230e12, 1.164, 28e12, 3.8),
-            bed('crystal', 7, 4, 'v', 'w', 97e15, 9.9e15, 1.168, 340e12, 4.6),
-            bed('og', 3, 4, 'h', 'n', 5.5e18, 560e15, 1.172, 5e15, 5.4),
-            bed('nebula', 3, 6, 'h', 's', 400e18, 41e18, 1.176, 88e15, 6.2),
+            bed('mango', 1, 1, 'h', 's', 0, 300e9, 1.155, 6.7e9, 2.4),
+            bed('kush', 5, 1, 'h', 's', 25e12, 8.2e12, 1.159, 57e9, 3),
+            bed('viola', 1, 4, 'v', 'e', 690e12, 220e12, 1.163, 500e9, 3.8),
+            bed('crystal', 7, 4, 'v', 'w', 19e15, 6.1e15, 1.167, 4.5e12, 4.6),
+            bed('og', 3, 4, 'h', 'n', 520e15, 170e15, 1.171, 41e12, 5.4),
+            bed('nebula', 3, 6, 'h', 's', 14e18, 4.6e18, 1.175, 400e12, 6.2),
         ],
         intro: [
             '¡Capitán! Ein Freund schuldete mir noch ein Schiff. Frag nicht, ich frage auch nicht.',
@@ -140,14 +140,14 @@ export const LOCATIONS = [
     {
         id: 'kuppel', name: 'Mondkuppel', tagline: 'Der erste Laden mit Erdblick. Lieferzeit: ja.',
         theme: 'kuppel', w: 9, h: 15, counterY: 10, counterSlots: [0, 2, 4, 6, 8], shelfX: 5,
-        roles: 'split', baseCustomers: 6, maxLevel: 200, moveCost: 1.5e24,
+        roles: 'split', baseCustomers: 6, maxLevel: 200, moveCost: 630e21,
         stations: [
-            bed('haze', 3, 1, 'h', 's', 0, 40e12, 1.096, 35e12, 2.4),
-            bed('mango', 1, 2, 'v', 'e', 13e15, 1.3e15, 1.1, 450e12, 3),
-            bed('crystal', 7, 2, 'v', 'w', 590e15, 59e15, 1.104, 5.8e15, 3.8),
-            bed('og', 1, 6, 'v', 'e', 38e18, 3.8e18, 1.108, 74e15, 4.6),
-            bed('nebula', 7, 6, 'v', 'w', 3.5e21, 350e18, 1.112, 960e15, 5.4),
-            bed('aurum', 3, 5, 'h', 's', 460e21, 45e21, 1.116, 12e18, 6.4),
+            bed('haze', 3, 1, 'h', 's', 0, 40e12, 1.099, 4.1e12, 2.4),
+            bed('mango', 1, 2, 'v', 'e', 17e15, 1.9e15, 1.103, 33e12, 3),
+            bed('crystal', 7, 2, 'v', 'w', 790e15, 91e15, 1.107, 310e12, 3.8),
+            bed('og', 1, 6, 'v', 'e', 38e18, 4.3e18, 1.111, 3.2e15, 4.6),
+            bed('nebula', 7, 6, 'v', 'w', 1.8e21, 210e18, 1.115, 39e15, 5.4),
+            bed('aurum', 3, 5, 'h', 's', 86e21, 9.8e21, 1.119, 530e15, 6.4),
         ],
         intro: [
             'Sobrino. Wir sind auf dem Mond. Deine Abuela glaubt mir kein Wort.',
@@ -175,7 +175,7 @@ const list = (loc, from, to, rows) => rows.map(([name, [icon, effect]], i) => ({
 }));
 
 export const UPGRADES = [
-    ...list('garage', 32, 27e3, [
+    ...list('garage', 46, 17e3, [
         ['Gießkanne ohne Loch', P('mint', 2)],
         ['Aushilfe vom Schwarzen Brett', N('all')],
         ['Pappschild an der Einfahrt', C(1)],
@@ -191,7 +191,7 @@ export const UPGRADES = [
         ['Etiketten in Schönschrift', P('all', 1.5)],
         ['Sonnenplatz am Fenster', P('lemon', 2)],
     ]),
-    ...list('hof', 660, 59e6, [
+    ...list('hof', 770, 110e6, [
         ['Regentonne mit Deckel', P('mint', 2)],
         ['Nachbarsjunge mit Zeugnis', N('all')],
         ['Kreidepfeil im Durchgang', C(1)],
@@ -211,7 +211,7 @@ export const UPGRADES = [
         ['Zwölf Fenster, zwölf Stammkunden', C(1)],
         ['Mondkalender vom Flohmarkt', P('all', 2)],
     ]),
-    ...list('kiosk', 4900, 760e6, [
+    ...list('kiosk', 2900, 3.5e9, [
         ['Klingel, die wirklich klingelt', P('lemon', 2)],
         ['Gärtner für die Nachtschicht', N('grower')],
         ['Verkäufer mit Kleingeld', N('seller')],
@@ -235,7 +235,7 @@ export const UPGRADES = [
         ['Gärtnerin mit grünem Daumen', N('grower')],
         ['Nandos Treuekarte', P('all', 2)],
     ]),
-    ...list('treibhaus', 400e3, 62e9, [
+    ...list('treibhaus', 340e3, 770e9, [
         ['Fugenkitt gegen Zugluft', P('mint', 2)],
         ['Botanikstudent im Praktikum', N('all')],
         ['Schild: Bitte Tür zu', C(1)],
@@ -261,7 +261,7 @@ export const UPGRADES = [
         ['Mango im Bademantel', P('mango', 2)],
         ['Preisgekrönte Blumenerde', P('all', 2)],
     ]),
-    ...list('dach', 30e6, 6.2e15, [
+    ...list('dach', 18e6, 160e15, [
         ['Windschutz aus Bettlaken', P('lemon', 2)],
         ['Gärtner ohne Höhenangst', N('grower')],
         ['Verkäufer mit Fernglas', N('seller')],
@@ -289,7 +289,7 @@ export const UPGRADES = [
         ['Applaus für OG', P('og', 2)],
         ['Dachgarten im Reiseführer', P('all', 2)],
     ]),
-    ...list('ubahn', 96e9, 4.4e18, [
+    ...list('ubahn', 160e9, 2.2e18, [
         ['Haze im Tunnelwind', P('haze', 2)],
         ['Aushilfe mit Monatskarte', N('all')],
         ['Durchsage in Reimen', C(1)],
@@ -318,7 +318,7 @@ export const UPGRADES = [
         ['Nebula-Notbeleuchtung', P('nebula', 2)],
         ['Station Tío Nando', P('all', 2)],
     ]),
-    ...list('schiff', 1.5e12, 3.5e21, [
+    ...list('schiff', 1.2e12, 28e18, [
         ['Mango auf Kurs', P('mango', 2)],
         ['Leichtmatrose mit Harke', N('grower')],
         ['Steward mit Fliege', N('seller')],
@@ -349,7 +349,7 @@ export const UPGRADES = [
         ['Nebula, volle Kraft voraus', P('nebula', 2)],
         ['Weltreise mit Nando', P('all', 2)],
     ]),
-    ...list('kuppel', 360e12, 1.2e24, [
+    ...list('kuppel', 230e12, 460e21, [
         ['Haze ohne Schwerkraft', P('haze', 2)],
         ['Gärtner im Raumanzug', N('grower')],
         ['Verkäufer mit Funkgerät', N('seller')],
@@ -431,13 +431,13 @@ export const HATS = [
 
 // Auftragsvorlagen. goal(locIndex) = Ziel, {n} Zahl, {p} Sorte.
 export const QUESTS = [
-    { type: 'serve', icon: 'customers', text: 'Mach {n} Kunden glücklich', goal: l => 12 + 6 * l, reward: 2 },
-    { type: 'harvest', icon: 'grower', text: 'Ernte {n}x {p}', goal: l => 12 + 5 * l, reward: 2 },
+    { type: 'serve', icon: 'customers', text: 'Mach {n} Kunden glücklich', goal: l => 40 + 25 * l, reward: 2 },
+    { type: 'harvest', icon: 'grower', text: 'Ernte {n}x {p}', goal: l => 30 + 20 * l, reward: 2 },
     { type: 'level', icon: 'upgrade', text: 'Bring {p} auf Stufe {n}', reward: 2 },
-    { type: 'levels', icon: 'plus', text: 'Kauf {n} Beetstufen', goal: l => 12 + 5 * l, reward: 2 },
+    { type: 'levels', icon: 'plus', text: 'Kauf {n} Beetstufen', goal: l => 15 + 5 * l, reward: 2 },
     { type: 'upgrade', icon: 'upgrade', text: 'Kauf {n} Upgrades', goal: l => l < 1 ? 1 : 2, reward: 2 },
-    { type: 'golden', icon: 'golden', text: 'Fang {n} Goldblüten', goal: l => l < 2 ? 1 : 2, reward: 3 },
-    { type: 'vip', icon: 'vip', text: 'Bediene {n} VIP-Kunden', goal: l => l < 2 ? 1 : 2, reward: 3 },
+    { type: 'golden', icon: 'golden', text: 'Fang {n} Goldblüten', goal: l => l < 2 ? 2 : 4, reward: 3 },
+    { type: 'vip', icon: 'vip', text: 'Bediene {n} VIP-Kunden', goal: l => 2 + l, reward: 3 },
     { type: 'earn', icon: 'coin', text: 'Nimm {n} ein', reward: 2 },
 ];
 

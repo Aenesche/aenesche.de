@@ -3,7 +3,9 @@
 import { PRODUCTS, LOCATIONS, UPGRADES, SKILLS, HATS, MILESTONES, QUESTS, moveSeeds } from './data.js';
 import { fmt } from './format.js';
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
+// Umzugspreise der ersten Fassung: alte Spielstände behalten ihren Anteil am Ziel
+const V1_MOVE_COST = [64e3, 81e6, 1.2e9, 260e9, 12e15, 7e18, 4.4e21, 1.5e24], V1_MAX_SHARE = 0.3;
 
 const STEP = 0.1;             // größter Teilschritt in Sekunden
 const LIVE_MAX = 120;         // was darüber hinausgeht, zählt als Abwesenheit
@@ -420,7 +422,7 @@ export function createSim(save = null, { now = Date.now, rng = Math.random } = {
                 if (loc.stations.reduce((n, s) => n + loc.maxLevel - (levels[s.id] || 0), 0) >= goal * 2) options.push({ t, goal });
             } else if (t.type === 'upgrade') { if (left >= goal + 1) options.push({ t, goal }); }
             else if (t.type === 'earn') {
-                const raw = income * 150, e = 10 ** Math.max(0, Math.floor(Math.log10(raw || 1)) - 1);
+                const raw = income * 900, e = 10 ** Math.max(0, Math.floor(Math.log10(raw || 1)) - 1);
                 if (raw >= 10) options.push({ t, goal: Math.ceil(raw / e) * e });
             } else options.push({ t, goal });
         }
@@ -536,6 +538,11 @@ export function createSim(save = null, { now = Date.now, rng = Math.random } = {
         if (Array.isArray(s.hats)) for (const h of HATS) if (s.hats.includes(h.id)) hatsOwned.add(h.id);
         hat = hatsOwned.has(s.hat) ? s.hat : null;
         income = num(s.income);
+        if (s.v === 1) {
+            const share = Math.min(V1_MAX_SHARE, money / (V1_MOVE_COST[locIndex] * ROUND_COST ** round));
+            money = Math.floor(share * L.moveCost * ROUND_COST ** round);
+            income = 0;
+        }
         boostLeft = num(s.boostLeft, 0, 0, BOOST_CAP); boostCd = num(s.boostCd, 0, 0, BOOST_COOLDOWN);
         if (isObj(s.stats)) for (const k in stats) stats[k] = num(s.stats[k]);
         questCount = int(s.questCount, 0, 0, 1e9);
@@ -548,7 +555,7 @@ export function createSim(save = null, { now = Date.now, rng = Math.random } = {
                 reward: int(q.reward, t.reward, 1, 20), done: progress >= goal,
             };
         }
-        if (isObj(s.offline) && num(s.offline.amount) >= 1) {
+        if (s.v > 1 && isObj(s.offline) && num(s.offline.amount) >= 1) {
             offline = { seconds: num(s.offline.seconds, 0, 0, 12 * 3600), amount: Math.floor(num(s.offline.amount)) };
         }
         return num(s.savedAt, 0) || null;
@@ -746,7 +753,7 @@ export function createSim(save = null, { now = Date.now, rng = Math.random } = {
             levels = {}; bought = new Set(); income = 0; offline = null;
             const L = LOCATIONS[locIndex], v = skillVal('startkapital');
             for (const s of L.stations) levels[s.id] = 0;
-            money = v ? Math.round(Math.min(L.moveCost * 0.03, L.stations[1].unlock * 0.15 * 1.6 ** (v - 1)) * costScale()) : 0;
+            money = v ? Math.round(Math.min(L.moveCost * 0.03, L.stations[1].unlock * 0.08 * 1.35 ** (v - 1)) * costScale()) : 0;
             stats.moves++;
             enterLocation();
             if (questStuck()) makeQuest();
