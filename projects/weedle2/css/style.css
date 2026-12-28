@@ -352,3 +352,9 @@ textarea { width: 100%; padding: 10px 12px; border: 2px solid var(--edge); borde
 .failed .ld-guy { animation: none; }
 @keyframes hop { from { transform: scale(1.06, .94); transform-origin: 50% 100%; } to { transform: translateY(-14px); transform-origin: 50% 100%; } }
 .nojs { position: absolute; inset: auto 0 20%; z-index: 60; text-align: center; }
+
+/* Cloud-Speicher */
+.cloud-state { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.settings a.btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+.versions { list-style: none; width: 100%; margin: 0; padding: 0; display: grid; gap: 8px; text-align: left; }
+.versions li { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; background: rgb(58 36 64 / 7%); font-size: 14px; }

@@ -3,6 +3,7 @@
 import { el, nb, icon, setIcon, txt, flag, hide, attr, fill, bar, priceBtn } from './dom.js';
 import { fmt, fmtTime } from '../format.js';
 import { LOCATIONS, PRODUCTS, SKILLS, moveSeeds } from '../data.js';
+import { LOGIN_URL } from '../cloud.js';
 
 const productOf = u => (u.effect && u.effect.product && PRODUCTS[u.effect.product] ? u.effect.product : null);
 
@@ -258,7 +259,7 @@ export function settingsPanel(app) {
   const reset = el('button', 'btn danger', 'Alles zurücksetzen');
   reset.onclick = () => app.confirm({
     title: 'Wirklich von vorn anfangen?',
-    text: 'Läden, Goldsamen, Hüte und Zuchtbaum werden gelöscht. Das lässt sich nicht rückgängig machen.',
+    text: `Läden, Goldsamen, Hüte und Zuchtbaum werden gelöscht${app.opts.cloud?.email ? ', auch in der Cloud' : ''}. Das lässt sich nicht rückgängig machen.`,
     yes: 'Alles löschen', no: 'Behalten', danger: true,
     onYes() { app.clearUi(); app.closePanel(true); app.opts.onReset?.(); },
   });
@@ -267,16 +268,30 @@ export function settingsPanel(app) {
   const vals = {};
   for (const k in names) { vals[k] = el('dd', 'num'); stat.append(el('div', '', el('dt', '', names[k]), vals[k])); }
   const link = (t, h) => { const a = el('a', '', t); a.href = h; return a; };
-  const root = el('div', 'settings', music.row, sfx.row,
+  const cloud = app.opts.cloud;
+  const cloudText = el('p', 'cloud-state'); cloudText.setAttribute('role', 'status');
+  const login = el('a', 'btn go', 'Anmelden'); login.href = LOGIN_URL;
+  const cloudInfo = () => {
+    const c = cloud || { status: 'out' };
+    hide(login, c.status !== 'out');
+    txt(cloudText, {
+      load: 'Verbindung wird aufgebaut...',
+      out: 'Mit deinem aenesche.de-Login wird dein Spielstand gesichert und läuft auf allen Geräten weiter.',
+      ok: `Angemeldet als ${c.email}. Dein Spielstand wird automatisch gesichert.`,
+      error: 'Cloud gerade nicht erreichbar. Dein Spielstand bleibt auf diesem Gerät gespeichert.',
+    }[c.status]);
+  };
+  const root = el('div', 'settings', el('h3', '', 'Cloud-Speicher'), cloudText, login, music.row, sfx.row,
     el('div', 'set', icon('walk', 28), el('span', '', 'Weniger Bewegung'), sw),
     el('h3', '', 'Statistik'), stat,
-    el('h3', '', 'Spielstand sichern'), area, el('div', 'row', exp, imp), note, reset,
+    el('h3', '', 'Spielstand als Text'), area, el('div', 'row', exp, imp), note, reset,
     el('nav', 'links', link('Alle Projekte', '/projects/'), link('Datenschutz', '/datenschutz/'), link('Impressum', '/impressum/')));
   return {
     title: 'Einstellungen', root,
     build() { sync(); },
-    onOpen() { sync(); txt(note, ''); },
+    onOpen() { sync(); cloudInfo(); txt(note, ''); },
     refresh() {
+      cloudInfo();
       const s = app.sim.stats || {};
       for (const k in names) txt(vals[k], k === 'playTime' ? fmtTime(Math.floor((s[k] || 0) / 60) * 60) : fmt(s[k] || 0));
     },

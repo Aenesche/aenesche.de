@@ -51,7 +51,7 @@
     document.getElementById('loader').classList.add('failed');
   }
   window.addEventListener('error', function (e) {
-    if (e.target && e.target.tagName === 'LINK') return;
+    if (e.target && (e.target.tagName === 'LINK' || e.target.dataset && 'optional' in e.target.dataset)) return;
     fail(e.message || 'Eine Spieldatei fehlt.');
   }, true);
   window.addEventListener('unhandledrejection', function (e) {

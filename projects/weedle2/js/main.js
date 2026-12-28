@@ -4,10 +4,12 @@ import { createView } from './view.js';
 import { createUI } from './ui.js';
 import { GameAudio } from './audio.js';
 import { Store, settings } from './store.js';
+import { createCloud, hasLogin } from './cloud.js';
 
 const SAVE_EVERY = 10;          // Sekunden
 const MAX_FRAME = 0.1;          // längere Pausen laufen über Offline-Einnahmen
 const AWAY_SECONDS = 60;
+const CLOUD_WAIT = 4000;        // ms, so lange wartet der Start höchstens auf die Cloud
 
 const EVENT_SOUNDS = {
     coin: 'coin', harvest: 'harvest', levelup: 'levelup', milestone: 'milestone', unlock: 'unlock',
@@ -20,9 +22,14 @@ const canvas = document.getElementById('stage');
 let sim = createSim(Store.load());
 const view = createView(canvas, sim);
 view.setReducedMotion(settings.reduced);
+const cloud = createCloud({
+    getSave: () => sim.serialize(),
+    applySave: (save) => replaceSim(save),
+    ask: (...args) => ui.askCloud(...args),
+});
 const ui = createUI({
-    sim, view, audio, settings,
-    onReset: () => { Store.clear(); replaceSim(null); },
+    sim, view, audio, settings, cloud,
+    onReset: () => { Store.clear(); replaceSim(null); cloud.push(); },
     onImport: importSave,
     onExport: () => btoa(JSON.stringify(sim.serialize())),
 });
@@ -39,6 +46,7 @@ function importSave(text) {
         const data = JSON.parse(atob(text.trim()));
         if (!data || typeof data !== 'object' || !Number.isFinite(data.v)) return false;
         replaceSim(data);
+        cloud.push();
         return true;
     } catch { return false; }
 }
@@ -55,8 +63,10 @@ document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
         hiddenAt = Date.now();
         save();
+        cloud.push();
     } else if (hiddenAt && Date.now() - hiddenAt > AWAY_SECONDS * 1000) {
         replaceSim(Store.load() ?? sim.serialize());   // berechnet die Offline-Einnahmen
+        cloud.sync();
     }
 });
 addEventListener('pagehide', save);
@@ -84,12 +94,22 @@ function frame(now) {
         view.handleEvents(events);
         ui.handleEvents(events);
         if (events.some((e) => e.type === 'move' || e.type === 'quest-claimed')) save();
+        if (events.some((e) => e.type === 'move')) cloud.push();
     }
     ui.update(dt);
     view.render(dt);
 
     saveTimer += dt;
     if (saveTimer > SAVE_EVERY) save();
+    cloud.tick(dt);
 }
-requestAnimationFrame(frame);
-document.body.classList.add('ready');
+
+function begin() {
+    last = performance.now();
+    requestAnimationFrame(frame);
+    document.body.classList.add('ready');
+}
+// Mit Login erst den Cloud-Stand holen, sonst sofort loslegen
+const cloudReady = cloud.start();
+if (hasLogin()) Promise.race([cloudReady, new Promise((r) => setTimeout(r, CLOUD_WAIT))]).then(begin);
+else begin();

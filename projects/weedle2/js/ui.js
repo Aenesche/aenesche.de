@@ -400,6 +400,23 @@ export function createUI(opts) {
         else if (e.type === 'quest-claimed') toast('seed', `+${e.seeds} Goldsamen`);
       }
     },
+    // Zwei verschiedene Spielstände: Spieler entscheidet
+    askCloud(cloudSave, localSave, updatedAt) {
+      const line = (name, s, when) => el('li', '', el('strong', '', name),
+        el('span', '', `${DATA.LOCATIONS[s.locIndex]?.name || DATA.LOCATIONS[0].name}${s.round ? `, Runde ${s.round + 1}` : ''}`),
+        el('span', '', `${fmtTime(Math.floor((s.stats?.playTime || 0) / 60) * 60)} gespielt, ${when}`));
+      const date = new Date(updatedAt).toLocaleString('de-DE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      return new Promise(resolve => openModal(app, {
+        title: 'Welcher Spielstand?', text: 'Auf einem anderen Gerät wurde weitergespielt. Der andere Stand wird ersetzt.',
+        body: el('ul', 'versions', line('Cloud', cloudSave, `zuletzt ${date}`), line('Dieses Gerät', localSave, 'jetzt')),
+        dismiss: false,
+        buttons: [
+          { label: 'Cloud-Stand laden', kind: 'go', run: () => resolve('cloud') },
+          { label: 'Diesen Stand behalten', run: () => resolve('local') },
+        ],
+        onClose: () => resolve(null),     // ohne Wahl geschlossen: später noch einmal fragen
+      }));
+    },
     setSim(sim) {
       app.sim = sim;
       app.modals.slice().forEach(m => m.close());
