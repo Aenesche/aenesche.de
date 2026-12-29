@@ -1,0 +1,506 @@
+/* Bruchbude: Spielablauf im Browser.
+   Die eigene Figur wird sofort vorausgerechnet und mit dem Server abgeglichen,
+   alle anderen werden 100 ms in der Vergangenheit weich dargestellt. */
+import * as THREE from 'three';
+import { SERVER } from '../config.js';
+import { TICK, DT, VOX, H, W, D, MOVE, WEAPONS, ROCKET, NADE, BTN, PROTO_VERSION } from '../shared/const.js';
+import { World } from '../shared/world.js';
+import { generate } from '../shared/mapgen.js';
+import { newState, stepPlayer, shotDir, spreadOf, eyeOf, stepNade } from '../shared/physics.js';
+import { Reader, C, S, EV, ENT_BYTES, writeInput, quantize, readEnt, readSelf } from '../shared/proto.js';
+import { rayBox } from '../shared/arena.js';
+import { View } from './view.js';
+import { Actors } from './actors.js';
+import { Fx } from './fx.js';
+import { ViewModel } from './viewmodel.js';
+import { UI } from './ui.js';
+import { Input } from './input.js';
+import { Sound } from './audio.js';
+import { Net } from './net.js';
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('view');
+const coarse = matchMedia('(pointer: coarse)').matches;
+const lerp = (a, b, t) => a + (b - a) * t;
+const TAU = Math.PI * 2;
+const angLerp = (a, b, t) => { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return a + d * t; };
+
+const ui = new UI({
+  play, login, leave, resume, respawn, saveServer,
+  setBots: (n) => net && net.msg(C.BOTS, (w) => w.u16(n)),
+  settings: applySettings,
+});
+const quality = (q) => (q === 'auto' || !q ? (coarse ? 'low' : 'high') : q);
+const view = new View(canvas, { quality: quality(ui.settings.quality) });
+const actors = new Actors(view), fx = new Fx(view), vm = new ViewModel(view);
+const sound = new Sound(), input = new Input(canvas, ui);
+let curQuality = quality(ui.settings.quality);
+function applySettings(s) {
+  sound.setVolume(s.volume);
+  const q = quality(s.quality);
+  if (q !== curQuality) { curQuality = q; view.setQuality(q); }
+}
+applySettings(ui.settings);
+addEventListener('resize', () => view.resize());
+
+// ---------- Menü, Login, Serverstatus ----------
+let user = null, serverUrl = '', serverOk = false, statusTimer = 0;
+const auth = () => window.aeAuth;
+
+async function loadUser() {
+  if (!auth()) { ui.setUser(null); return; }
+  try {
+    const u = await auth().getUser();
+    if (!u) { user = null; ui.setUser(null); return; }
+    const { data } = await auth().client.from('profiles').select('username').eq('id', u.id).maybeSingle();
+    user = { name: (data && data.username) || 'Neuling' };
+  } catch { user = null; }
+  ui.setUser(user);
+}
+function login() {
+  location.href = '/projects/index.html?login=1&redirect=' + encodeURIComponent(location.pathname);
+}
+const stored = () => { try { return localStorage.getItem('bruchbude.server') || ''; } catch { return ''; } };
+function saveServer(url) {
+  try { if (url && url !== SERVER) localStorage.setItem('bruchbude.server', url); else localStorage.removeItem('bruchbude.server'); } catch { /* privater Modus */ }
+  checkServer(true);
+}
+async function checkServer(show) {
+  serverUrl = (stored() || SERVER).replace(/\/+$/, '');
+  if (!serverUrl) { serverOk = false; ui.setServer({ state: 'none', url: '' }); return; }
+  const url = serverUrl;
+  if (show) ui.setServer({ state: 'checking', url });
+  try {
+    const t0 = performance.now();
+    const r = await fetch(url + '/status', { signal: AbortSignal.timeout(6000), cache: 'no-store' });
+    const info = await r.json();
+    if (url !== serverUrl) return;
+    serverOk = !!info.ok;
+    ui.setServer({ state: serverOk ? 'online' : 'offline', url, info, ping: Math.round(performance.now() - t0) });
+    if (show) fetch(url + '/top', { signal: AbortSignal.timeout(6000) }).then((x) => x.json()).then((x) => ui.setTop(Array.isArray(x) ? x : x.top || [])).catch(() => {});
+  } catch { if (url === serverUrl) { serverOk = false; ui.setServer({ state: 'offline', url }); } }
+}
+
+// ---------- Spielzustand ----------
+let net = null, mode = null, state = 'menu';          // menu | connecting | play
+let world = null, myId = 0, me = null, prev = null, seq = 0, pending = [];
+let alive = false, hp = 100, maxBots = 0, bots = 0, paused = false;
+let serverOffset = null, ping = 0, acc = 0, kills = 0;
+let round = null, death = null, cam = null, statsOn = false, lastStats = null;
+const err = { x: 0, y: 0, z: 0 };
+const roster = new Map(), others = new Map(), projs = new Map();
+let zoom = 0, stepY = 0, walk = 0, recoil = 0, recoilYaw = 0, lastYaw = 0, lastPitch = 0, eyeH = MOVE.eye, reloadWas = 0;
+let kbIn = 0, fps = 60, frames = 0, secT = 0, retry = 0;
+
+async function play(m) {
+  sound.unlock();
+  if (state !== 'menu') return;
+  if (m !== 'offline') {
+    if (!user) { login(); return; }
+    if (!serverUrl || !serverOk) { ui.error('Server nicht erreichbar', serverUrl ? 'Der Laptop antwortet gerade nicht. "Allein üben" geht trotzdem.' : 'Es ist noch kein Server eingetragen. "Allein üben" geht trotzdem.'); return; }
+  }
+  mode = m; retry = 0;
+  if (input.touch === false) input.requestLock();
+  connect();
+}
+async function connect() {
+  state = 'connecting';
+  ui.connecting(mode === 'offline' ? 'Baue ein Viertel auf ...' : 'Verbinde mit dem Laptop ...');
+  if (net) net.close();
+  const mine = net = new Net({ binary: onBinary, json: onJson, close: onClose });
+  if (mode === 'offline') { net.offline(user ? user.name : 'Du', coarse ? 11 : 15); return; }
+  const s = auth() && await auth().getSession();
+  if (net !== mine || state !== 'connecting') return;
+  if (!s) { leave(); login(); return; }
+  net.online(serverUrl, s.access_token, mode);
+}
+function onClose(e) {
+  if (state === 'menu') return;
+  net = null;
+  // Kurze Aussetzer selbst überbrücken, echte Ablehnungen anzeigen
+  if (!e && retry < 4) { retry++; state = 'connecting'; ui.connecting('Verbindung weg, neuer Versuch ' + retry + ' ...'); setTimeout(() => { if (state === 'connecting' && !net) connect(); }, 700 * retry); return; }
+  leave();
+  ui.error(e && e.code === 'replaced' ? 'Woanders weitergespielt' : 'Verbindung beendet', (e && e.msg) || 'Der Server antwortet nicht mehr.');
+}
+function leave() {
+  if (net) net.close();
+  net = null; state = 'menu'; paused = false; death = null; cam = null; alive = false; me = null;
+  others.clear(); roster.clear(); projs.clear(); fx.clear();
+  input.enable(false);
+  if (document.pointerLockElement) document.exitPointerLock();
+  ui.connecting(null); ui.death(null); ui.killcam(null); ui.chaosControls(false, 0, 0); ui.target(null); ui.menu(true);
+  view.showViewmodel = false;
+  checkServer(true);
+}
+function resume() { sound.unlock(); paused = false; ui.pause(false); if (state === 'play') { input.enable(true); input.requestLock(); } }
+function pause() { if (state !== 'play' || paused) return; paused = true; input.enable(false); ui.pause(true); ui.score([], false); showScore = false; }
+function respawn() { if (net && !alive) net.msg(C.RESPAWN); }
+let showScore = false, scoreT = 0;
+input.onEscape = () => { if (paused) resume(); else pause(); };
+input.onTab = (on) => { showScore = on; scoreT = 0; if (!on && !(round && round.brk)) ui.score([], false); };
+input.onStatsKey = () => { statsOn = !statsOn; ui.toggleStats(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+const nameOf = (id) => { const r = roster.get(id); return r ? r.name : '?'; };
+
+function onJson(m) {
+  if (m.t === 'roster') {
+    if (m.full) roster.clear();
+    for (const [id, name, k, d, bot] of m.list) roster.set(id, { id, name, k, d, bot: !!bot });
+    updateRank();
+  } else if (m.t === 'gone') { roster.delete(m.id); others.delete(m.id); }
+  else if (m.t === 'round') {
+    const was = round; round = { end: m.end, brk: m.brk };
+    if (m.brk) {
+      const won = m.winner && m.winner.id === myId;
+      ui.banner(won ? 'Runde gewonnen' : m.winner ? m.winner.name + ' gewinnt' : 'Runde vorbei', 'Gleich steht ein neues Viertel', 6000);
+      sound.roundEnd(!!won);
+    } else { ui.score([], false); if (was && was.brk) ui.banner('Neues Viertel', 'Alles wieder heil. Noch.', 2500); }
+  } else if (m.t === 'bots') { bots = m.n; ui.chaosControls(mode !== 'live', bots, maxBots); }
+  else if (m.t === 'stats') lastStats = m;
+}
+const ranking = () => [...roster.values()].sort((a, b) => b.k - a.k || a.d - b.d);
+function updateRank() {
+  const l = ranking(), i = l.findIndex((r) => r.id === myId);
+  if (i >= 0) { kills = l[i].k; ui.rank(i + 1, kills); }
+}
+
+function onBinary(b) {
+  const r = new Reader(b);
+  switch (r.u8()) {
+    case S.WELCOME: {
+      myId = r.u16(); const t = r.u32(), v = r.u8(); bots = r.u16(); maxBots = r.u16();
+      if (v !== PROTO_VERSION) { leave(); ui.error('Versionen passen nicht', 'Lade die Seite neu. Hilft das nicht, braucht der Server ein Update.'); return; }
+      serverOffset = null; clock(t);
+      roster.clear(); others.clear(); projs.clear(); pending = []; seq = 0; me = null; alive = false; round = null;
+      break;
+    }
+    case S.WORLD:
+      world = World.decode(r.rest()); fx.clear(); projs.clear(); others.clear(); view.setWorld(world);
+      if (state === 'connecting') {
+        state = 'play'; retry = 0; menuCam = null;
+        ui.connecting(null); ui.menu(false); ui.hud(true); ui.chaosControls(mode !== 'live', bots, maxBots);
+        if (!paused) { input.enable(true); input.requestLock(); }
+      }
+      break;
+    case S.SNAP: snap(r); break;
+    case S.EVENTS: events(r); break;
+    case S.PONG: { const t = r.u32(); const rtt = ((performance.now() >>> 0) - t) >>> 0; ping = ping ? lerp(ping, rtt, 0.3) : rtt; break; }
+    case S.KILLCAM: killcam(r); break;
+  }
+}
+
+/* Serveruhr: das schnellste Paket gibt den Takt vor, langsam nachgebend */
+function clock(t) {
+  const o = t - (performance.now() / 1000) * TICK;
+  if (serverOffset === null || Math.abs(o - serverOffset) > 60) serverOffset = o;
+  else serverOffset += o > serverOffset ? (o - serverOffset) * 0.2 : (o - serverOffset) * 0.01;
+}
+const serverTick = () => (serverOffset === null ? 0 : (performance.now() / 1000) * TICK + serverOffset);
+const DELAY = 6;
+const viewTick = () => serverTick() - DELAY;
+
+function snap(r) {
+  const T = r.u32(), ack = r.u32(), s = readSelf(r);
+  clock(T);
+  hp = s.hp;
+  if (s.alive !== alive) { if (s.alive) spawned(s.state); alive = s.alive; }
+  while (pending.length && pending[0].seq <= ack) pending.shift();
+  if (alive && me && world) {
+    const ox = me.x, oy = me.y, oz = me.z;
+    const p = Object.assign(newState(), s.state);
+    for (const i of pending) stepPlayer(world, p, i);
+    const dx = ox - p.x, dy = oy - p.y, dz = oz - p.z, q = dx * dx + dy * dy + dz * dz;
+    if (q > 9) { err.x = err.y = err.z = 0; prev = { x: p.x, y: p.y, z: p.z }; }
+    else if (q > 1e-6) { err.x += dx; err.y += dy; err.z += dz; prev.x -= dx; prev.y -= dy; prev.z -= dz; }
+    me = p;
+  }
+  while (r.left >= ENT_BYTES) {
+    const e = readEnt(r); e.T = T;
+    let o = others.get(e.id);
+    if (!o) others.set(e.id, o = { id: e.id, buf: [], x: e.x, y: e.y, z: e.z, yaw: e.yaw, pitch: 0, fl: e.fl, speed: 0, phase: Math.random() * 6, bot: true, stepD: 0 });
+    o.buf.push(e); if (o.buf.length > 24) o.buf.shift();
+  }
+}
+function spawned(st) {
+  me = Object.assign(newState(), st); prev = { x: me.x, y: me.y, z: me.z }; err.x = err.y = err.z = 0;
+  pending = []; death = null; cam = null; ui.death(null); ui.killcam(null); input.weapon = me.cur; eyeH = MOVE.eye;
+}
+
+function events(r) {
+  const T = r.u32(); clock(T);
+  while (r.left > 0) {
+    switch (r.u8()) {
+      case EV.SHOT: {
+        const id = r.u16(), w = r.u8(), n = r.u8();
+        const o = others.get(id), own = id === myId;
+        let sx, sy, sz;
+        if (o) { sx = o.x - Math.sin(o.yaw) * 0.6 + Math.cos(o.yaw) * 0.2; sy = o.y + ((o.fl & 4) ? 0.9 : 1.35); sz = o.z - Math.cos(o.yaw) * 0.6 - Math.sin(o.yaw) * 0.2; }
+        for (let i = 0; i < n; i++) {
+          const x = r.pos(), y = r.pos(), z = r.pos(), m = r.u8();
+          if (own || !o) continue;
+          fx.tracer(sx, sy, sz, x, y, z, w);
+          if (m > 0 && m < 255) { const l = Math.hypot(x - sx, y - sy, z - sz) || 1; fx.impact(x, y, z, (sx - x) / l, (sy - y) / l, (sz - z) / l, m); if (i === 0) sound.impact(m, x, y, z); }
+        }
+        if (!own && o) { fx.muzzle(sx, sy, sz); sound.shot(w, sx, sy, sz, false); }
+        break;
+      }
+      case EV.CARVE: {
+        const x8 = r.u16(), y8 = r.u16(), z8 = r.u16(), r8 = r.u8();
+        const x = x8 / 8 * VOX, y = y8 / 8 * VOX, z = z8 / 8 * VOX;
+        const res = world.carve(x8, y8, z8, r8);
+        view.dirty(res.removed);
+        if (r8) { const R = r8 / 8 * VOX; fx.explosion(x, y, z, R); sound.explosion(x, y, z, R); }
+        fx.debris(res.removed, x, y, z);
+        for (const comp of res.comps) {
+          view.dirty(comp);
+          fx.fall(comp, world.dropDistance(comp), (lx, ly, lz, size) => { if (size > 12) sound.collapse(lx, ly, lz, size); });
+        }
+        break;
+      }
+      case EV.PROJ: {
+        const id = r.u16(), owner = r.u16(), kind = r.u8();
+        const g = { id, kind, x: r.f32(), y: r.f32(), z: r.f32(), vx: r.f32(), vy: r.f32(), vz: r.f32(), acc: 0 };
+        projs.set(id, g); fx.projectile(id, kind, g.x, g.y, g.z);
+        if (owner !== myId && !kind) { sound.shot(3, g.x, g.y, g.z, false); fx.muzzle(g.x, g.y, g.z); }
+        break;
+      }
+      case EV.PROJ_END: { const id = r.u16(); projs.delete(id); fx.removeProjectile(id); break; }
+      case EV.HIT: {
+        const id = r.u16(), dmg = r.u8(), f = r.u8(), x = r.pos(), y = r.pos(), z = r.pos();
+        fx.hit(x, y, z, !!(f & 1)); ui.hitmarker(!!(f & 1), !!(f & 2), dmg);
+        if (f & 2) sound.kill(); else sound.hit(!!(f & 1));
+        break;
+      }
+      case EV.KILL: {
+        const k = r.u16(), v = r.u16(), c = r.u8(), streak = r.u8(), head = !!(c & 128), cause = c & 127;
+        const o = others.get(v), kr = roster.get(k), vr = roster.get(v);
+        if (o) { fx.death(o.x, o.y + 1, o.z, !!(vr && vr.bot)); others.delete(v); }
+        const mine = v === myId ? 'death' : k === myId ? 'kill' : null;
+        // Bei hunderten Bots nur zeigen, was einen selbst betrifft
+        if (mine || roster.size < 40 || (kr && !kr.bot)) ui.feed({ killer: k === v ? null : nameOf(k), victim: nameOf(v), cause, head, mine });
+        if (k === myId && v !== myId && streak > 0 && streak % 5 === 0) ui.banner(streak + ' in Folge', null, 1600);
+        if (v === myId) {
+          alive = false; death = { killer: k === v ? null : nameOf(k), cause, at: performance.now(), pos: me ? [me.x, me.y, me.z] : [48, 5, 48] };
+          sound.hurt();
+        }
+        break;
+      }
+      case EV.DMG: {
+        r.u16(); const dmg = r.u8(), x = r.pos(); r.pos(); const z = r.pos();
+        if (me) { ui.damageFrom(Math.atan2(-(x - me.x), -(z - me.z)) - input.yaw, dmg); fx.shake = Math.min(1, fx.shake + dmg / 250); }
+        sound.hurt();
+        break;
+      }
+      case EV.SPAWN: {
+        const id = r.u16(); r.pos(); r.pos(); r.pos(); const yaw = r.ang();
+        if (id === myId) { input.yaw = yaw; input.pitch = 0; }
+        else others.delete(id);
+        break;
+      }
+      default: return;
+    }
+  }
+}
+
+// ---------- Killcam ----------
+function killcam(r) {
+  if (alive) return;
+  const k = r.u16(); r.u16(); const n = r.u8(), fr = [];
+  for (let i = 0; i < n; i++) { const c = r.u8(), l = new Map(); for (let j = 0; j < c; j++) { const e = readEnt(r); l.set(e.id, e); } fr.push(l); }
+  const from = fr.findIndex((f) => f.has(k));
+  if (from < 0 || fr.length - from < 20) return;
+  cam = { k, fr: fr.slice(Math.max(from, fr.length - 72)), t: 0, list: new Map(), yaw: null };
+  ui.killcam(nameOf(k));
+}
+function playKillcam(dt) {
+  cam.t += dt * 30;
+  const i = Math.min(cam.fr.length - 2, Math.floor(cam.t)), f = Math.min(1, cam.t - i);
+  const A = cam.fr[i], B = cam.fr[i + 1], a = A.get(cam.k), b = B.get(cam.k) || a;
+  if (!a || cam.t > cam.fr.length + 8) { cam = null; ui.killcam(null); return null; }
+  const list = [];
+  for (const [id, p] of A) {
+    if (id === cam.k) continue;
+    const q = B.get(id) || p;
+    let o = cam.list.get(id);
+    if (!o) { const rr = roster.get(id); cam.list.set(id, o = { id, phase: 0, bot: rr ? rr.bot : true }); }
+    const sp = Math.hypot(q.x - p.x, q.z - p.z) * 30;
+    o.x = lerp(p.x, q.x, f); o.y = lerp(p.y, q.y, f); o.z = lerp(p.z, q.z, f); o.yaw = angLerp(p.yaw, q.yaw, f); o.pitch = p.pitch; o.fl = p.fl; o.speed = sp; o.phase += sp * dt * 2.2;
+    list.push(o);
+  }
+  return { list, x: lerp(a.x, b.x, f), y: lerp(a.y, b.y, f) + ((a.fl & 4) ? MOVE.crouchEye : MOVE.eye), z: lerp(a.z, b.z, f), yaw: angLerp(a.yaw, b.yaw, f), pitch: lerp(a.pitch, b.pitch, f), w: a.fl & 3 };
+}
+
+// ---------- Eigener Tick ----------
+const dir = [0, 0, 0], mv = new THREE.Vector3();
+function step() {
+  const s = input.sample();
+  if (paused) { s.btn = 0; s.f = 0; s.s = 0; }
+  if (!alive || !me) return;
+  const inp = quantize({ seq: ++seq, btn: s.btn, f: s.f, s: s.s, yaw: input.yaw, pitch: Math.max(-1.55, Math.min(1.55, input.pitch)), weapon: s.weapon, view: viewTick() });
+  prev.x = me.x; prev.y = me.y; prev.z = me.z;
+  const spread = spreadOf(me, inp), wasSlide = me.slideT > 0;
+  const f = stepPlayer(world, me, inp);
+  if (me.y - prev.y > 0.2 && me.ground) { stepY -= me.y - prev.y; prev.y = me.y; }  // Stufe weich
+  pending.push(inp); if (pending.length > 120) pending.shift();
+  net.w.o = 0; net.send(writeInput(net.w, inp).done());
+
+  const brk = round && round.brk;
+  if ((f & 1) && !brk) shoot(inp, spread);
+  if ((f & 2) && !brk) { vm.nade(); }
+  if (f & 4) sound.jump();
+  if (f & 8) { sound.land(); stepY -= 0.12; }
+  if ((f & 16) && !wasSlide) sound.slide();
+  if (me.reloadT > 0 && !reloadWas) sound.reload(me.cur);
+  reloadWas = me.reloadT;
+  if (me.ground && !me.slideT) {
+    walk += Math.hypot(me.vx, me.vz) * DT;
+    if (walk > 2.3) { walk = 0; if (!me.crouch) sound.step(me.x, me.y, me.z, true); }
+  }
+}
+function shoot(inp, spread) {
+  const wi = me.cur, w = WEAPONS[wi];
+  vm.fire(wi); vm.muzzleWorld(mv);
+  const ex = me.x, ey = me.y + eyeOf(me), ez = me.z;
+  sound.shot(wi, ex, ey, ez, true);
+  const kick = [0.007, 0.03, 0.045, 0.03][wi] * (zoom > 0.5 ? 0.6 : 1);
+  recoil += kick; recoilYaw += (Math.random() - 0.5) * kick * 0.6;
+  if (wi === 3) return;
+  for (let i = 0; i < w.pellets; i++) {
+    shotDir(inp.yaw, inp.pitch, spread, inp.seq + myId, i, dir);
+    const h = world.raycast(ex, ey, ez, dir[0], dir[1], dir[2], w.range);
+    let t = h ? h.t : w.range, body = false;
+    for (const o of others.values()) { const b = rayBox(ex, ey, ez, dir, o.x - 0.36, o.y, o.z - 0.36, o.x + 0.36, o.y + 1.75, o.z + 0.36); if (b < t) { t = b; body = true; } }
+    const x = ex + dir[0] * t, y = ey + dir[1] * t, z = ez + dir[2] * t;
+    fx.tracer(mv.x, mv.y, mv.z, x, y, z, wi);
+    if (h && !body) { fx.impact(x, y, z, h.nx, h.ny, h.nz, h.m); if (i === 0) sound.impact(h.m, x, y, z); }
+  }
+}
+
+// ---------- Andere Spieler ----------
+const drawList = [];
+function interpolate(dt) {
+  const T = viewTick();
+  drawList.length = 0;
+  for (const o of others.values()) {
+    const b = o.buf, last = b[b.length - 1];
+    if (T - last.T > 40) { if (T - last.T > 120) others.delete(o.id); continue; }
+    let i = b.length - 1;
+    while (i > 0 && b[i].T > T) i--;
+    const p = b[i], q = b[i + 1] || p;
+    const f = q === p ? 0 : Math.max(0, Math.min(1, (T - p.T) / (q.T - p.T)));
+    const span = (q.T - p.T) / TICK || 1;
+    const sp = q === p ? o.speed * 0.9 : Math.hypot(q.x - p.x, q.z - p.z) / span;
+    o.x = lerp(p.x, q.x, f); o.y = lerp(p.y, q.y, f); o.z = lerp(p.z, q.z, f);
+    o.yaw = angLerp(p.yaw, q.yaw, f); o.pitch = lerp(p.pitch, q.pitch, f); o.fl = f > 0.5 ? q.fl : p.fl;
+    o.speed = Math.min(14, sp); o.phase += o.speed * dt * 2.2;
+    const r = roster.get(o.id); if (r) o.bot = r.bot;
+    if ((o.fl & 8) && !(o.fl & 4)) { o.stepD += o.speed * dt; if (o.stepD > 2.3) { o.stepD = 0; if (me && Math.abs(o.x - me.x) + Math.abs(o.z - me.z) < 22) sound.step(o.x, o.y, o.z, false); } }
+    drawList.push(o);
+  }
+  return drawList;
+}
+function moveProjectiles(dt) {
+  for (const g of projs.values()) {
+    g.acc += dt;
+    if (g.kind) { while (g.acc >= DT) { g.acc -= DT; if (stepNade(world, g)) sound.nadeBounce(g.x, g.y, g.z); } }
+    else { g.x += g.vx * dt; g.y += g.vy * dt; g.z += g.vz * dt; }
+    fx.moveProjectile(g.id, g.x, g.y, g.z, g.vx, g.vy, g.vz);
+  }
+}
+let targetT = 0;
+function aimTarget(x, y, z, yaw, pitch) {
+  shotDir(yaw, pitch, 0, 0, 0, dir);
+  let best = 90, id = 0;
+  for (const o of others.values()) { const t = rayBox(x, y, z, dir, o.x - 0.4, o.y, o.z - 0.4, o.x + 0.4, o.y + 1.8, o.z + 0.4); if (t < best) { best = t; id = o.id; } }
+  if (id) { const h = world.raycast(x, y, z, dir[0], dir[1], dir[2], best); if (h && h.t < best) id = 0; }
+  ui.target(id ? nameOf(id) : null);
+}
+
+// ---------- Bildschleife ----------
+let menuCam = null, lastT = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, Math.max(0.0001, (now - lastT) / 1000)); lastT = now;
+  frames++; secT += dt;
+  if (secT >= 1) { fps = frames / secT; frames = 0; if (net) { kbIn = net.bytesIn / 1024 / secT; net.bytesIn = 0; if (state === 'play') net.ping(); } secT = 0; }
+  if (state !== 'play' || !world) { menuFrame(dt, now); return; }
+
+  acc = Math.min(acc + dt, 0.2);
+  while (acc >= DT) { acc -= DT; step(); }
+  const a = acc / DT;
+  const list = interpolate(dt);
+  moveProjectiles(dt);
+
+  const k = Math.exp(-dt * 12);
+  err.x *= k; err.y *= k; err.z *= k; stepY *= Math.exp(-dt * 14);
+  recoil *= Math.exp(-dt * 9); recoilYaw *= Math.exp(-dt * 9);
+  const w = me ? WEAPONS[me.cur] : WEAPONS[0];
+  const wantZoom = alive && me && !me.reloadT && lastBtnZoom() ? 1 : 0;
+  zoom += (wantZoom - zoom) * Math.min(1, dt * 14);
+  const zf = lerp(1, w.zoom, zoom); input.zoomSens = zf;
+  const fov = ui.settings.fov * zf;
+
+  let cx, cy, cz, yaw, pitch, roll = 0, actorsList = list;
+  const kc = !alive && cam ? playKillcam(dt) : null;
+  if (alive && me) {
+    eyeH += (eyeOf(me) - eyeH) * Math.min(1, dt * 14);
+    cx = lerp(prev.x, me.x, a) + err.x; cy = lerp(prev.y, me.y, a) + err.y + eyeH + stepY; cz = lerp(prev.z, me.z, a) + err.z;
+    yaw = input.yaw + recoilYaw; pitch = Math.max(-1.55, Math.min(1.55, input.pitch + recoil)); roll = me.slideT > 0 ? 0.03 : 0;
+  } else if (kc) {
+    cx = kc.x; cy = kc.y; cz = kc.z; yaw = kc.yaw; pitch = kc.pitch; actorsList = kc.list;
+  } else {
+    // kurz über der Unfallstelle schweben
+    const p = death ? death.pos : [48, 8, 48], t = death ? Math.min(1.5, (now - death.at) / 1000) : 0;
+    cx = p[0]; cy = p[1] + 1.6 + t * 1.6; cz = p[2]; yaw = input.yaw; pitch = -0.35 - t * 0.3;
+  }
+  const sh = fx.shake * fx.shake * 0.05;
+  view.setCamera(cx, cy, cz, yaw + (Math.random() - 0.5) * sh, pitch + (Math.random() - 0.5) * sh, fov, roll + (Math.random() - 0.5) * sh);
+  sound.setListener(cx, cy, cz, yaw);
+  actors.update(dt, actorsList);
+  fx.update(dt);
+  const speed = me ? Math.hypot(me.vx, me.vz) : 0;
+  vm.update(dt, {
+    weapon: kc ? kc.w : me ? me.cur : 0, zoom: kc ? 0 : zoom, reload: me && me.reloadT ? 1 - me.reloadT / w.reload : 0, speed: kc ? 0 : speed,
+    ground: !me || me.ground, crouch: !!(me && me.crouch), slide: !!(me && me.slideT), dyaw: input.yaw - lastYaw, dpitch: input.pitch - lastPitch, visible: (alive && !!me) || !!kc,
+  });
+  lastYaw = input.yaw; lastPitch = input.pitch;
+  view.render(dt);
+  hudFrame(now, dt, w, speed, cx, cy, cz);
+}
+const lastBtnZoom = () => pending.length > 0 && (pending[pending.length - 1].btn & BTN.ZOOM) !== 0;
+
+function hudFrame(now, dt, w, speed, cx, cy, cz) {
+  if (me) ui.self({ hp, weapon: me.cur, ammo: me.ammo[me.cur], mag: w.mag, reload: me.reloadT ? 1 - me.reloadT / w.reload : 0, nade: 1 - me.nadeCd / NADE.cd, alive });
+  const px = me ? spreadOf(me, { btn: zoom > 0.5 ? BTN.ZOOM : 0 }) * innerHeight / (2 * Math.tan(ui.settings.fov * Math.PI / 360)) : 0;
+  ui.crosshair({ spread: Math.min(90, px + recoil * 200), zoom, sniper: !!me && me.cur === 2, hidden: !alive });
+  if ((targetT -= dt) <= 0) { targetT = 0.07; if (alive && me) aimTarget(cx, cy, cz, input.yaw, input.pitch); else ui.target(null); }
+  if (round) ui.timer(Math.max(0, Math.ceil((round.end - serverTick()) / TICK)), round.brk);
+  if (!alive && death) ui.death({ killer: death.killer, cause: death.cause, seconds: Math.max(0, 3.5 - (now - death.at) / 1000) });
+  if ((showScore || (round && round.brk)) && (scoreT -= dt) <= 0) {
+    scoreT = 0.5;
+    ui.score(ranking().slice(0, 40).map((r) => ({ name: r.name, k: r.k, d: r.d, bot: r.bot, me: r.id === myId })), true);
+  }
+  if (lastStats) { ui.stats(lastStats, { ping: Math.round(ping), kbIn, fps, local: mode === 'offline' }); lastStats = null; }
+}
+
+/* Hinter dem Menü: langsame Runde um ein frisch gebautes Viertel */
+function menuFrame(dt, now) {
+  if (!menuCam) {
+    menuCam = { t: Math.random() * 6, w: generate((Math.random() * 1e9) | 0) };
+    world = menuCam.w; fx.clear(); view.setWorld(world); view.showViewmodel = false;
+  }
+  menuCam.t += dt * 0.045;
+  const r = 47, x = 48 + Math.cos(menuCam.t) * r, z = 48 + Math.sin(menuCam.t) * r;
+  view.setCamera(x, 21, z, Math.atan2(x - 48, z - 48) + 0.28, -0.3, 62, 0);
+  actors.update(dt, []); fx.update(dt);
+  vm.update(dt, { weapon: 0, zoom: 0, reload: 0, speed: 0, ground: true, crouch: false, slide: false, dyaw: 0, dpitch: 0, visible: false });
+  view.render(dt);
+  if (state === 'menu' && now - statusTimer > 15000 && !document.hidden) { statusTimer = now; if (serverUrl) checkServer(false); }
+}
+
+ui.menu(true);
+loadUser();
+if (auth()) auth().onChange(() => setTimeout(loadUser, 0));
+checkServer(true);
+requestAnimationFrame(frame);

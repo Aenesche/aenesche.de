@@ -1,0 +1,241 @@
+/* Bruchbude-Server: nimmt Verbindungen an, prüft das Login und reicht alles
+   an die Arena-Threads weiter. Gespielt wird in arena-worker.js. */
+import http from 'node:http';
+import os from 'node:os';
+import { Worker } from 'node:worker_threads';
+import { WebSocketServer } from 'ws';
+import { PROTO_VERSION } from '../shared/const.js';
+import { verify, DEV_AUTH } from './auth.js';
+import { Stats } from './stats.js';
+
+const num = (k, d) => { const v = Number(process.env[k]); return process.env[k] && Number.isFinite(v) ? v : d; };
+const list = (k, d = '') => (process.env[k] ?? d).split(',').map((s) => s.trim()).filter(Boolean);
+const PORT = num('PORT', 8090);
+const NAME = process.env.SERVER_NAME || 'Bruchbude';
+const MAX_HUMANS = num('MAX_HUMANS', 64);
+const CONN_PER_MIN = num('CONN_PER_MIN', 60);
+const MAX_CONNS = num('MAX_CONNS', 300);
+const IDLE_MS = num('IDLE_MS', 60000);
+const ORIGINS = list('ORIGINS', 'https://aenesche.de,https://www.aenesche.de');
+const BANNED = new Set(list('BANNED_UIDS'));
+const MODES = {
+  live: { bots: num('LIVE_BOTS', 16), maxBots: num('LIVE_BOTS', 16) },
+  chaos: { bots: num('CHAOS_BOTS', 200), maxBots: num('CHAOS_MAX_BOTS', 500) },
+};
+const stats = new Stats(process.env.DATA_DIR || '/data');
+
+const conns = new Map();   // id -> { ws, mode, uid, ... }
+const arenas = new Map();  // mode -> { worker, conns:Set, perf, emptySince }
+let nextId = 1;
+const count = { inMsgs: 0, outMsgs: 0, outBytes: 0 };
+let rates = { inMsgs: 0, outMsgs: 0, outKB: 0 };
+let stopping = false;
+
+/* ---------- Arenen ---------- */
+function getArena(mode) {
+  let a = arenas.get(mode);
+  if (a) return a;
+  const worker = new Worker(new URL('./arena-worker.js', import.meta.url), { workerData: { mode, ...MODES[mode] } });
+  a = { mode, worker, conns: new Set(), perf: null, emptySince: Date.now() };
+  arenas.set(mode, a);
+  worker.on('message', (m) => {
+    if (m.t === 'out') {
+      for (let i = 0; i < m.out.length; i += 3) deliver(m.out[i], m.out[i + 1], m.out[i + 2]);
+    } else if (m.t === 'stat') stats.add(m.s);
+    else if (m.t === 'perf') a.perf = m;
+  });
+  const gone = (why) => {
+    if (arenas.get(mode) !== a) return;
+    arenas.delete(mode);
+    console.error(`Arena ${mode} abgestürzt:`, why);
+    for (const id of [...a.conns]) fail(conns.get(id), 'busy', 'Die Arena ist abgestürzt und startet neu.');
+  };
+  worker.on('error', (e) => gone(e?.stack || e));
+  worker.on('exit', (code) => gone('Exit ' + code));
+  console.log(`Arena ${mode} gestartet`);
+  return a;
+}
+
+function deliver(id, data, droppable) {
+  const c = conns.get(id);
+  if (!c || c.ws.readyState !== 1) return;
+  const backlog = c.ws.bufferedAmount;
+  if (backlog > 8e6) { c.ws.terminate(); return; }
+  if (droppable && backlog > 200e3) return;
+  c.ws.send(data);
+  count.outMsgs++; count.outBytes += data.length;
+}
+
+/* ---------- HTTP ---------- */
+const round = (v) => Math.round(v * 10) / 10;
+const machine = () => ({
+  rssMB: Math.round(process.memoryUsage.rss() / 1048576), ramTotalMB: Math.round(os.totalmem() / 1048576),
+  cores: os.cpus().length, load: Math.round(os.loadavg()[0] * 100) / 100,
+});
+function status() {
+  const list = [...arenas.values()].map((a) => ({
+    mode: a.mode, humans: a.conns.size, bots: a.perf?.bots ?? 0, tickMs: a.perf?.tickMs ?? 0, tickMax: a.perf?.tickMax ?? 0,
+  }));
+  return {
+    ok: true, version: PROTO_VERSION, name: NAME, uptime: Math.round(process.uptime()), arenas: list,
+    players: list.reduce((n, a) => n + a.humans, 0), ...machine(),
+    msgsPerSec: rates.inMsgs + rates.outMsgs, kbPerSec: rates.outKB,
+  };
+}
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+function page() {
+  const s = status();
+  const rows = s.arenas.map((a) => `<tr><td>${a.mode}<td>${a.humans}<td>${a.bots}<td>${a.tickMs} ms<td>${a.tickMax} ms`).join('')
+    || '<tr><td colspan=5>Gerade keine Arena aktiv. Sie startet beim ersten Spieler.';
+  return `<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="5">
+<title>${esc(s.name)} - Server</title><style>body{background:#0c0c0f;color:#ececf1;font:16px/1.5 system-ui;max-width:640px;margin:48px auto;padding:0 20px}
+h1{margin:0 0 4px}p{color:#9a9aa6}table{border-collapse:collapse;width:100%;margin:24px 0}td,th{text-align:left;padding:8px;border-bottom:1px solid #2a2a32}a{color:#ffc83d}</style>
+<h1>${esc(s.name)} läuft</h1><p>Seit ${Math.floor(s.uptime / 3600)} h ${Math.floor(s.uptime / 60) % 60} min. ${s.rssMB} von ${s.ramTotalMB} MB RAM, ${s.cores} Kerne, Last ${s.load}, ${s.msgsPerSec} Nachrichten/s, ${s.kbPerSec} KB/s.</p>
+<table><tr><th>Arena<th>Spieler<th>Bots<th>Tick<th>Spitze</tr>${rows}</table><a href="https://aenesche.de/projects/shooter/">Zum Spiel</a></html>`;
+}
+const server = http.createServer((req, res) => {
+  const path = req.url.split('?')[0];
+  const head = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+  const send = (code, type, body) => { res.writeHead(code, { ...head, 'Content-Type': type }); res.end(req.method === 'HEAD' ? undefined : body); };
+  if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'text/plain', 'Nur GET');
+  if (path === '/') return send(200, 'text/html; charset=utf-8', page());
+  if (path === '/status') return send(200, 'application/json', JSON.stringify(status()));
+  if (path === '/top') return send(200, 'application/json', JSON.stringify(stats.top()));
+  send(404, 'text/plain', 'Nicht gefunden');
+});
+server.headersTimeout = 10000; server.requestTimeout = 15000;
+
+/* ---------- WebSocket ---------- */
+const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 4096 });
+const perIp = new Map();
+setInterval(() => perIp.clear(), 60000).unref();
+
+function clientIp(req) {
+  const peer = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  // Nur dem eigenen Proxy glauben (localhost oder Docker-Bridge). Der letzte Eintrag stammt von ihm.
+  if (/^(127\.|::1$|172\.(1[6-9]|2\d|3[01])\.)/.test(peer)) {
+    const f = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
+    if (f) return f.slice(0, 64);
+  }
+  return peer;
+}
+const originOk = (o) => (o ? ORIGINS.includes(o) || /^http:\/\/localhost(:\d+)?$/.test(o) : DEV_AUTH);
+
+server.on('upgrade', (req, sock, head) => {
+  const deny = (line) => { sock.on('error', () => {}); sock.end(`HTTP/1.1 ${line}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); };
+  if (stopping) return deny('503 Service Unavailable');
+  if (req.url.split('?')[0] !== '/ws') return deny('404 Not Found');
+  if (!originOk(req.headers.origin)) return deny('403 Forbidden');
+  const ip = clientIp(req), n = (perIp.get(ip) || 0) + 1;
+  perIp.set(ip, n);
+  if (n > CONN_PER_MIN) return deny('429 Too Many Requests');
+  if (wss.clients.size >= MAX_CONNS) return deny('503 Service Unavailable');
+  wss.handleUpgrade(req, sock, head, onConnect);
+});
+
+function fail(c, code, msg) {
+  if (!c || c.failed) return;
+  c.failed = true;
+  detach(c);
+  if (c.ws.readyState === 1) {
+    c.ws.send(JSON.stringify({ t: 'error', code, msg }));
+    c.ws.close(4000, code);
+    setTimeout(() => c.ws.terminate(), 3000).unref();
+  }
+}
+function detach(c) {
+  clearTimeout(c.timer);
+  conns.delete(c.id);
+  const a = c.arena;
+  if (!a) return;
+  c.arena = null;
+  a.conns.delete(c.id);
+  a.worker.postMessage({ t: 'leave', id: c.id });
+  if (!a.conns.size) a.emptySince = Date.now();
+}
+
+function onConnect(ws) {
+  const c = { id: nextId++, ws, arena: null, uid: null, state: 'new', budget: 300, last: Date.now(), alive: true, failed: false };
+  conns.set(c.id, c);
+  ws.conn = c;
+  c.timer = setTimeout(() => fail(c, 'auth', 'Keine Anmeldung erhalten.'), 10000);
+  ws.on('pong', () => { c.alive = true; });
+  ws.on('error', () => {});
+  ws.on('close', () => detach(c));
+  ws.on('message', (data, binary) => {
+    if (c.failed) return;
+    const now = Date.now();
+    c.budget = Math.min(300, c.budget + (now - c.last) * 0.15); c.last = now;
+    if (--c.budget < 0) return fail(c, 'busy', 'Zu viele Nachrichten.');
+    count.inMsgs++;
+    if (binary) {
+      if (c.arena) c.arena.worker.postMessage({ t: 'in', id: c.id, data: new Uint8Array(data) });
+      return;
+    }
+    if (c.state !== 'new') return;
+    c.state = 'joining';
+    join(c, data.toString()).catch((e) => {
+      console.error('Beitritt fehlgeschlagen:', e.message);
+      fail(c, 'busy', 'Das Login konnte gerade nicht geprüft werden. Versuch es gleich nochmal.');
+    });
+  });
+}
+
+async function join(c, text) {
+  let m = null;
+  try { m = JSON.parse(text); } catch { /* unten */ }
+  if (m?.t !== 'join' || !Object.hasOwn(MODES, m.mode)) return fail(c, 'version', 'Unbekannte Anfrage. Lade die Seite neu.');
+  if (m.v !== PROTO_VERSION) return fail(c, 'version', 'Spiel und Server haben verschiedene Versionen. Lade die Seite neu oder aktualisiere den Server.');
+  const user = await verify(m.token);
+  if (c.failed || c.ws.readyState !== 1) return;
+  if (!user) return fail(c, 'auth', 'Dein Login ist abgelaufen. Melde dich neu an.');
+  if (BANNED.has(user.uid)) return fail(c, 'banned', 'Dieser Account ist gesperrt.');
+  // Bis hier kein await mehr: ab jetzt läuft alles am Stück
+  const old = [...conns.values()].find((o) => o !== c && o.arena?.mode === m.mode && o.uid === user.uid);
+  if (old) fail(old, 'replaced', 'Du spielst jetzt in einem anderen Fenster.');
+  const a = getArena(m.mode);
+  if (a.conns.size >= MAX_HUMANS) return fail(c, 'full', 'Die Arena ist voll.');
+  clearTimeout(c.timer);
+  c.uid = user.uid; c.state = 'in'; c.arena = a;
+  a.conns.add(c.id);
+  a.worker.postMessage({ t: 'join', id: c.id, user });
+}
+
+/* ---------- Takte ---------- */
+let lastRate = performance.now();
+setInterval(() => {
+  const now = performance.now(), f = 1000 / (now - lastRate); lastRate = now;
+  rates = { inMsgs: Math.round(count.inMsgs * f), outMsgs: Math.round(count.outMsgs * f), outKB: round(count.outBytes * f / 1024) };
+  count.inMsgs = count.outMsgs = count.outBytes = 0;
+}, 1000);
+setInterval(() => {
+  const mach = machine(), now = Date.now();
+  for (const a of arenas.values()) {
+    if (a.conns.size) {
+      const { tickMs = 0, tickP99 = 0, tickMax = 0, hz = 0, humans = a.conns.size, bots = 0 } = a.perf || {};
+      a.worker.postMessage({ t: 'json', obj: { t: 'stats', tickMs, tickP99, tickMax, hz, humans, bots, ...mach, ...rates } });
+    } else if (now - a.emptySince > IDLE_MS) {
+      arenas.delete(a.mode);
+      a.worker.terminate();
+      console.log(`Arena ${a.mode} schläft (niemand da)`);
+    }
+  }
+}, 500);
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (!ws.conn.alive) { ws.terminate(); continue; }
+    ws.conn.alive = false; ws.ping();
+  }
+}, 20000);
+
+function stop() {
+  if (stopping) return;
+  stopping = true;
+  for (const c of [...conns.values()]) fail(c, 'busy', 'Der Server startet neu.');
+  stats.save();
+  setTimeout(() => process.exit(0), 400);
+}
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);
+
+server.listen(PORT, () => console.log(`${NAME} hört auf Port ${PORT}${DEV_AUTH ? ' (TESTLOGIN AKTIV)' : ''}`));

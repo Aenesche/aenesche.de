@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0c0c0f">
+<title>Bruchbude</title>
+<meta name="description" content="Online-Ego-Shooter in einem Abrissviertel, in dem jedes Gebäude einstürzen kann.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Sora:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./css/style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/js/auth-global.js"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<!-- Anzeige im Spiel -->
+<div id="hud" hidden>
+  <div id="scope" hidden><i></i><b></b></div>
+  <div id="hurt"></div>
+  <div id="cross"><i></i><i></i><i></i><i></i><b></b></div>
+  <div id="hitmark"><i></i><i></i><i></i><i></i></div>
+  <div id="dmgdirs"></div>
+  <div id="dmgnums"></div>
+  <div id="target"></div>
+  <div id="top">
+    <div id="clock"><span id="time">0:00</span><span id="timelabel"></span></div>
+    <div id="rank"></div>
+  </div>
+  <div id="feed"></div>
+  <div id="corner">
+    <div id="cornerbtns">
+      <button id="b-pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M7 4h4v16H7zM14 4h4v16h-4z"/></svg></button>
+      <button id="b-score" aria-label="Punktestand"><svg viewBox="0 0 24 24"><path d="M4 12h4v8H4zM10 4h4v16h-4zM16 9h4v11h-4z"/></svg></button>
+      <button id="b-stats" aria-label="Server-Anzeige"><svg viewBox="0 0 24 24"><path d="M3 13h4l3-8 4 14 3-6h4" fill="none" stroke="currentColor" stroke-width="2.4"/></svg></button>
+    </div>
+    <div id="stats" hidden>
+      <div class="sthead"><strong id="st-title">Server</strong><span id="st-tick"></span></div>
+      <canvas id="st-graph" width="480" height="128"></canvas>
+      <dl id="st-list"></dl>
+    </div>
+  </div>
+  <div id="banner"><strong></strong><span></span></div>
+  <div id="bottom">
+    <div id="life"><span id="hp">100</span><div id="hpbar"><i></i></div></div>
+    <div id="weapons"></div>
+    <div id="ammo"><div id="ammonum"><b>30</b><span>30</span></div><div id="ammoname"></div><div id="reload"><i></i></div></div>
+  </div>
+  <div id="nade"><i></i><svg viewBox="0 0 24 24"><path d="M9 3h5v3h-1.6A7.5 7.5 0 1 1 9 6.4zM15 4l4 2v4h-2V7.200l-2-1z"/></svg><kbd>G</kbd></div>
+  <div id="killcam" hidden></div>
+  <div id="death" hidden><div><strong></strong><span></span></div><button id="b-respawn">Weiter</button></div>
+  <div id="lockhint" hidden>Klick ins Bild, um weiterzuspielen</div>
+  <div id="touchui">
+    <div id="stick"><i></i></div>
+    <button data-t="fire" class="big" aria-label="Schießen"><svg viewBox="0 0 24 24"><path d="M11 1h2v6h-2zM11 17h2v6h-2zM1 11h6v2H1zM17 11h6v2h-6zM10 10h4v4h-4z"/></svg></button>
+    <button data-t="jump" aria-label="Springen"><svg viewBox="0 0 24 24"><path d="M12 4l8 9h-5v7H9v-7H4z"/></svg></button>
+    <button data-t="crouch" aria-label="Ducken und rutschen"><svg viewBox="0 0 24 24"><path d="M12 17L4 8h5V3h6v5h5zM4 19h16v2H4z"/></svg></button>
+    <button data-t="zoom" aria-label="Zielen"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M15.5 14l6 6-1.8 1.8-6-6z"/></svg></button>
+    <button data-t="reload" aria-label="Nachladen"><svg viewBox="0 0 24 24"><path d="M12 5a7 7 0 1 0 7 7" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M11 0l6 5-6 5z"/></svg></button>
+    <button data-t="nade" aria-label="Granate"><svg viewBox="0 0 24 24"><path d="M9 3h5v3h-1.600A7.5 7.5 0 1 1 9 6.400zM15 4l4 2v4h-2V7.200l-2-1z"/></svg></button>
+  </div>
+</div>
+
+<div id="scorebox" hidden><table><thead><tr><th></th><th>Name</th><th>Abschüsse</th><th>Tode</th></tr></thead><tbody></tbody></table></div>
+
+<!-- Startseite -->
+<main id="menu">
+  <div id="slab">
+    <section id="playcol">
+      <a id="back" href="/projects/">Alle Projekte</a>
+      <h1 aria-label="Bruchbude">Bruchbu<span>d</span>e</h1>
+      <p id="lead">Ein Ego-Shooter im Abrissviertel. Schieß die Stützen weg, und das Haus kommt runter.</p>
+      <div id="modes">
+        <button data-mode="live"><strong>Live-Arena</strong><span>Online gegen alle. Freie Plätze füllen Bots.</span><em></em></button>
+        <button data-mode="chaos"><strong>Stresstest</strong><span>Hunderte Bots, bis der Server schwitzt.</span><em></em></button>
+        <button data-mode="offline"><strong>Allein üben</strong><span>Läuft im Browser, ohne Server und Login.</span><em></em></button>
+      </div>
+      <div id="who"></div>
+    </section>
+    <section id="infocol">
+      <nav id="tabs">
+        <button data-tab="server">Server</button><button data-tab="top">Bestenliste</button><button data-tab="keys">Steuerung</button><button data-tab="set">Einstellungen</button>
+      </nav>
+      <div data-pane="server">
+        <p id="sv-line"></p>
+        <dl id="sv-list"></dl>
+        <details id="sv-edit"><summary>Serveradresse</summary>
+          <form><input id="sv-url" type="url" inputmode="url" placeholder="https://name.netz.ts.net" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Serveradresse"><button>Speichern</button></form>
+          <p id="sv-note">Gilt nur in diesem Browser. Dein Login-Token wird an diese Adresse geschickt, trag also nur deinen eigenen Server ein.</p>
+        </details>
+      </div>
+      <div data-pane="top"><ol id="toplist"></ol></div>
+      <div data-pane="keys"><dl id="keys"></dl></div>
+      <div data-pane="set"><form id="settings"></form></div>
+    </section>
+  </div>
+</main>
+
+<div id="pause" class="sheet" hidden><div>
+  <h2>Pause</h2>
+  <p>Das Spiel läuft weiter, du stehst noch in der Arena.</p>
+  <div id="chaos" hidden><span>Bots <b></b></span><div></div></div>
+  <div id="pauseset"></div>
+  <div class="row"><button id="b-resume" class="go">Weiterspielen</button><button id="b-leave">Arena verlassen</button></div>
+</div></div>
+<div id="connect" class="sheet" hidden><div><p></p><i></i><button id="b-cancel">Abbrechen</button></div></div>
+<div id="error" class="sheet" hidden><div><h2></h2><p></p><div class="row"><button id="b-error" class="go">Zur Startseite</button></div></div></div>
+<div id="turn">Dreh dein Gerät quer, dann ist Platz für Stick und Knöpfe.</div>
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>
