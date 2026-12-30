@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Weedle 3.0</title>
+<meta name="description" content="Vom Straßenstand bis zur Mondbasis: Beete ausbauen, Kunden bedienen, umziehen. Ein kleines Aufbauspiel für Handy und PC.">
+<meta name="theme-color" content="#20242c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Weedle 3.0">
+<meta name="format-detection" content="telephone=no">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23e8930c'/%3E%3Ccircle cx='16' cy='16' r='12' fill='%23ffc53d'/%3E%3Cpath d='M16 7c5 4 6 10 0 17-6-7-5-13 0-17z' fill='%232f9a42'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;900&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="stage" aria-label="Spielfeld"></canvas>
+<div id="ui"></div>
+
+<div id="loader" role="status">
+  <div class="awning" aria-hidden="true"></div>
+  <svg class="ld-coin" viewBox="0 0 64 64" aria-hidden="true">
+    <circle cx="32" cy="32" r="30" fill="#e08a0a"/><circle cx="32" cy="32" r="25" fill="#ffc53d"/>
+    <path d="M32 13c10 8 13 22 0 38-13-16-10-30 0-38z" fill="#2f9a42"/><path d="M32 22v29" stroke="#ffc53d" stroke-width="3" stroke-linecap="round"/>
+  </svg>
+  <h1>Weedle <b>3.0</b></h1>
+  <p id="ld-text">Laden wird aufgebaut</p>
+  <div id="ld-error" hidden>
+    <p>Das Spiel konnte nicht geladen werden. Prüfe deine Verbindung und versuche es noch einmal.</p>
+    <p id="ld-detail"></p>
+    <button type="button" class="btn" id="ld-retry">Neu laden</button>
+    <a href="/projects/">Zurück zu den Projekten</a>
+  </div>
+</div>
+<noscript><p class="nojs">Weedle 3.0 braucht JavaScript.</p></noscript>
+
+<script>
+// Ladefehler sichtbar machen, bis main.js "ready" auf <body> setzt
+(function () {
+  var done = function () { return document.body.classList.contains('ready'); };
+  function fail(msg) {
+    if (done()) return;
+    document.getElementById('ld-text').hidden = true;
+    document.getElementById('ld-error').hidden = false;
+    document.getElementById('ld-detail').textContent = msg || '';
+    document.getElementById('loader').classList.add('failed');
+  }
+  window.addEventListener('error', function (e) {
+    if (e.target && (e.target.tagName === 'LINK' || e.target.dataset && 'optional' in e.target.dataset)) return;
+    fail(e.message || 'Eine Spieldatei fehlt.');
+  }, true);
+  window.addEventListener('unhandledrejection', function (e) {
+    fail(e.reason && e.reason.message || '');
+  });
+  setTimeout(function () { fail('Das Laden dauert ungewöhnlich lange.'); }, 25000);
+  document.getElementById('ld-retry').onclick = function () { location.reload(); };
+})();
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

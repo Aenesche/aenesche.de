@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Weedle - Spiel wählen</title>
-<meta name="description" content="Drei Spiele, ein Weedle: das Original, Weedle 2.0 und bald Weedle 3.0.">
+<meta name="description" content="Drei Spiele, ein Weedle: das Original, Weedle 2.0 und Weedle 3.0.">
 <meta name="theme-color" content="#0b0b0d">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -48,27 +48,30 @@ a.game:focus-visible, header a:focus-visible { outline: 3px solid #ffb347; outli
 .two .text { background: #fff4e0; color: #3a2440; }
 .two .go { color: #2b6d1a; }
 
-/* 3: noch verdeckt */
-.three { background: #17161b; color: #a9a3b0; }
-.sheet { width: 128px; height: 116px; }
+/* 3: Grasgrün mit weißer Karte */
+.three { background: #5fb04c; }
+.three .scene { padding: 0; }
+.three img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 52%; display: block; }
+.three .text { background: #fff; color: #20242c; }
+.three .go { color: #1c7a30; }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .cube, .two img { transition: transform .25s ease-out; }
+    .cube, .two img, .three img { transition: transform .25s ease-out; }
     .one:hover .cube { transform: translateY(-8px); }
     .one .eyes { transition: transform .25s ease-out; }
     .one:hover .eyes { transform: translate(12px, -3px); }
+    .three:hover img { transform: scale(1.04); }
     .two:hover img { animation: wobble .7s ease-out; }
     @keyframes wobble { 0%, 100% { transform: none; } 20% { transform: scale(1.04, .97) skewX(-1.2deg); } 45% { transform: scale(.99, 1.03) skewX(1deg); } 70% { transform: scale(1.015, .99) skewX(-.5deg); } }
 }
 @media (max-width: 760px) {
-    main { grid-template-columns: 1fr; grid-template-rows: 1fr 1.25fr .8fr; }
+    main { grid-template-columns: 1fr; grid-template-rows: .8fr 1.1fr 1.25fr; }
     .scene { padding-bottom: 0; bottom: auto; height: calc(100% - 112px); }
     .text { min-height: 112px; padding: 12px 20px 14px; }
     .text p { margin-top: 2px; font-size: 14px; max-width: none; }
     .text .go { margin-top: 4px; }
     .game { min-height: 210px; }
     .cube { width: 60px; height: 60px; border-width: 3px; } .eyes { gap: 11px; } .eyes i { width: 10px; height: 10px; }
-    .sheet { width: 76px; height: 70px; }
     .two img { object-position: 50% 30%; }
 }
 </style>
@@ -95,15 +98,14 @@ a.game:focus-visible, header a:focus-visible { outline: 3px solid #ffb347; outli
             <span class="go">Spielen</span>
         </div>
     </a>
-    <div class="game three">
-        <div class="scene" aria-hidden="true">
-            <svg class="sheet" viewBox="0 0 128 116"><path d="M20 112V34Q20 16 38 16H90Q108 16 108 34V112L98 104 88 112 76 104 64 112 52 104 40 112 30 104Z" fill="#2b2932"/><path d="M38 20C36 50 34 74 30 98M90 20C92 50 94 74 98 98" stroke="#211f27" stroke-width="4" fill="none"/></svg>
-        </div>
+    <a class="game three" href="weedle3/">
+        <div class="scene"><img src="weedle3/vorschau.webp" alt="" width="900" height="916"></div>
         <div class="text">
             <h2>Weedle 3.0</h2>
-            <p>Kommt bald.</p>
+            <p>Ganz simpel: Beete ausbauen, Kleidung sammeln, zwölf Läden eröffnen.</p>
+            <span class="go">Spielen</span>
         </div>
-    </div>
+    </a>
 </main>
 </body>
 </html>
