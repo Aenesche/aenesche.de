@@ -95,6 +95,17 @@ export class Fx {
     const k = i * 3, v = 0.82 + Math.random() * 0.36;
     this.cc[k] = col.r * v; this.cc[k + 1] = col.g * v; this.cc[k + 2] = col.b * v;
   }
+  /* Staub und Funken unter einem Rutschenden, jedes Bild aufrufen */
+  slide(x, y, z, vx, vz, dt) {
+    const w = this.view.world, sp = Math.hypot(vx, vz);
+    if (!w || sp < 4) return;
+    const mt = w.get(Math.floor(x / VOX), Math.floor((y - 0.1) / VOX), Math.floor(z / VOX));
+    if (!mt) return;
+    const k = matCol[mt], hard = mt === 1 || mt === 4 || mt === 5 || (mt >= 9 && mt <= 13) || mt === 18 || mt === 19, n = dt * sp;
+    if (Math.random() < n * 3.4) this.puff(x + R(0.25), y + 0.1, z + R(0.25), vx * 0.16 + R(0.5), 0.35 + Math.random() * 0.5, vz * 0.16 + R(0.5), 0.35 + sp * 0.03 + Math.random() * 0.25, 0.45 + Math.random() * 0.35, k.r * 0.4 + 0.38, k.g * 0.4 + 0.35, k.b * 0.4 + 0.31);
+    if (Math.random() < n * 1.6) this.cube(x + R(0.2), y + 0.06, z + R(0.2), vx * 0.35 + R(1.4), 1 + Math.random() * 1.8, vz * 0.35 + R(1.4), 0.03 + Math.random() * 0.05, 0.5, k);
+    if (hard && sp > 9 && Math.random() < n * 1.5) this.cube(x + R(0.15), y + 0.05, z + R(0.15), vx * 0.55 + R(1.6), 0.8 + Math.random() * 1.6, vz * 0.55 + R(1.6), 0.022, 0.28, c.setRGB(1, 0.72, 0.28), 1);
+  }
   // art 0 = Staub, 1 = Feuer (wird zu Rauch)
   puff(x, y, z, vx, vy, vz, size, life, r, g, b, kind = 0) {
     const i = this.pi; this.pi = (i + 1) % NP;

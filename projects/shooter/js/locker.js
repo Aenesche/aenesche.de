@@ -1,6 +1,7 @@
 /* Figur, Ausrüstung, Skins und Kisten. Teil der UI, wird von ui.js erzeugt.
-   Im Menü mit allen vier Bereichen, im Spiel (kit) nur Figur und Ausrüstung. */
+   Zeichnet in #lk-body, welche Seite dran ist, sagt ui.go(). */
 import { WEAPONS, CHARS, PROJ, TICK, ULT_PASSIVE } from '../shared/const.js';
+import { keyLabel, keyOf } from './keys.js';
 import { RARITY, PATTERNS, OUTFITS, BOXES, REWARD, START_COINS, itemInfo, boxItems, cleanLook } from '../shared/skins.js';
 
 const $ = (id) => document.getElementById(id);
@@ -54,11 +55,8 @@ const seen = new IntersectionObserver((l) => { for (const e of l) if (e.isInters
 export class Locker {
   constructor(ui) {
     this.ui = ui; this.acc = null; this.look = cleanLook({});
-    this.tab = null; this.slot = 0; this.cat = 'o'; this.kit = false; this.busy = false; this.try = null;
-    $('lockernav').append(...[['figur', 'Figur'], ['gear', 'Ausrüstung'], ['skins', 'Skins'], ['boxes', 'Kisten']].map(([k, t]) => btn('', () => this.open(k), t)));
-    for (const b of $('lk-tabs').children) b.onclick = () => this.show(b.dataset.lk);
-    $('lk-close').onclick = () => this.close();
-    $('stage').onclick = () => this.open('figur');
+    this.tab = null; this.slot = 0; this.cat = 'o'; this.busy = false; this.try = null;
+    $('stage').onclick = () => this.ui.go('kit', 'figur');
     this.canvas = el('canvas'); this.canvas.id = 'preview'; this.preview = null;
     this.draw();
   }
@@ -86,28 +84,14 @@ export class Locker {
     this.stage(); this.ui.drawPick();
   }
 
-  // ---------- Öffnen und Schließen ----------
-  open(tab, kit = false) {
-    this.kit = kit; $('locker').hidden = false; document.body.classList.add('lockeropen');
-    $('locker').classList.toggle('kit', kit); $('lk-note').hidden = !kit;
-    this.show(tab);
-  }
-  close() {
-    if (this.busy) return;
-    this.tab = null; this.try = null; $('locker').hidden = true; document.body.classList.remove('lockeropen');
-    this.stage();
-  }
-  show(tab) {
-    if (this.busy) return;
-    this.tab = tab; this.try = null;
-    for (const b of $('lk-tabs').children) { b.classList.toggle('on', b.dataset.lk === tab); b.hidden = this.kit && (b.dataset.lk === 'skins' || b.dataset.lk === 'boxes'); }
-    this.draw(); $('lk-body').scrollTop = 0;
-  }
+  // ---------- Zeigen und Verstecken, die Seite selbst wechselt ui.go() ----------
+  hide() { this.tab = null; this.try = null; this.stage(); }
+  show(tab) { if (this.busy) return; this.tab = tab; this.try = null; this.draw(); $('lk-body').scrollTop = 0; }
   draw() {
     this.coins();
     if (!this.tab) { this.stage(); return; }
     const body = $('lk-body'), top = body.scrollTop, cats = body.querySelector('.cats')?.scrollLeft || 0;
-    body.className = 'lk-' + this.tab;
+    body.className = 'page on lk-' + this.tab;
     body.replaceChildren(...this[this.tab]());
     body.scrollTop = top;
     const c = body.querySelector('.cats'); if (c) c.scrollLeft = cats;
@@ -126,7 +110,7 @@ export class Locker {
     } catch (e) { console.warn('Vorschau:', e); }
   }
   stage() {
-    const inMenu = !$('menu').hidden, wide = matchMedia('(min-width: 1001px)').matches;
+    const inMenu = !$('menu').hidden && !this.ui.kitMode && this.ui.page === 'play', wide = matchMedia('(min-width: 1181px)').matches;
     $('st-name').textContent = CHARS[this.look.char].name; $('st-job').textContent = CHARS[this.look.char].job;
     if (this.tab) return;
     if (inMenu && wide) this.view($('stage'), { char: this.look.char, outfit: this.look.outfit });
@@ -135,13 +119,13 @@ export class Locker {
 
   // ---------- Figur ----------
   figur() {
-    const c = CHARS[this.look.char];
+    const c = CHARS[this.look.char], cap = (id) => keyLabel(keyOf(this.ui.settings.keys, id));
     const list = el('div', 'chars', ...CHARS.map((k, i) => { const b = btn(i === this.look.char ? 'on' : '', () => this.equip({ char: i }), el('i'), el('strong', '', k.name), el('span', '', k.job)); b.style.setProperty('--c', hex(k.color)); return b; }));
     const skill = (key, s, cost) => el('div', 'skill', el('kbd', '', key), el('div', '', el('strong', '', s.name), el('p', '', s.info), el('small', '', cost)));
     const pv = el('div', 'pv');
     this.view(pv, { char: this.look.char, outfit: this.look.outfit });
-    return [list, el('div', 'chinfo', el('h3', '', c.info), skill('E', c.e, `alle ${de(c.e.cd / TICK)} s`),
-      skill('X', c.x, `${c.x.cost} Punkte: 1 je Abschuss, dazu 1 alle ${de(ULT_PASSIVE / TICK)} s`)), pv];
+    return [list, el('div', 'chinfo', el('h3', '', c.info), skill(cap('ability'), c.e, `alle ${de(c.e.cd / TICK)} s`),
+      skill(cap('ult'), c.x, `${c.x.cost} Punkte: 1 je Abschuss, dazu 1 alle ${de(ULT_PASSIVE / TICK)} s`)), pv];
   }
 
   // ---------- Ausrüstung ----------
@@ -206,26 +190,26 @@ export class Locker {
     odds.append(el('tbody', '', ...RARITY.map((r) => { const n = el('td', '', el('i'), r.name); n.firstChild.style.background = r.color; return el('tr', '', n, el('td', '', de(r.weight / total * 100, 1) + ' %'), el('td', '', coin(de(r.refund)))); })));
     const earn = el('div', 'earn', el('h3', '', 'Münzen gibt es nur fürs Spielen'), el('p', '', 'Kaufen kann man sie nicht, und sie sind nichts wert außer hier.'),
       el('dl', '', ...[['Spieler erwischt', REWARD.killHuman], ['Bot erwischt', REWARD.killBot], ['Runde zu Ende gespielt', REWARD.round], ['Runde gewonnen', REWARD.win], ['Zum Start', START_COINS]].flatMap(([k, v]) => [el('dt', '', k), el('dd', '', '+' + v)])),
-      el('p', 'fine', 'Zählt in Live-Arena und Stresstest, nicht beim Üben.'));
+      el('p', 'fine', 'Zählt nur online, nicht beim Üben gegen Bots.'));
     return [this.online ? null : this.offnote('Kisten öffnet der Spielserver.'), cards, el('div', 'fair', odds, earn)].filter(Boolean);
   }
 
   async openBox(box) {
     if (this.busy) return;
-    this.busy = true; $('lk-close').disabled = true;
+    this.busy = true; document.body.classList.add('busy');
     const body = $('lk-body'), wait = el('p', 'wait', 'Kiste wird geholt ...');
-    body.className = 'lk-open'; body.replaceChildren(wait);
+    body.className = 'page on lk-open'; body.replaceChildren(wait);
     let res = null, err = null;
     try { res = await this.ui.h.openBox(box.id); } catch (e) { err = e; }
     const it = res && itemInfo(res.item);
     if (!it) {
-      this.busy = false; $('lk-close').disabled = false;
+      this.busy = false; document.body.classList.remove('busy');
       body.replaceChildren(el('div', 'reveal', el('h3', '', 'Die Kiste klemmt'), el('p', '', err?.message || 'Der Server hat nicht geantwortet.'), el('div', 'row', btn('', () => this.show('boxes'), 'Zurück'))));
       return;
     }
     if (this.acc) { this.acc.coins = res.coins; if (!this.acc.items.includes(res.item)) this.acc.items = [...this.acc.items, res.item]; }
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches && $('locker').hidden === false) await this.reel(box, res.item);
-    this.busy = false; $('lk-close').disabled = false;
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) await this.reel(box, res.item);
+    this.busy = false; document.body.classList.remove('busy');
     this.ui.sfx?.open?.(it.rar);
     this.reveal(box, res, it);
   }
@@ -276,7 +260,7 @@ export class Locker {
       el('p', '', res.dup ? `Hast du schon. Dafür gibt es ${de(res.refund)} Münzen zurück.` : o ? 'Neues Outfit für alle fünf Figuren.' : `Neue Lackierung für: ${WEAPONS[it.weapon].name}.`),
       el('div', 'row', wear, again, btn('', () => this.show('boxes'), 'Fertig'))));
     d.style.setProperty('--r', r.color);
-    const body = $('lk-body'); body.className = 'lk-open'; body.replaceChildren(d);
+    const body = $('lk-body'); body.className = 'page on lk-open'; body.replaceChildren(d);
     this.view(pv, o ? { char: this.look.char, outfit: it.index } : { w: it.weapon, skin: it.index });
     this.coins();
   }

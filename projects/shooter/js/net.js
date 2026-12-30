@@ -6,20 +6,21 @@ export class Net {
   /* on: { binary(Uint8Array), json(obj), close(info|null) } */
   constructor(on) { this.on = on; this.bytesIn = 0; this.error = null; this.last = performance.now(); this.w = new Writer(64); }
 
-  online(base, token, mode) {
+  /* join: { mode, rules?, room? } */
+  online(base, token, join) {
     this.local = false; this.last = performance.now();
     const ws = this.ws = new WebSocket(base.replace(/^http/, 'ws').replace(/\/+$/, '') + '/ws');
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => ws.send(JSON.stringify({ t: 'join', v: PROTO_VERSION, token, mode }));
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'join', v: PROTO_VERSION, token, ...join }));
     ws.onmessage = (e) => this.recv(typeof e.data === 'string' ? e.data : new Uint8Array(e.data));
     ws.onclose = () => { if (this.ws === ws) { this.ws = null; this.on.close(this.error); } };
   }
-  offline(name, bots, look) {
+  offline(o) {
     this.local = true;
-    const w = this.worker = new Worker(new URL('./offline-worker.js', import.meta.url), { type: 'module' });
+    const w = this.worker = new Worker(new URL('./offline-worker.js?v=5', import.meta.url), { type: 'module' });
     w.onmessage = (e) => this.recv(e.data);
     w.onerror = () => { this.close(); this.on.close({ code: 'local', msg: 'Die Übungsarena konnte nicht starten.' }); };
-    w.postMessage({ t: 'start', name, bots, look });
+    w.postMessage({ t: 'start', ...o });
   }
   recv(d) {
     this.bytesIn += d.length; this.last = performance.now();

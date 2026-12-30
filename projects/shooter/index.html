@@ -10,13 +10,48 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Sora:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./css/style.css">
+<link rel="stylesheet" href="./css/style.css?v=5">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="/js/auth-global.js"></script>
+<!-- ?v= bei jedem Update überall hochzählen, sonst mischt der Browser alte und neue Dateien -->
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+  "./config.js": "./config.js?v=5",
+  "./js/actors.js": "./js/actors.js?v=5",
+  "./js/audio.js": "./js/audio.js?v=5",
+  "./js/bodies-view.js": "./js/bodies-view.js?v=5",
+  "./js/dom.js": "./js/dom.js?v=5",
+  "./js/fx.js": "./js/fx.js?v=5",
+  "./js/hud.js": "./js/hud.js?v=5",
+  "./js/icons.js": "./js/icons.js?v=5",
+  "./js/input.js": "./js/input.js?v=5",
+  "./js/items.js": "./js/items.js?v=5",
+  "./js/keys.js": "./js/keys.js?v=5",
+  "./js/locker.js": "./js/locker.js?v=5",
+  "./js/mesher.js": "./js/mesher.js?v=5",
+  "./js/net.js": "./js/net.js?v=5",
+  "./js/playpage.js": "./js/playpage.js?v=5",
+  "./js/preview.js": "./js/preview.js?v=5",
+  "./js/settings.js": "./js/settings.js?v=5",
+  "./js/skinlook.js": "./js/skinlook.js?v=5",
+  "./js/touchlayout.js": "./js/touchlayout.js?v=5",
+  "./js/ui.js": "./js/ui.js?v=5",
+  "./js/view.js": "./js/view.js?v=5",
+  "./js/viewmodel.js": "./js/viewmodel.js?v=5",
+  "./js/wardrobe.js": "./js/wardrobe.js?v=5",
+  "./shared/arena.js": "./shared/arena.js?v=5",
+  "./shared/bodies.js": "./shared/bodies.js?v=5",
+  "./shared/bots.js": "./shared/bots.js?v=5",
+  "./shared/const.js": "./shared/const.js?v=5",
+  "./shared/mapgen.js": "./shared/mapgen.js?v=5",
+  "./shared/modes.js": "./shared/modes.js?v=5",
+  "./shared/physics.js": "./shared/physics.js?v=5",
+  "./shared/proto.js": "./shared/proto.js?v=5",
+  "./shared/skins.js": "./shared/skins.js?v=5",
+  "./shared/statics.js": "./shared/statics.js?v=5",
+  "./shared/world.js": "./shared/world.js?v=5"
 } }
 </script>
 </head>
@@ -33,9 +68,12 @@
   <div id="dmgnums"></div>
   <div id="target"></div>
   <div id="top">
+    <div class="tm" data-team="0" hidden><span class="live"></span><b>0</b></div>
     <div id="clock"><span id="time">0:00</span><span id="timelabel"></span></div>
+    <div class="tm" data-team="1" hidden><b>0</b><span class="live"></span></div>
     <div id="rank"></div>
   </div>
+  <div id="spec" hidden><span></span><b></b></div>
   <div id="feed"></div>
   <div id="corner">
     <div id="cornerbtns">
@@ -49,88 +87,96 @@
       <dl id="st-list"></dl>
     </div>
   </div>
+  <div id="lobby" hidden></div>
   <div id="hang" hidden>Verbindung hängt ...</div>
+  <div id="intro" hidden><strong></strong><span></span><div></div><b></b></div>
   <div id="banner"><strong></strong><span></span></div>
+  <div id="prompt" hidden><kbd></kbd><span></span></div>
   <div id="bottom">
     <div id="life"><span id="hp">100</span><div id="shield"><i></i></div><div id="hpbar"><i></i></div></div>
     <div id="weapons"></div>
-    <div id="ammo"><div id="ammonum"><b>30</b><span>30</span></div><div id="ammoname"></div><div id="reload"><i></i></div></div>
+    <div id="ammo"><div id="ammonum"><b>30</b><span></span></div><div id="reload"><i></i></div></div>
   </div>
   <div id="skills">
     <div id="sk-e" class="sk"><i></i><kbd>E</kbd><span></span><b></b></div>
     <div id="sk-x" class="sk"><i></i><kbd>X</kbd><span></span><b></b></div>
+    <div id="nade" class="sk"><i></i><kbd>G</kbd><svg viewBox="0 0 24 24"><path d="M9 3h5v3h-1.600A7.500 7.500 0 1 1 9 6.400zM15 4l4 2v4h-2V7.200l-2-1z"/></svg></div>
   </div>
   <div id="coinpop"></div>
-  <div id="nade"><i></i><svg viewBox="0 0 24 24"><path d="M9 3h5v3h-1.6A7.5 7.5 0 1 1 9 6.4zM15 4l4 2v4h-2V7.200l-2-1z"/></svg><kbd>G</kbd></div>
   <div id="killcam" hidden></div>
   <div id="death" hidden><div><strong></strong><span></span></div><button id="b-respawn">Weiter</button><div id="pick"></div></div>
   <div id="lockhint" hidden>Klick ins Bild, um weiterzuspielen</div>
   <div id="touchui">
     <div id="stick"><i></i></div>
-    <button data-t="fire" class="big" aria-label="Schießen"><svg viewBox="0 0 24 24"><path d="M11 1h2v6h-2zM11 17h2v6h-2zM1 11h6v2H1zM17 11h6v2h-6zM10 10h4v4h-4z"/></svg></button>
+    <button data-t="fire" aria-label="Schießen"><svg viewBox="0 0 24 24"><path d="M11 1h2v6h-2zM11 17h2v6h-2zM1 11h6v2H1zM17 11h6v2h-6zM10 10h4v4h-4z"/></svg></button>
     <button data-t="jump" aria-label="Springen"><svg viewBox="0 0 24 24"><path d="M12 4l8 9h-5v7H9v-7H4z"/></svg></button>
     <button data-t="crouch" aria-label="Ducken und rutschen"><svg viewBox="0 0 24 24"><path d="M12 17L4 8h5V3h6v5h5zM4 19h16v2H4z"/></svg></button>
-    <button data-t="zoom" aria-label="Zielen"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M15.5 14l6 6-1.8 1.8-6-6z"/></svg></button>
+    <button data-t="zoom" aria-label="Zielen"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M15.500 14l6 6-1.800 1.800-6-6z"/></svg></button>
     <button data-t="reload" aria-label="Nachladen"><svg viewBox="0 0 24 24"><path d="M12 5a7 7 0 1 0 7 7" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M11 0l6 5-6 5z"/></svg></button>
     <button data-t="ability" aria-label="Fähigkeit"><i></i><span>E</span></button>
     <button data-t="ult" aria-label="Ultimate"><i></i><span>X</span></button>
-    <button data-t="nade" aria-label="Granate"><svg viewBox="0 0 24 24"><path d="M9 3h5v3h-1.600A7.5 7.5 0 1 1 9 6.400zM15 4l4 2v4h-2V7.200l-2-1z"/></svg></button>
+    <button data-t="nade" aria-label="Granate"><i></i><svg viewBox="0 0 24 24"><path d="M9 3h5v3h-1.600A7.500 7.500 0 1 1 9 6.400zM15 4l4 2v4h-2V7.200l-2-1z"/></svg></button>
+    <button data-t="use" hidden><span></span></button>
   </div>
 </div>
 
-<div id="scorebox" hidden><table><thead><tr><th></th><th>Name</th><th>Abschüsse</th><th>Tode</th></tr></thead><tbody></tbody></table></div>
+<div id="scorebox" hidden><div id="sb-head"></div><div id="sb-body"></div><p id="sb-foot"></p></div>
 
-<!-- Startseite -->
+<!-- Menü. Im Spiel zeigt dieselbe Hülle nur Figur, Waffen und Einstellungen (Klasse kit). -->
 <main id="menu">
-  <div id="slab">
-    <section id="playcol">
-      <a id="back" href="/projects/">Alle Projekte</a>
-      <h1 aria-label="Bruchbude">Bruchbu<span>d</span>e</h1>
-      <p id="lead">Ein Ego-Shooter im Abrissviertel. Schieß die Stützen weg, und das Haus kommt runter.</p>
-      <div id="modes">
-        <button data-mode="live"><strong>Live-Arena</strong><span>Online gegen alle. Freie Plätze füllen Bots.</span><em></em></button>
-        <button data-mode="chaos"><strong>Stresstest</strong><span>Hunderte Bots, bis der Server schwitzt.</span><em></em></button>
-        <button data-mode="offline"><strong>Allein üben</strong><span>Läuft im Browser, ohne Server und Login.</span><em></em></button>
-      </div>
-      <div id="lockerbar"><nav id="lockernav" aria-label="Figur und Ausrüstung"></nav><span data-coins></span></div>
-      <div id="who"></div>
+  <nav id="rail" aria-label="Bereiche">
+    <h1 aria-label="Bruchbude">Bruchbu<span>d</span>e</h1>
+    <div id="nav"></div>
+    <a id="home" href="/projects/">Alle Projekte</a>
+  </nav>
+  <div id="panel">
+    <header id="bar">
+      <button id="b-back" hidden></button>
+      <h2 id="ptitle"></h2>
+      <nav id="subs" aria-label="Unterbereiche"></nav>
+      <button id="svdot" aria-haspopup="dialog"><i></i><span></span></button>
+      <span data-coins></span>
+      <span id="who"></span>
+    </header>
+    <p id="kitnote" hidden>Gilt ab dem nächsten Leben.</p>
+    <section class="page" data-page="play">
+      <div id="where" role="radiogroup" aria-label="Wo spielen"></div>
+      <p id="svhint" hidden></p>
+      <div id="modes" role="radiogroup" aria-label="Modus"></div>
+      <div id="go"><div><strong></strong><p></p><ul></ul></div><button id="b-play"></button></div>
     </section>
-    <section id="infocol">
-      <nav id="tabs">
-        <button data-tab="server">Server</button><button data-tab="top">Bestenliste</button><button data-tab="keys">Steuerung</button><button data-tab="set">Einstellungen</button>
-      </nav>
-      <div data-pane="server">
-        <p id="sv-line"></p>
-        <dl id="sv-list"></dl>
-        <details id="sv-edit"><summary>Serveradresse</summary>
-          <form><input id="sv-url" type="url" inputmode="url" placeholder="https://name.netz.ts.net" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Serveradresse"><button>Speichern</button></form>
-          <p id="sv-note">Gilt nur in diesem Browser. Dein Login-Token wird an diese Adresse geschickt, trag also nur deinen eigenen Server ein.</p>
-        </details>
-      </div>
-      <div data-pane="top"><ol id="toplist"></ol></div>
-      <div data-pane="keys"><dl id="keys"></dl></div>
-      <div data-pane="set"><form id="settings"></form></div>
-    </section>
+    <section class="page" data-page="custom"></section>
+    <section class="page" id="lk-body"></section>
+    <section class="page" data-page="top"><ol id="toplist"></ol></section>
+    <section class="page" data-page="set"><form id="settings"></form></section>
   </div>
   <button id="stage" aria-label="Figur wechseln"><span id="st-label"><strong id="st-name"></strong><span id="st-job"></span></span></button>
 </main>
 
 <div id="pause" class="sheet" hidden><div>
   <h2>Pause</h2>
-  <p>Das Spiel läuft weiter, du stehst noch in der Arena.</p>
+  <p>Das Spiel läuft weiter, deine Figur steht noch da.</p>
+  <div id="p-room" hidden></div>
   <div id="chaos" hidden><span>Bots <b></b></span><div></div></div>
-  <div id="pauseset"></div>
-  <div class="row"><button id="b-resume" class="go">Weiterspielen</button><button id="b-kit">Figur und Ausrüstung</button><button id="b-leave">Arena verlassen</button></div>
+  <div class="col"><button id="b-resume" class="go">Weiterspielen</button><button id="b-kit">Figur &amp; Waffen</button><button id="b-set">Einstellungen</button><button id="b-leave">Spiel verlassen</button></div>
 </div></div>
-<section id="locker" hidden aria-label="Figur, Ausrüstung, Skins und Kisten">
-  <header><nav id="lk-tabs"><button data-lk="figur">Figur</button><button data-lk="gear">Ausrüstung</button><button data-lk="skins">Skins</button><button data-lk="boxes">Kisten</button></nav><span data-coins></span><button id="lk-close" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M5 3l7 7 7-7 2 2-7 7 7 7-2 2-7-7-7 7-2-2 7-7-7-7z"/></svg></button></header>
-  <p id="lk-note" hidden>Gilt ab dem nächsten Leben.</p>
-  <div id="lk-body"></div>
-</section>
+<div id="server" class="sheet" role="dialog" aria-label="Server" hidden><div>
+  <h2>Server</h2>
+  <p id="sv-line"></p>
+  <dl id="sv-list"></dl>
+  <div id="sv-chaos"><div><strong>Stresstest</strong><span>Hunderte Bots, bis der Server schwitzt.</span></div><button id="b-chaos">Starten</button></div>
+  <details id="sv-edit"><summary>Serveradresse ändern</summary>
+    <form><input id="sv-url" type="url" inputmode="url" placeholder="https://name.netz.ts.net" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Serveradresse"><button>Speichern</button></form>
+    <p id="sv-note">Gilt nur in diesem Browser. Dein Login wird an diese Adresse geschickt, trag also nur deinen eigenen Server ein.</p>
+  </details>
+  <div class="row"><button id="b-svclose" class="go">Fertig</button><button id="b-svcheck">Nochmal prüfen</button></div>
+</div></div>
+<div id="guide" class="sheet" role="dialog" aria-label="Steuerung" hidden></div>
 <div id="connect" class="sheet" hidden><div><p></p><i></i><button id="b-cancel">Abbrechen</button></div></div>
 <div id="error" class="sheet" hidden><div><h2></h2><p></p><div class="row"><button id="b-error" class="go">Zur Startseite</button></div></div></div>
+<div id="editor" hidden><p>Zieh die Knöpfe dahin, wo deine Daumen sind.</p><div><button id="ed-reset">Zurücksetzen</button><button id="ed-done" class="go">Fertig</button></div></div>
 <div id="turn">Dreh dein Gerät quer, dann ist Platz für Stick und Knöpfe.</div>
 
-<script type="module" src="./js/main.js"></script>
+<script type="module" src="./js/main.js?v=5"></script>
 </body>
 </html>

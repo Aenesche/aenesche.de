@@ -300,14 +300,14 @@ export class ViewModel {
     const bx = Math.sin(this.t) * 0.011 * walk * hip, by = -Math.abs(Math.cos(this.t)) * 0.013 * walk * hip + Math.sin(this.t * 0.35) * 0.0018;
     const g = this.root;
     g.position.set(
-      a[0] + (b[0] - a[0]) * z + bx + this.sx * hip,
-      a[1] + (b[1] - a[1]) * z + by - this.sy * hip - this.airT * 0.018 - Math.sin(this.land * Math.PI) * 0.03 - sw * 0.3 - rp * 0.07 - nd * 0.16,
-      a[2] + (b[2] - a[2]) * z + this.kick * 0.09,
+      a[0] + (b[0] - a[0]) * z + bx + this.sx * hip - this.slideK * 0.05 * hip + (Math.random() - 0.5) * this.slideK * Math.min(0.004, o.speed * 0.0003) * hip,
+      a[1] + (b[1] - a[1]) * z + by - this.sy * hip - this.airT * 0.018 - Math.sin(this.land * Math.PI) * 0.03 - sw * 0.3 - rp * 0.07 - nd * 0.16 + this.slideK * 0.02 * hip,
+      a[2] + (b[2] - a[2]) * z + this.kick * 0.09 + this.slideK * 0.05 * hip,
     );
     g.rotation.set(
       this.kick * 0.13 * (1 - z * 0.5) - sw * 0.7 + rp * 0.42 - this.sy * 1.4 * hip - nd * 0.5,
       this.sx * 1.6 * hip + rp * 0.3 + (1 - z) * 0.045,
-      -rp * 0.5 - this.sx * 2 * hip + this.slideK * 0.42 * hip + Math.sin(this.t) * 0.012 * walk * hip,
+      -rp * 0.5 - this.sx * 2 * hip + this.slideK * (0.5 + (o.lean || 0) * 2.5) * hip + Math.sin(this.t) * 0.012 * walk * hip,
     );
     this.flashT -= dt;
     this.flash.visible = this.flashT > 0;

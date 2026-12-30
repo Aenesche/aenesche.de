@@ -52,7 +52,7 @@ function loop() {
     const s = times.sort((a, b) => a - b), sum = s.reduce((a, b) => a + b, 0);
     const r = (v) => Math.round((v || 0) * 100) / 100;
     parentPort.postMessage({
-      t: 'perf', humans: arena.humans, bots: arena.botCount,
+      t: 'perf', phase: arena.phase, humans: arena.humans, bots: arena.botCount,
       tickMs: r(sum / s.length), tickMax: r(s[s.length - 1]), tickP99: r(s[Math.floor((s.length - 1) * 0.99)]),
       hz: Math.round(s.length * 1000 / (now - lastReport)),
     });

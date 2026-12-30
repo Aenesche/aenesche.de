@@ -3,16 +3,18 @@
    alle anderen werden 100 ms in der Vergangenheit weich dargestellt. */
 import * as THREE from 'three';
 import { SERVER } from '../config.js';
-import { TICK, DT, VOX, W, D, MOVE, WEAPONS, PROJ, NADE, BTN, PROTO_VERSION, CHARS, ABIL, SMOKE } from '../shared/const.js';
+import { TICK, DT, VOX, W, D, MOVE, WEAPONS, PROJ, NADE, BTN, PROTO_VERSION, CHARS, ABIL, SMOKE, NONE, INF } from '../shared/const.js';
 import { World } from '../shared/world.js';
 import { generate } from '../shared/mapgen.js';
 import { newState, stepPlayer, shotDir, spreadOf, eyeOf, stepNade } from '../shared/physics.js';
 import { Reader, C, S, EV, ENT_BYTES, writeInput, quantize, readEnt, readSelf } from '../shared/proto.js';
 import { rayBox } from '../shared/arena.js';
 import { cleanLook } from '../shared/skins.js';
+import { HAMMER } from '../shared/modes.js';
 import { readPoses, readFull } from '../shared/bodies.js';
 import { View } from './view.js';
-import { Actors } from './actors.js';
+import { Actors, Tags } from './actors.js';
+import { Items } from './items.js';
 import { Fx } from './fx.js';
 import { BodyView } from './bodies-view.js';
 import { ViewModel } from './viewmodel.js';
@@ -35,7 +37,7 @@ const ui = new UI({
 });
 const quality = (q) => (q === 'auto' || !q ? (coarse ? 'low' : 'high') : q);
 const view = new View(canvas, { quality: quality(ui.settings.quality) });
-const actors = new Actors(view), fx = new Fx(view), vm = new ViewModel(view);
+const actors = new Actors(view), fx = new Fx(view), vm = new ViewModel(view), tags = new Tags(view), items = new Items(view);
 const bodies = new BodyView(view, fx, { onThud: (x, y, z, n) => { sound.thud(x, y, z, n); if (n > 300) sound.collapse(x, y, z, n); } });
 const sound = new Sound(), input = new Input(canvas, ui);
 let curQuality = quality(ui.settings.quality);
@@ -62,7 +64,20 @@ async function loadUser() {
     const { data } = await auth().client.from('profiles').select('username').eq('id', u.id).maybeSingle();
     user = { name: (data && data.username) || 'Neuling' };
   } catch { user = null; }
-  ui.setUser(user); loadAccount();
+  ui.setUser(user); loadAccount(); invited();
+}
+/* Einladung per Link: ?raum=ABCD geht direkt in den Raum, vorher einmal zum Login */
+let invite = (new URLSearchParams(location.search).get('raum') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+function invited() {
+  if (!invite || state !== 'menu') return;
+  if (!user) {
+    try { if (sessionStorage.getItem('bruchbude.raum') === invite) return; sessionStorage.setItem('bruchbude.raum', invite); } catch { return; }
+    login(); return;
+  }
+  if (!serverOk) return;
+  const room = invite; invite = '';
+  history.replaceState(null, '', location.pathname);
+  play({ mode: 'custom', room });
 }
 // ---------- Konto: Münzen, Skins, Ausrüstung (liegt auf dem Spielserver) ----------
 let look = cleanLook(null), account = null, equipT = 0, equipJob = null;
@@ -112,7 +127,7 @@ async function openBox(box) {
 }
 
 function login() {
-  location.href = '/projects/index.html?login=1&redirect=' + encodeURIComponent(location.pathname);
+  location.href = '/projects/index.html?login=1&redirect=' + encodeURIComponent(location.pathname + location.search);
 }
 const stored = () => { try { return localStorage.getItem('bruchbude.server') || ''; } catch { return ''; } };
 function saveServer(url) {
@@ -131,59 +146,63 @@ async function checkServer(show) {
     if (url !== serverUrl) return;
     const was = serverOk, fits = info.version === PROTO_VERSION;
     serverOk = !!info.ok && fits;
-    if (serverOk && !was) loadAccount();
+    if (serverOk && !was) { loadAccount(); invited(); }
     ui.setServer({ state: serverOk ? 'online' : fits ? 'offline' : 'old', url, info, ping: Math.round(performance.now() - t1) });
     if (show) fetch(url + '/top', { signal: AbortSignal.timeout(6000) }).then((x) => x.json()).then((x) => ui.setTop(Array.isArray(x) ? x : x.top || [])).catch(() => {});
   } catch { if (url === serverUrl) { serverOk = false; ui.setServer({ state: 'offline', url }); } }
 }
 
 // ---------- Spielzustand ----------
-let net = null, mode = null, state = 'menu';          // menu | connecting | play
+let net = null, job = null, mode = null, state = 'menu';          // menu | connecting | play
 let world = null, myId = 0, me = null, prev = null, seq = 0, pending = [];
 let alive = false, hp = 100, maxBots = 0, bots = 0, paused = false;
 let serverOffset = null, ping = 0, acc = 0, kills = 0;
-let round = null, death = null, cam = null, statsOn = false, lastStats = null;
+let match = null, room = null, death = null, cam = null, statsOn = false, lastStats = null;
 const err = { x: 0, y: 0, z: 0 };
 const roster = new Map(), others = new Map(), projs = new Map(), marks = new Map(), smokes = [];
 let zoom = 0, stepY = 0, walk = 0, recoil = 0, recoilYaw = 0, lastYaw = 0, lastPitch = 0, eyeH = MOVE.eye, reloadWas = 0;
 let kbIn = 0, fps = 60, frames = 0, secT = 0, retry = 0;
 
-async function play(m) {
+/* o: { mode, offline, rules?, room? } */
+async function play(o) {
   sound.unlock();
   if (state !== 'menu') return;
-  if (m !== 'offline') {
+  if (!o.offline) {
     if (!user) { login(); return; }
     if (!serverUrl || !serverOk) { ui.error('Server nicht erreichbar', serverUrl ? 'Der Laptop antwortet gerade nicht. "Allein üben" geht trotzdem.' : 'Es ist noch kein Server eingetragen. "Allein üben" geht trotzdem.'); return; }
   }
-  mode = m; retry = 0;
+  job = { ...o }; mode = o.mode; retry = 0;
   if (input.touch === false) input.requestLock();
   connect();
 }
 async function connect() {
   state = 'connecting';
-  ui.connecting(mode === 'offline' ? 'Baue ein Viertel auf ...' : 'Verbinde mit dem Laptop ...');
+  ui.connecting(job.offline ? 'Baue ein Viertel auf ...' : 'Verbinde mit dem Laptop ...');
   if (net) net.close();
   const mine = net = new Net({ binary: onBinary, json: onJson, close: onClose });
-  if (mode === 'offline') { net.offline(user ? user.name : 'Du', coarse ? 11 : 15, look); return; }
+  if (job.offline) { net.offline({ name: user ? user.name : 'Du', look, mode, rules: job.rules, ...(mode === 'chaos' ? { bots: coarse ? 30 : 60 } : {}) }); return; }
   if (equipT) sendLook();
   if (equipJob) await equipJob;
   const s = auth() && await auth().getSession();
   if (net !== mine || state !== 'connecting') return;
   if (!s) { leave(); login(); return; }
-  net.online(serverUrl, s.access_token, mode);
+  net.online(serverUrl, s.access_token, { mode, ...(job.room ? { room: job.room } : job.rules ? { rules: job.rules } : {}) });
 }
 function onClose(e) {
   if (state === 'menu') return;
   net = null;
   // Kurze Aussetzer selbst überbrücken, echte Ablehnungen anzeigen
   if (!e && retry < 4) { retry++; state = 'connecting'; ui.connecting('Verbindung weg, neuer Versuch ' + retry + ' ...'); setTimeout(() => { if (state === 'connecting' && !net) connect(); }, 700 * retry); return; }
+  // Der eigene Raum hat sich in der Zwischenzeit aufgelöst: mit denselben Regeln neu aufmachen
+  if (e && e.code === 'room' && retry && job.rules && job.room) { job.room = null; state = 'connecting'; connect(); return; }
   leave();
-  ui.error(e && e.code === 'replaced' ? 'Woanders weitergespielt' : 'Verbindung beendet', (e && e.msg) || 'Der Server antwortet nicht mehr.');
+  ui.error({ replaced: 'Woanders weitergespielt', room: 'Raum nicht gefunden', full: 'Alles besetzt' }[e && e.code] || 'Verbindung beendet', (e && e.msg) || 'Der Server antwortet nicht mehr.');
 }
 function leave() {
   if (net) net.close();
   net = null; state = 'menu'; paused = false; death = null; cam = null; alive = false; me = null;
-  others.clear(); roster.clear(); projs.clear(); fx.clear(); bodies.clear(); marks.clear(); smokes.length = 0;
+  others.clear(); roster.clear(); projs.clear(); fx.clear(); bodies.clear(); marks.clear(); items.clear(); tags.update([]); smokes.length = 0;
+  match = room = spec = null; sound.slideLoop(0); sayPrompt(null); saySpec(null);
   input.enable(false);
   if (document.pointerLockElement) document.exitPointerLock();
   ui.connecting(null); ui.death(null); ui.killcam(null); ui.chaosControls(false, 0, 0); ui.target(null); ui.menu(true);
@@ -192,10 +211,20 @@ function leave() {
 }
 function resume() { sound.unlock(); paused = false; ui.pause(false); if (state === 'play') { input.enable(true); input.requestLock(); } }
 function pause() { if (state !== 'play' || paused) return; paused = true; input.enable(false); ui.pause(true); ui.score([], false); showScore = false; }
-function respawn() { if (net && !alive) net.msg(C.RESPAWN); }
+function respawn() {
+  if (!net || alive) return;
+  if (canRespawn()) net.msg(C.RESPAWN); else specNext();
+}
+const canRespawn = () => !room || room.rules.flow !== 'rounds' || !match || match.phase === 'wait';
+const inBreak = () => !!match && (match.phase === 'over' || match.phase === 'end');
+/* Vor der Runde stehen alle still. Bis eine Eingabe ankommt, vergeht noch eine Laufzeit,
+   deshalb hier schon etwas früher los als die Uhr sagt. */
+const frozen = () => !!match && match.phase === 'ready' && serverTick() + ping * TICK / 1000 < match.end + 2;
+const teamOf = (id) => { const r = roster.get(id); return r ? r.team : -1; };
+const friend = (id) => { const t = teamOf(id); return id === myId || (t >= 0 && t === teamOf(myId)); };
 let showScore = false, scoreT = 0;
 input.onEscape = () => { if (paused) resume(); else pause(); };
-input.onTab = (on) => { showScore = on; scoreT = 0; if (!on && !(round && round.brk)) ui.score([], false); };
+input.onTab = (on) => { showScore = on; scoreT = 0; if (!on && !(match && match.phase === 'end')) ui.score([], false); };
 input.onStatsKey = () => { statsOn = !statsOn; ui.toggleStats(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
@@ -204,24 +233,41 @@ const nameOf = (id) => { const r = roster.get(id); return r ? r.name : '?'; };
 function onJson(m) {
   if (m.t === 'roster') {
     if (m.full) roster.clear();
-    for (const [id, name, k, d, bot, char, outfit, skins] of m.list) roster.set(id, { id, name, k, d, bot: !!bot, char, outfit, skins });
+    for (const [id, name, k, d, bot, char, outfit, skins, team, wins, live] of m.list) roster.set(id, { id, name, k, d, bot: !!bot, char, outfit, skins, team, wins, alive: !!live });
     updateRank();
   } else if (m.t === 'gone') { roster.delete(m.id); others.delete(m.id); }
-  else if (m.t === 'round') {
-    const was = round; round = { end: m.end, brk: m.brk };
-    if (m.brk) {
-      const won = m.winner && m.winner.id === myId;
-      ui.banner(won ? 'Runde gewonnen' : m.winner ? m.winner.name + ' gewinnt' : 'Runde vorbei', 'Gleich steht ein neues Viertel', 6000);
-      sound.roundEnd(!!won);
-    } else { ui.score([], false); if (was && was.brk) ui.banner('Neues Viertel', 'Alles wieder heil. Noch.', 2500); }
-  } else if (m.t === 'bots') { bots = m.n; ui.chaosControls(mode !== 'live', bots, maxBots); }
+  else if (m.t === 'room') {
+    room = m; if (m.code) { job.room = m.code; mode = 'custom'; }
+    ui.room({ mode: m.mode, code: m.code, rules: m.rules, host: m.host, offline: !!m.offline });
+  } else if (m.t === 'match') setMatch(m); else if (m.t === 'bots') { bots = m.n; ui.chaosControls(mode === 'chaos', bots, maxBots); }
   else if (m.t === 'stats') lastStats = m;
   else if (m.t === 'coins') { if (account) account.coins = m.coins; ui.coins(m.coins, m.add, m.why); }
 }
-const ranking = () => [...roster.values()].sort((a, b) => b.k - a.k || a.d - b.d);
+function setMatch(m) {
+  const was = match && match.phase; match = m; tickAt = 0;
+  ui.match(m, { team: teamOf(myId), myId });
+  if (was === m.phase) return;
+  if (m.phase === 'over' || m.phase === 'end') {
+    const w = m.winner, won = !!w && (w.team !== undefined ? w.team === teamOf(myId) : w.id === myId);
+    if (m.phase === 'end') sound.roundEnd(won); else sound.roundWon(won);
+    scoreT = 0;
+  } else {
+    if (was === 'over' || was === 'end') ui.score([], showScore);
+    if (m.phase === 'live' && was === 'ready') sound.roundStart();
+  }
+}
+let tickAt = 0;
+/* 3, 2, 1 vor der Runde */
+function countdown() {
+  if (!match || match.phase !== 'ready') return;
+  const s = Math.ceil((match.end - serverTick()) / TICK);
+  if (s !== tickAt && s > 0 && s <= 3) { tickAt = s; sound.readyTick(); }
+}
+// In Runden zählen erst die Siege, sonst die Abschüsse
+const ranking = () => { const r = !!room && room.rules.flow === 'rounds'; return [...roster.values()].sort((a, b) => (r ? b.wins - a.wins : 0) || b.k - a.k || a.d - b.d); };
 function updateRank() {
   const l = ranking(), i = l.findIndex((r) => r.id === myId);
-  if (i >= 0) { kills = l[i].k; ui.rank(i + 1, kills); }
+  if (i >= 0) { kills = l[i].k; if (l[i].team < 0) ui.rank(i + 1, kills); }
 }
 
 function onBinary(b) {
@@ -231,14 +277,14 @@ function onBinary(b) {
       myId = r.u16(); const t = r.u32(), v = r.u8(); bots = r.u16(); maxBots = r.u16();
       if (v !== PROTO_VERSION) { leave(); ui.error('Versionen passen nicht', 'Lade die Seite neu. Hilft das nicht, braucht der Server ein Update.'); return; }
       serverOffset = null; clock(t);
-      roster.clear(); others.clear(); projs.clear(); pending = []; seq = 0; me = null; alive = false; round = null;
+      roster.clear(); others.clear(); projs.clear(); pending = []; seq = 0; me = null; alive = false; match = null; items.clear();
       break;
     }
     case S.WORLD:
-      world = World.decode(r.rest()); fx.clear(); bodies.clear(); projs.clear(); others.clear(); smokes.length = 0; view.setWorld(world);
+      world = World.decode(r.rest()); fx.clear(); bodies.clear(); projs.clear(); others.clear(); marks.clear(); items.clear(); smokes.length = 0; cam = null; view.setWorld(world);
       if (state === 'connecting') {
         state = 'play'; retry = 0; menuCam = null;
-        ui.connecting(null); ui.menu(false); ui.hud(true); ui.chaosControls(mode !== 'live', bots, maxBots);
+        ui.connecting(null); ui.menu(false); ui.hud(true); ui.chaosControls(mode === 'chaos', bots, maxBots);
         if (!paused) { input.enable(true); input.requestLock(); }
       }
       break;
@@ -277,7 +323,8 @@ function snap(r) {
   clock(T);
   if (++snaps % 8 === 0 && net) net.ack(T);
   hp = s.hp;
-  if (s.alive !== alive) { if (s.alive) spawned(s.state); alive = s.alive; }
+  if (s.alive && (!alive || fresh)) spawned(s.state); else if (s.alive && me) taken(s.state);
+  alive = s.alive; if (alive) fresh = false;
   while (pending.length && pending[0].seq <= ack) pending.shift();
   if (alive && me && world) {
     const ox = me.x, oy = me.y, oz = me.z;
@@ -295,7 +342,15 @@ function snap(r) {
     o.buf.push(e); if (o.buf.length > 24) o.buf.shift();
   }
 }
+/* Neue Runde: die Figur steht woanders, auch wenn sie vorher noch gelebt hat */
+let fresh = false, gear = '', stock = 0;
+function taken(st) {
+  const g = st.loadout.join(), n = st.reserve.reduce((a, v, i) => a + (v === INF || st.loadout[i] === NONE ? 0 : v + st.ammo[i]), 0);
+  if (gear && g !== gear) sound.pickup(true); else if (gear && n > stock) sound.pickup(false);
+  gear = g; stock = n;
+}
 function spawned(st) {
+  gear = ''; spec = null; saySpec(null); eyeV = 0;
   me = Object.assign(newState(), st); prev = { x: me.x, y: me.y, z: me.z }; err.x = err.y = err.z = 0;
   pending = []; death = null; cam = null; ui.death(null); ui.killcam(null); input.weapon = me.slot; eyeH = MOVE.eye;
 }
@@ -346,7 +401,6 @@ function events(r) {
         loosen(res, r);
         break;
       }
-      case EV.CRACK: r.u8(); readCells(r); break;   // schickt nur noch ein alter Server
       case EV.FAIL: {
         const cells = readCells(r), [x, y, z] = middle(cells), res = world.cut(cells);
         fx.debris(res.removed, x, y - 1, z); sound.snap(x, y, z, cells.length);
@@ -379,6 +433,8 @@ function events(r) {
         for (let n = r.u16(); n > 0; n--) marks.set(r.u16(), until);
         break;
       }
+      case EV.ITEM: { const id = r.u16(), w = r.u8(), x = r.pos(), y = r.pos(), z = r.pos(); r.u8(); r.u16(); items.add(id, w, x, y, z); break; }
+      case EV.ITEM_GONE: items.remove(r.u16()); break;
       case EV.PROJ: {
         const id = r.u16(), owner = r.u16(), kind = r.u8();
         const g = { id, kind, x: r.f32(), y: r.f32(), z: r.f32(), vx: r.f32(), vy: r.f32(), vz: r.f32(), acc: 0, beep: 0 };
@@ -402,13 +458,14 @@ function events(r) {
       case EV.KILL: {
         const k = r.u16(), v = r.u16(), c = r.u8(), streak = r.u8(), head = !!(c & 128), cause = c & 127;
         const o = others.get(v), kr = roster.get(k), vr = roster.get(v);
+        if (vr) vr.alive = false;
         if (o) { fx.death(o.x, o.y + 1, o.z, !!(vr && vr.bot)); others.delete(v); }
         const mine = v === myId ? 'death' : k === myId ? 'kill' : null;
         // Bei hunderten Bots nur zeigen, was einen selbst betrifft
-        if (mine || roster.size < 40 || (kr && !kr.bot)) ui.feed({ killer: k === v ? null : nameOf(k), victim: nameOf(v), cause, head, mine });
+        if (mine || roster.size < 40 || (kr && !kr.bot)) ui.feed({ killer: k === v ? null : nameOf(k), victim: nameOf(v), cause, head, mine, kTeam: teamOf(k), vTeam: teamOf(v) });
         if (k === myId && v !== myId && streak > 0 && streak % 5 === 0) ui.banner(streak + ' in Folge', null, 1600);
         if (v === myId) {
-          alive = false; death = { killer: k === v ? null : nameOf(k), cause, at: performance.now(), pos: me ? [me.x, me.y, me.z] : [48, 5, 48] };
+          alive = false; death = { by: k, killer: k === v ? null : nameOf(k), cause, at: performance.now(), pos: me ? [me.x, me.y, me.z] : [48, 5, 48] };
           sound.hurt();
         }
         break;
@@ -421,7 +478,8 @@ function events(r) {
       }
       case EV.SPAWN: {
         const id = r.u16(); r.pos(); r.pos(); r.pos(); const yaw = r.ang();
-        if (id === myId) { input.yaw = yaw; input.pitch = 0; }
+        const rr = roster.get(id); if (rr) rr.alive = true;
+        if (id === myId) { input.yaw = yaw; input.pitch = 0; fresh = true; }
         else others.delete(id);
         break;
       }
@@ -458,28 +516,81 @@ function playKillcam(dt) {
   return { list, x: lerp(a.x, b.x, f), y: lerp(a.y, b.y, f) + ((a.fl & 4) ? MOVE.crouchEye : MOVE.eye), z: lerp(a.z, b.z, f), yaw: angLerp(a.yaw, b.yaw, f), pitch: lerp(a.pitch, b.pitch, f), w: a.w, who: roster.get(cam.k) };
 }
 
+// ---------- Zuschauen, wenn es in der Runde kein Zurück gibt ----------
+let spec = null, specAt = 0, specBtn = 0, specName = null, promptText = null;
+const saySpec = (n) => { if (n !== specName) ui.spectate(specName = n); };
+const sayPrompt = (t) => { if (t !== promptText) ui.prompt(promptText = t); };
+/* Im Team den Kameraden, sonst wer noch steht */
+function specList() {
+  const l = [...others.values()].filter((o) => roster.has(o.id)), f = l.filter((o) => friend(o.id));
+  return (f.length ? f : l).sort((a, b) => a.id - b.id);
+}
+function specNext() {
+  const now = performance.now();
+  if (now - specAt < 200 || (death && now - death.at < 500)) return;
+  specAt = now;
+  if (cam) { cam = null; ui.killcam(null); return; }
+  const l = specList(), i = l.findIndex((o) => spec && o.id === spec.id);
+  if (l.length) spec = { id: l[(i + 1) % l.length].id };
+}
+/* Blick durch die Augen des anderen, leicht geglättet, weil Entferntes seltener kommt */
+function spectate(dt, now, list) {
+  if (canRespawn() || (death && now - death.at < 1600)) return null;
+  let o = spec && others.get(spec.id);
+  if (!o) {
+    const l = specList(), k = !spec && death && l.find((x) => x.id === death.by);
+    o = k || l[0]; if (!o) { saySpec(null); return null; }
+    spec = { id: o.id };
+  }
+  ui.death(null); saySpec(nameOf(o.id));
+  const eye = o.y + ((o.fl & 4) ? MOVE.crouchEye : MOVE.eye), k = Math.min(1, dt * 16);
+  if (spec.x === undefined || Math.hypot(spec.x - o.x, spec.z - o.z) > 6) Object.assign(spec, { x: o.x, y: eye, z: o.z, yaw: o.yaw, pitch: o.pitch });
+  spec.x = lerp(spec.x, o.x, k); spec.y = lerp(spec.y, eye, k); spec.z = lerp(spec.z, o.z, k); spec.yaw = angLerp(spec.yaw, o.yaw, k); spec.pitch = lerp(spec.pitch, o.pitch, k);
+  return { ...spec, list: list.filter((x) => x !== o), w: o.w, who: roster.get(o.id) };
+}
+
 // ---------- Eigener Tick ----------
+/* Leere Plätze gibt es nicht: das Mausrad springt weiter, eine Zifferntaste bleibt ohne Wirkung */
+function skipEmpty() {
+  const l = me.loadout, w = input.weapon;
+  if (l[w] !== NONE) return;
+  const d = performance.now() - input.wheelAt < 120 ? ((w - me.slot + 4) % 4 === 3 ? 3 : 1) : 0;
+  let i = w; for (let k = 0; d && k < 4 && l[i] === NONE; k++) i = (i + d) % 4;
+  input.weapon = l[i] === NONE ? me.slot : i;
+}
 const dir = [0, 0, 0], mv = new THREE.Vector3();
 function step() {
+  if (alive && me) skipEmpty();
   const s = input.sample();
   if (paused) { s.btn = 0; s.f = 0; s.s = 0; }
-  if (!alive || !me) return;
+  if (!alive || !me) {
+    const b = s.btn & (BTN.FIRE | BTN.JUMP);
+    if (b && !specBtn && !canRespawn()) specNext();
+    specBtn = b; return;
+  }
+  if (frozen()) { s.btn = 0; s.f = 0; s.s = 0; }
   const inp = quantize({ seq: ++seq, btn: s.btn, f: s.f, s: s.s, yaw: input.yaw, pitch: Math.max(-1.55, Math.min(1.55, input.pitch)), weapon: s.weapon, view: viewTick() });
   prev.x = me.x; prev.y = me.y; prev.z = me.z;
-  const spread = spreadOf(me, inp), wasSlide = me.slideT > 0;
+  const spread = spreadOf(me, inp), hx = me.vx, hz = me.vz;
   const f = stepPlayer(world, me, inp);
   if (me.y - prev.y > 0.2 && me.ground) { stepY -= me.y - prev.y; prev.y = me.y; }  // Stufe weich
   pending.push(inp); if (pending.length > 120) pending.shift();
   net.w.o = 0; net.send(writeInput(net.w, inp).done());
 
-  const brk = round && round.brk;
+  const brk = inBreak();
   if ((f & 1) && !brk) shoot(inp, spread);
   if ((f & 2) && !brk) { vm.nade(); }
   if (f & 32) { sound.ability(me.char * 2, me.x, me.y, me.z, true); vm.ability(me.char * 2); }
   if (f & 64) { sound.ability(me.char * 2 + 1, me.x, me.y, me.z, true); vm.ability(me.char * 2 + 1); }
   if (f & 4) sound.jump();
-  if (f & 8) { sound.land(); stepY -= 0.12; }
-  if ((f & 16) && !wasSlide) sound.slide();
+  if (f & 16) {
+    sound.slide(!!(f & 128)); fx.slide(me.x, me.y, me.z, me.vx, me.vz, f & 128 ? 0.4 : 0.15);
+    if (f & 128) { eyeV -= 3.5; fx.shake = Math.max(fx.shake, 0.3); }
+  } else if (f & 8) { sound.land(); stepY -= 0.12; }
+  // Wie schnell dreht der Rutscher? Danach legt sich die Kamera in die Kurve
+  const sp = Math.hypot(me.vx, me.vz), was = Math.hypot(hx, hz);
+  const turn = me.slideT > 0 && sp > 3 && was > 3 ? Math.asin(Math.max(-1, Math.min(1, (hz * me.vx - hx * me.vz) / (sp * was)))) / DT : 0;
+  curve += (turn - curve) * 0.15;
   if (me.reloadT > 0 && !reloadWas) sound.reload(me.cur);
   reloadWas = me.reloadT;
   if (me.ground && !me.slideT) {
@@ -499,7 +610,7 @@ function shoot(inp, spread) {
     shotDir(inp.yaw, inp.pitch, spread, inp.seq + myId, i, dir);
     const h = world.raycast(ex, ey, ez, dir[0], dir[1], dir[2], w.range);
     let t = h ? h.t : w.range, body = false;
-    for (const o of others.values()) { const b = rayBox(ex, ey, ez, dir, o.x - 0.36, o.y, o.z - 0.36, o.x + 0.36, o.y + 1.75, o.z + 0.36); if (b < t) { t = b; body = true; } }
+    for (const o of others.values()) { if (friend(o.id)) continue; const b = rayBox(ex, ey, ez, dir, o.x - 0.36, o.y, o.z - 0.36, o.x + 0.36, o.y + 1.75, o.z + 0.36); if (b < t) { t = b; body = true; } }
     const x = ex + dir[0] * t, y = ey + dir[1] * t, z = ez + dir[2] * t;
     fx.tracer(mv.x, mv.y, mv.z, x, y, z, wi);
     if (h && !body) { fx.impact(x, y, z, h.nx, h.ny, h.nz, h.m); if (i === 0) sound.impact(h.m, x, y, z); }
@@ -512,7 +623,7 @@ const drawList = [];
 function dress(o) {
   const r = roster.get(o.id);
   if (!r) return;
-  o.bot = r.bot; o.char = r.char || 0; o.outfit = r.outfit || 0; o.skin = (r.skins && r.skins[o.w]) || 0;
+  o.team = r.team; o.bot = r.bot; o.char = r.char || 0; o.outfit = r.outfit || 0; o.skin = (r.skins && r.skins[o.w]) || 0;
 }
 function interpolate(dt) {
   const T = viewTick(), now = performance.now();
@@ -528,6 +639,12 @@ function interpolate(dt) {
     const sp = q === p ? o.speed * 0.9 : Math.hypot(q.x - p.x, q.z - p.z) / span;
     o.x = lerp(p.x, q.x, f); o.y = lerp(p.y, q.y, f); o.z = lerp(p.z, q.z, f);
     o.yaw = angLerp(p.yaw, q.yaw, f); o.pitch = lerp(p.pitch, q.pitch, f); o.fl = f > 0.5 ? q.fl : p.fl; o.w = f > 0.5 ? q.w : p.w;
+    if (o.fl & 32) {
+      if (q !== p) { o.vx = (q.x - p.x) / span; o.vz = (q.z - p.z) / span; }
+      if (!o.slid) sound.slideOther(o.x, o.y, o.z);
+      if (o.fl & 8) fx.slide(o.x, o.y, o.z, o.vx || 0, o.vz || 0, dt);
+    }
+    o.slid = !!(o.fl & 32);
     o.speed = Math.min(14, sp); o.phase += o.speed * dt * 2.2;
     dress(o);
     o.mark = (marks.get(o.id) || 0) > now;
@@ -541,7 +658,7 @@ function interpolate(dt) {
 function moveProjectiles(dt) {
   for (const g of projs.values()) {
     g.acc += dt;
-    if (g.kind) { while (g.acc >= DT) { g.acc -= DT; if (stepNade(world, g)) sound.nadeBounce(g.x, g.y, g.z); } }
+    if (g.kind === 1) { while (g.acc >= DT) { g.acc -= DT; if (stepNade(world, g)) sound.nadeBounce(g.x, g.y, g.z); } }
     else if (g.kind === 3) {
       if (g.vx || g.vy || g.vz) { g.vy -= PROJ[3].gravity * dt; g.x += g.vx * dt; g.y += g.vy * dt; g.z += g.vz * dt; }
       if ((g.beep -= dt) <= 0) { g.beep = 0.35; sound.stickyBeep(g.x, g.y, g.z); }
@@ -549,11 +666,11 @@ function moveProjectiles(dt) {
     fx.moveProjectile(g.id, g.x, g.y, g.z, g.vx, g.vy, g.vz);
   }
 }
-let targetT = 0;
+let targetT = 0, itemT = 0;
 function aimTarget(x, y, z, yaw, pitch) {
   shotDir(yaw, pitch, 0, 0, 0, dir);
   let best = 90, id = 0;
-  for (const o of others.values()) { const t = rayBox(x, y, z, dir, o.x - 0.4, o.y, o.z - 0.4, o.x + 0.4, o.y + 1.8, o.z + 0.4); if (t < best) { best = t; id = o.id; } }
+  for (const o of others.values()) { if (friend(o.id)) continue; const t = rayBox(x, y, z, dir, o.x - 0.4, o.y, o.z - 0.4, o.x + 0.4, o.y + 1.8, o.z + 0.4); if (t < best) { best = t; id = o.id; } }
   while (smokes.length && smokes[0].until < performance.now()) smokes.shift();
   for (const s of smokes) {
     const t = Math.max(0, Math.min(best, (s.x - x) * dir[0] + (s.y - y) * dir[1] + (s.z - z) * dir[2]));
@@ -564,7 +681,8 @@ function aimTarget(x, y, z, yaw, pitch) {
 }
 
 // ---------- Bildschleife ----------
-let ownRope = false;
+let ownRope = false, eyeV = 0, curve = 0, lean = 0, rush = 0;
+const palList = [];
 let menuCam = null, lastT = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
@@ -589,14 +707,18 @@ function frame(now) {
   const wantZoom = alive && me && !me.reloadT && lastBtnZoom() ? 1 : 0;
   zoom += (wantZoom - zoom) * Math.min(1, dt * 14);
   const zf = lerp(1, w.zoom, zoom); input.zoomSens = zf;
-  const fov = ui.settings.fov * zf;
+  // Kamera im Rutschen: fällt gefedert, legt sich in die Kurve, wird mit dem Tempo weiter
+  const own = alive && me, speed = own ? Math.hypot(me.vx, me.vz) : 0, sliding = !!own && me.slideT > 0;
+  lean += ((sliding && ui.settings.camRoll !== false ? 0.018 + Math.max(-0.09, Math.min(0.09, curve * 0.045)) : 0) - lean) * Math.min(1, dt * 10);
+  rush += ((own ? Math.max(0, Math.min(1, (speed - 7.8) / 7)) : 0) - rush) * Math.min(1, dt * (sliding ? 14 : 5));
+  const fov = (ui.settings.fov + rush * 11 * (1 - zoom)) * zf;
 
   let cx, cy, cz, yaw, pitch, roll = 0, actorsList = list;
-  const kc = !alive && cam ? playKillcam(dt) : null;
+  const kc = alive ? null : (cam && playKillcam(dt)) || spectate(dt, now, list);
   if (alive && me) {
-    eyeH += (eyeOf(me) - eyeH) * Math.min(1, dt * 14);
+    for (let t = dt; t > 0; t -= 0.008) { const h = Math.min(t, 0.008); eyeV += ((eyeOf(me) - eyeH) * 420 - eyeV * (sliding ? 25 : 34)) * h; eyeH += eyeV * h; }
     cx = lerp(prev.x, me.x, a) + err.x; cy = lerp(prev.y, me.y, a) + err.y + eyeH + stepY; cz = lerp(prev.z, me.z, a) + err.z;
-    yaw = input.yaw + recoilYaw; pitch = Math.max(-1.55, Math.min(1.55, input.pitch + recoil)); roll = me.slideT > 0 ? 0.03 : 0;
+    yaw = input.yaw + recoilYaw; pitch = Math.max(-1.55, Math.min(1.55, input.pitch + recoil)); roll = lean;
   } else if (kc) {
     cx = kc.x; cy = kc.y; cz = kc.z; yaw = kc.yaw; pitch = kc.pitch; actorsList = kc.list;
   } else {
@@ -608,29 +730,35 @@ function frame(now) {
   view.setCamera(cx, cy, cz, yaw + (Math.random() - 0.5) * sh, pitch + (Math.random() - 0.5) * sh, fov, roll + (Math.random() - 0.5) * sh);
   sound.setListener(cx, cy, cz, yaw);
   actors.update(dt, actorsList);
+  items.update(dt);
+  palList.length = 0;
+  if (!cam && teamOf(myId) >= 0) for (const o of actorsList) if (friend(o.id)) palList.push({ id: o.id, name: nameOf(o.id), team: o.team, x: o.x, y: o.y, z: o.z });
+  tags.update(palList);
+  sound.slideLoop(sliding && me.air < 8 && !paused ? speed : 0);
+  if (sliding && me.ground) fx.slide(me.x, me.y, me.z, me.vx, me.vz, dt);
+  countdown();
   if (me && alive && me.hookT > 0) {
     const c = Math.cos(yaw), n = Math.sin(yaw);
     fx.rope(myId, cx - c * 0.3 - n * 0.6, cy - 0.2, cz + n * 0.3 - c * 0.6, me.hx, me.hy, me.hz); ownRope = true;
   } else if (ownRope) { fx.ropeEnd(myId); ownRope = false; }
   bodies.update(viewTick(), dt);
   fx.update(dt);
-  const speed = me ? Math.hypot(me.vx, me.vz) : 0;
   vm.update(dt, {
     weapon: kc ? kc.w : me ? me.cur : 0, ...worn(kc ? kc.who : roster.get(myId), kc ? kc.w : me ? me.cur : 0), hook: !kc && !!(me && me.hookT), zoom: kc ? 0 : zoom, reload: me && me.reloadT ? 1 - me.reloadT / w.reload : 0, speed: kc ? 0 : speed,
-    ground: !me || me.ground, crouch: !!(me && me.crouch), slide: !!(me && me.slideT), dyaw: input.yaw - lastYaw, dpitch: input.pitch - lastPitch, visible: (alive && !!me) || !!kc,
+    ground: !me || me.ground, crouch: !!(me && me.crouch), slide: !kc && sliding, lean, dyaw: input.yaw - lastYaw, dpitch: input.pitch - lastPitch, visible: (alive && !!me) || !!kc,
   });
   lastYaw = input.yaw; lastPitch = input.pitch;
   view.render(dt);
-  hudFrame(now, dt, w, speed, cx, cy, cz);
+  hudFrame(now, dt, w, cx, cy, cz);
 }
 const worn = (r, w) => ({ char: (r && r.char) || 0, outfit: (r && r.outfit) || 0, skin: (r && r.skins && r.skins[w]) || 0 });
 const lastBtnZoom = () => pending.length > 0 && (pending[pending.length - 1].btn & BTN.ZOOM) !== 0;
 
-function hudFrame(now, dt, w, speed, cx, cy, cz) {
+function hudFrame(now, dt, w, cx, cy, cz) {
   if (me) {
     const c = CHARS[me.char];
     ui.self({
-      hp, shield: me.shield, slot: me.slot, loadout: me.loadout, ammo: me.ammo, mag: w.mag, reload: me.reloadT ? 1 - me.reloadT / w.reload : 0,
+      hp, shield: me.shield, slot: me.slot, loadout: me.loadout, ammo: me.ammo, reserve: me.reserve, mag: w.mag, reload: me.reloadT ? 1 - me.reloadT / w.reload : 0,
       nade: 1 - me.nadeCd / NADE.cd, alive, char: me.char, abCd: 1 - me.abCd / c.e.cd, abSec: me.abCd / TICK, ult: me.ult, ultMax: c.x.cost, haste: me.haste > 0,
     });
     ui.aimHurt(input.yaw, me.x, me.z);
@@ -638,13 +766,19 @@ function hudFrame(now, dt, w, speed, cx, cy, cz) {
   const px = me ? spreadOf(me, { btn: zoom > 0.5 ? BTN.ZOOM : 0 }) * innerHeight / (2 * Math.tan(ui.settings.fov * Math.PI / 360)) : 0;
   ui.crosshair({ spread: Math.min(90, px + recoil * 200), zoom, sniper: !!me && me.cur === 2, hidden: !alive });
   if ((targetT -= dt) <= 0) { targetT = 0.07; if (alive && me) aimTarget(cx, cy, cz, input.yaw, input.pitch); else ui.target(null); }
-  if (round) ui.timer(Math.max(0, Math.ceil((round.end - serverTick()) / TICK)), round.brk);
-  if (!alive && death) ui.death({ killer: death.killer, cause: death.cause, seconds: Math.max(0, 3.5 - (now - death.at) / 1000) });
-  if ((showScore || (round && round.brk)) && (scoreT -= dt) <= 0) {
+  if (match) ui.timer(match.end ? Math.max(0, Math.ceil((match.end - serverTick()) / TICK)) : 0, inBreak());
+  // In Runden kommt niemand zurück: seconds = null, nach kurzer Zeit wird zugeschaut
+  if (!alive && death && !specName) ui.death({ killer: death.killer, cause: death.cause, seconds: canRespawn() ? Math.max(0, 3.5 - (now - death.at) / 1000) : null });
+  if ((showScore || (match && match.phase === 'end')) && (scoreT -= dt) <= 0) {
     scoreT = 0.5;
-    ui.score(ranking().slice(0, 40).map((r) => ({ name: r.name, k: r.k, d: r.d, bot: r.bot, me: r.id === myId })), true);
+    ui.score(ranking().slice(0, 40).map((r) => ({ name: r.name, k: r.k, d: r.d, bot: r.bot, me: r.id === myId, team: r.team, wins: r.wins, alive: r.alive })), true);
   }
-  if (lastStats) { ui.stats(lastStats, { ping: Math.round(ping), gaps: gaps.length, kbIn, fps, local: mode === 'offline' }); lastStats = null; }
+  if ((itemT -= dt) <= 0) {
+    itemT = 0.1;
+    const i = alive && me && !inBreak() && room && room.rules.weapons === 'map' && !me.loadout.includes(NONE) ? items.near(me.x, me.y, me.z) : null;
+    sayPrompt(i && !me.loadout.includes(i.w) ? (me.loadout[me.slot] === HAMMER ? 'Zum Tauschen erst eine andere Waffe ziehen' : `F  ${WEAPONS[i.w].name} aufheben`) : null);
+  }
+  if (lastStats) { ui.stats(lastStats, { ping: Math.round(ping), gaps: gaps.length, kbIn, fps, local: !!job && !!job.offline }); lastStats = null; }
 }
 
 /* Hinter dem Menü: langsame Runde um ein frisch gebautes Viertel */

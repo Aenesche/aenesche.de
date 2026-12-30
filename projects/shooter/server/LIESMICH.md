@@ -12,6 +12,8 @@ Zum Aktualisieren denselben Befehl nochmal ausführen. Bestenliste, Münzen und 
 
 **Öffentlich machen:** `sudo tailscale funnel --bg 8090`. Ausschalten: `sudo tailscale funnel reset`.
 
+**Räume:** Jeder Modus bekommt bei Bedarf einen eigenen Raum, volle Räume bekommen Nachbarn. Leere Räume schließen nach einer Minute. Eigene Spiele laufen über einen Code mit vier Buchstaben, dort und beim Üben gibt es keine Münzen und keine Einträge in der Bestenliste.
+
 **Nützlich**
 
 - Status: `http://SERVER-IP:8090`, als JSON unter `/status`, Bestenliste unter `/top`
@@ -27,6 +29,6 @@ sudo docker cp bruchbude:/data ./bruchbude-sicherung
 
 Zurückspielen: Server stoppen, `sudo docker cp ./bruchbude-sicherung/. bruchbude:/data`, Server starten.
 
-**Einstellungen** als Umgebungsvariablen (`docker run -e ...`): `MAX_HUMANS` (64), `LIVE_BOTS` (16), `CHAOS_BOTS` (200), `CHAOS_MAX_BOTS` (500), `ORIGINS`, `BANNED_UIDS`, `CONN_PER_MIN` (60).
+**Einstellungen** als Umgebungsvariablen (`docker run -e ...`): `MAX_HUMANS` (64 je Raum), `MAX_ROOMS` (10), `CHAOS_BOTS` (200), `CHAOS_MAX_BOTS` (500), `ORIGINS`, `BANNED_UIDS`, `CONN_PER_MIN` (60).
 
 `DEV_AUTH=1` erlaubt Testlogins für Lasttests und ist im Docker-Image gesperrt.

@@ -2,7 +2,7 @@
 
 export const C = { INPUT: 1, PING: 2, RESPAWN: 3, BOTS: 4, ACK: 5 };
 export const S = { WELCOME: 10, WORLD: 11, SNAP: 12, EVENTS: 13, PONG: 14, KILLCAM: 15, BODIES: 16, BODYFULL: 17 };
-export const EV = { SHOT: 1, CARVE: 2, PROJ: 3, PROJ_END: 4, HIT: 5, KILL: 6, DMG: 7, SPAWN: 8, SPLIT: 9, BAKE: 10, ABIL: 11, BUILD: 12, REVEAL: 13, PMOVE: 14, CRACK: 15, FAIL: 16 };
+export const EV = { SHOT: 1, CARVE: 2, PROJ: 3, PROJ_END: 4, HIT: 5, KILL: 6, DMG: 7, SPAWN: 8, SPLIT: 9, BAKE: 10, ABIL: 11, BUILD: 12, REVEAL: 13, PMOVE: 14, FAIL: 16, ITEM: 17, ITEM_GONE: 18 };
 export const ENT_BYTES = 13;
 export const INPUT_BYTES = 19;
 
@@ -57,11 +57,12 @@ export function quantize(i) {
   return i;
 }
 export function writeInput(w, i) {
-  return w.u8(C.INPUT).u32(i.seq).u8(i.btn).i8(qAxis(i.f)).i8(qAxis(i.s)).ang(i.yaw).i16(qPitch(i.pitch)).u8(i.weapon)
-    .u32(Math.max(0, Math.round(i.view * 16))).u16(0);
+  return w.u8(C.INPUT).u32(i.seq).u8(i.btn & 255).i8(qAxis(i.f)).i8(qAxis(i.s)).ang(i.yaw).i16(qPitch(i.pitch)).u8(i.weapon)
+    .u32(Math.max(0, Math.round(i.view * 16))).u16(i.btn >> 8);
 }
 export function readInput(r) {
   const i = { seq: r.u32(), btn: r.u8(), f: r.i8() / 127, s: r.i8() / 127, yaw: r.ang(), pitch: r.i16() / 20000, weapon: r.u8() & 3, view: r.u32() / 16 };
+  i.btn |= r.u16() << 8;
   return i;
 }
 
@@ -80,8 +81,8 @@ export function writeSelf(w, e) {
   const p = e.p;
   w.f32(p.x).f32(p.y).f32(p.z).f32(p.vx).f32(p.vy).f32(p.vz)
     .u8((p.ground ? 1 : 0) | (p.crouch ? 2 : 0) | (p.crouchHeld ? 4 : 0) | (e.alive ? 8 : 0))
-    .u8(p.slideT).u8(p.slideCd).u8(p.slot);
-  for (let i = 0; i < 4; i++) w.u8(p.loadout[i]).u8(p.ammo[i]);
+    .u8(p.slideT).u8(p.slideCd).u8(p.air).u8(p.buf).u8(p.slot);
+  for (let i = 0; i < 4; i++) w.u8(p.loadout[i]).u8(p.ammo[i]).u16(p.reserve[i]);
   w.u8(p.cool).u8(p.reloadT).u16(p.nadeCd).u8(Math.max(0, Math.ceil(e.hp)))
     .u8(p.char).u16(p.abCd).u8(p.ult).u16(p.haste).u8(Math.ceil(p.shield)).u8(p.hookT);
   if (p.hookT) w.f32(p.hx).f32(p.hy).f32(p.hz);
@@ -91,8 +92,8 @@ export function readSelf(r) {
   const f = r.u8();
   s.ground = !!(f & 1); s.crouch = !!(f & 2); s.crouchHeld = !!(f & 4);
   const alive = !!(f & 8);
-  s.slideT = r.u8(); s.slideCd = r.u8(); s.slot = r.u8(); s.loadout = []; s.ammo = [];
-  for (let i = 0; i < 4; i++) { s.loadout.push(r.u8()); s.ammo.push(r.u8()); }
+  s.slideT = r.u8(); s.slideCd = r.u8(); s.air = r.u8(); s.buf = r.u8(); s.slot = r.u8(); s.loadout = []; s.ammo = []; s.reserve = [];
+  for (let i = 0; i < 4; i++) { s.loadout.push(r.u8()); s.ammo.push(r.u8()); s.reserve.push(r.u16()); }
   s.cur = s.loadout[s.slot];
   s.cool = r.u8(); s.reloadT = r.u8(); s.nadeCd = r.u16();
   const hp = r.u8();

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { box, merge, gunFull, gunInfo, TINT, LAMP } from './viewmodel.js';
 import { gunMaterial, figMaterial, markMaterial, instanced, tickSkins } from './skinlook.js';
 import { lookOf } from './wardrobe.js';
+import { TEAMS } from '../shared/modes.js';
 
 const SAFE = new THREE.Color(0xffffff);
 const LAMP_MAN = new THREE.Color(0x3df0ff);
@@ -62,6 +63,8 @@ const M = () => new THREE.Matrix4();
 const base = M(), torso = M(), upper = M(), tmp = M(), out = M(), rot = M();
 const eul = new THREE.Euler(), sph = new THREE.Sphere(new THREE.Vector3(), 3), fr = new THREE.Frustum(), vp = M(), WHITE = new THREE.Color(1, 1, 1);
 const EYES = new THREE.Color(0xff8a2a);
+// Teamfarbe auf Weste und Kopfbedeckung, das Outfit darunter bleibt erkennbar
+const TEAM = TEAMS.map((t) => new THREE.Color(t.color)), TEAM2 = TEAM.map((c) => c.clone().multiplyScalar(0.72));
 
 export class Actors {
   constructor(view, max = 520) {
@@ -138,6 +141,7 @@ export class Actors {
       const w = e.w || 0, crouch = e.fl & 4, ground = e.fl & 8, slide = e.fl & 32, safe = e.fl & 64, hook = e.fl & 2;
       const ch = HAIR[e.char] ? e.char : 0, l = lookOf(ch, e.outfit || 0, !!e.bot);
       this.marking = !!e.mark; this.fx = e.fl & 1 ? 4 : 0;
+      const tc = TEAM[e.team];
       const run = Math.min(1, (e.speed || 0) / 7);
       let hip = HIP, lean = -0.1 * run, a1, a2, k1, k2, yOff = 0;
       if (slide) { hip = 0.3; lean = 0.42; a1 = 1.62; k1 = -0.12; a2 = 1.2; k2 = -1.5; }
@@ -156,15 +160,15 @@ export class Actors {
       rot.makeRotationX(lean).setPosition(0, hip, 0);
       torso.multiplyMatrices(base, rot);
       this.put(p.body, torso, l.shirt, l.fx);
-      this.put(p.vest, torso, l.vest, l.fx);
+      this.put(p.vest, torso, tc || l.vest, tc ? 0 : l.fx);
       this.put(this.gear[ch], torso, l.own);
-      if (!e.bot) this.put(p.lamp, torso, LAMP_MAN);
+      if (!e.bot) this.put(p.lamp, torso, tc || LAMP_MAN);
       // Kopf und Arme folgen dem Blick, unabhängig von der Neigung des Rumpfs
       rot.makeRotationFromEuler(eul.set(e.pitch * 0.75 - lean, 0, 0)).setPosition(0, 0.56, 0);
       out.multiplyMatrices(torso, rot);
       if (e.bot) this.put(p.robo, out, EYES);
       else { this.put(p.head, out, l.skin); this.put(this.hair[ch], out, WHITE); }
-      if (l.hatIx >= 0) this.put(this.hats[l.hatIx], out, safe && blink ? SAFE : l.hat, l.fx);
+      if (l.hatIx >= 0) this.put(this.hats[l.hatIx], out, safe && blink ? SAFE : tc ? TEAM2[e.team] : l.hat, tc ? 0 : l.fx);
       rot.makeRotationX(e.pitch - lean).setPosition(0, 0.5, 0);
       upper.multiplyMatrices(torso, rot);
       this.put(p.arm, out.multiplyMatrices(upper, this.armR), l.shirt, l.fx);
@@ -184,3 +188,32 @@ export class Actors {
   }
 }
 function send(a, n) { a.clearUpdateRanges(); a.addUpdateRange(0, n); a.needsUpdate = true; }
+
+/* Namen und Pfeile über Teammitgliedern, auch durch Wände zu sehen */
+export class Tags {
+  constructor(view) { this.view = view; this.map = new Map(); }
+  make(name, team) {
+    const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = 256; c.height = 72;
+    g.font = "600 26px Sora, sans-serif"; g.textAlign = 'center'; g.lineWidth = 6; g.lineJoin = 'round';
+    g.strokeStyle = 'rgba(12,12,15,.85)'; g.fillStyle = '#fff'; g.strokeText(name, 128, 28, 240); g.fillText(name, 128, 28, 240);
+    g.beginPath(); g.moveTo(112, 42); g.lineTo(144, 42); g.lineTo(128, 64); g.closePath(); g.stroke(); g.fillStyle = TEAMS[team].css; g.fill();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, depthWrite: false, fog: false, transparent: true, sizeAttenuation: false }));
+    s.renderOrder = 20; s.center.set(0.5, 0); this.view.scene.add(s);
+    return { s, name, team };
+  }
+  drop(id) { const t = this.map.get(id); if (t) { this.view.scene.remove(t.s); t.s.material.map.dispose(); t.s.material.dispose(); this.map.delete(id); } }
+  /* list: [{ id, name, team, x, y, z }] */
+  update(list) {
+    const seen = new Set(), cam = this.view.camera.position;
+    for (const o of list) {
+      seen.add(o.id);
+      let t = this.map.get(o.id);
+      if (t && (t.name !== o.name || t.team !== o.team)) { this.drop(o.id); t = null; }
+      if (!t) this.map.set(o.id, t = this.make(o.name, o.team));
+      const d = Math.hypot(o.x - cam.x, o.y - cam.y, o.z - cam.z), k = 0.4 * Math.max(0.6, Math.min(1, 14 / d));
+      t.s.position.set(o.x, o.y + 2.05, o.z); t.s.scale.set(k, k * 72 / 256, 1); t.s.material.opacity = d < 2 ? 0 : 0.92;
+    }
+    for (const id of [...this.map.keys()]) if (!seen.has(id)) this.drop(id);
+  }
+}

@@ -8,7 +8,7 @@ onmessage = (ev) => {
   const m = ev.data;
   if (m.t === 'start') {
     arena = new Arena({
-      mode: 'offline', seed: (Math.random() * 1e9) | 0, bots: m.bots, maxBots: 150,
+      mode: m.mode, rules: m.rules, offline: true, seed: (Math.random() * 1e9) | 0, bots: m.bots ?? 60, maxBots: 150,
       send: (_id, d) => { if (typeof d === 'string') postMessage(d); else postMessage(d, [d.buffer]); },
     });
     arena.join(1, { uid: 'local', name: m.name, look: m.look });

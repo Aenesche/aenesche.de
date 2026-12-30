@@ -1,6 +1,6 @@
 /* Bots: Laufwege über Distanzfelder, dazu ein bisschen Ziel- und Schießverhalten.
    Die Felder werden häppchenweise gerechnet, damit kein Tick aus dem Takt gerät. */
-import { W, H, D, VOX, GROUND, BTN, WEAPONS } from './const.js';
+import { W, H, D, VOX, GROUND, BTN, WEAPONS, NONE } from './const.js';
 import { eyeOf, heightOf } from './physics.js';
 
 const NX = W / 2, NZ = D / 2, NC = NX * NZ;
@@ -12,13 +12,13 @@ const LAST = ['Berta', 'Piet', 'Ute', 'Kalle', 'Hilde', 'Olli', 'Moni', 'Horst',
 export const botName = (n) => `${FIRST[(n * 7) % FIRST.length]}-${LAST[(n * 11 + ((n / 20) | 0)) % LAST.length]}`;
 
 export class Nav {
-  constructor(world, rnd) {
-    this.world = world; this.rnd = rnd;
+  /* area: [von, bis] in Laufzellen, goal() liefert gewünschte Ziele { cx, vy, cz, kind, ... } oder null */
+  constructor(world, rnd, area, goal) {
+    this.world = world; this.rnd = rnd; this.area = area || [2, NX - 3]; this.goal = goal || (() => null);
     this.fields = [];
     this.queue = new Int32Array(NC * H);
     this.job = null; this.turn = 0;
     for (let i = 0; i < FIELDS; i++) this.fields.push(null);
-    for (let i = 0; i < 3; i++) this.run(1e9);
   }
 
   solid(x, y, z) { return this.world.get(x, y, z) !== 0; }
@@ -40,17 +40,24 @@ export class Nav {
 
   randomSpot(high) {
     for (let k = 0; k < 200; k++) {
-      const cx = 2 + Math.floor(this.rnd() * (NX - 4)), cz = 2 + Math.floor(this.rnd() * (NZ - 4));
+      const [a, b] = this.area, n = b - a + 1, cx = a + Math.floor(this.rnd() * n), cz = a + Math.floor(this.rnd() * n);
       const from = high ? GROUND + Math.floor(this.rnd() * 26) : GROUND - 2;
       for (let vy = from; vy < Math.min(H - 5, from + 12); vy++) if (this.stand(cx, vy, cz)) return { cx, vy, cz };
     }
     return { cx: 48, vy: GROUND, cz: 6 };
   }
 
+  /* Begehbare Zelle an oder unter einer Stelle in Metern, sonst null */
+  near(x, y, z) {
+    const cx = Math.floor(x), cz = Math.floor(z), top = Math.min(H - 5, Math.round(y / VOX) + 1);
+    for (const [dx, dz] of [[0, 0], ...DIRS]) for (let vy = top; vy > Math.max(0, top - 14); vy--) if (this.stand(cx + dx, vy, cz + dz)) return { cx: cx + dx, vy, cz: cz + dz };
+    return null;
+  }
+
   /* Höchstens `budget` Knoten weiterrechnen */
   run(budget) {
     if (!this.job) {
-      const t = this.randomSpot(this.rnd() < 0.55);
+      const t = this.goal() || this.randomSpot(this.rnd() < 0.55);
       const dist = new Int16Array(NC * H).fill(-1);
       const s = t.cx + t.cz * NX + t.vy * NC;
       dist[s] = 0; this.queue[0] = s;
@@ -117,9 +124,9 @@ export class Nav {
   }
 }
 
-export function newBrain(rnd) {
+export function newBrain(rnd, level = 1) {
   return {
-    field: -1, target: null, seen: 0, react: 0, fresh: 0, skill: 0.1 + rnd() * 0.6,
+    field: -1, target: null, seen: 0, react: 0, fresh: 0, skill: [0, 0.1, 0.5][level] + rnd() * [0.25, 0.6, 0.45][level], slot: 0, slotT: 0, item: null, itemT: 0,
     strafe: 1, strafeT: 0, stuck: 0, lx: 0, lz: 0, giveUp: 0, errX: 0, errY: 0, wx: 0, wz: 0,
     inp: { seq: 0, btn: 0, f: 0, s: 0, yaw: 0, pitch: 0, weapon: 0, view: 0 }, wp: { x: 0, z: 0, up: 0 }, think: Math.floor(rnd() * 12),
   };
@@ -149,28 +156,36 @@ export function botInput(arena, e) {
     }
     yaw = Math.atan2(-dx, -dz) + b.errX; pitch = Math.atan2(dy, dist) + b.errY;
     engaged = true;
-    // Platz 0: Dauerfeuer, 1: nah, 2: weit oder Spezial, 3: Sprengstoff
-    let w = dist < 9 ? 1 : dist > 34 && b.skill > 0.45 ? 2 : 0;
-    if (e.rocketT > 0) { e.rocketT--; w = 3; }
-    else if (dist > 9 && dist < 40 && rnd() < arena.botRocketChance) e.rocketT = 70;
-    inp.weapon = w;
+    if (e.rocketT > 0) { if (--e.rocketT === 0) b.slotT = 0; }
+    else if (dist > 9 && dist < 40 && rnd() < arena.botRocketChance) { e.rocketT = 70; b.slotT = 0; }
+    if (--b.slotT <= 0 || !usable(p, b.slot)) { b.slot = choose(e, dist, b.skill); b.slotT = 25; }
+    inp.weapon = b.slot;
+    const wp = WEAPONS[p.loadout[b.slot]], melee = wp.kind === 'melee', boom = wp.id === 'rocket' || wp.id === 'sticky';
     const off = Math.abs(wrap(yaw - e.yaw)) + Math.abs(pitch - e.pitch);
     if (b.react === 0 && off < 0.09 && b.seen > 100) {
       // Dauerfeuer in kurzen Stößen
-      if (w !== 0 || (inp.seq + e.id * 13) % 60 < 14 + b.skill * 18) inp.btn |= BTN.FIRE;
-      if (w === 2) inp.btn |= BTN.ZOOM;
+      if (melee ? dist < 3.4 : wp.interval > 12 ? !(boom && dist < 4.5) : (inp.seq + e.id * 13) % 60 < 14 + b.skill * 18) inp.btn |= BTN.FIRE;
+      if (wp.id === 'sniper') inp.btn |= BTN.ZOOM;
     }
     if (b.strafeT-- <= 0) { b.strafeT = 20 + rnd() * 50; b.strafe = rnd() < 0.5 ? -1 : 1; if (rnd() < 0.18) inp.btn |= BTN.JUMP; }
     inp.s = b.strafe * 0.9;
-    inp.f = dist > 16 ? 0.7 : dist < 5 ? -0.6 : 0;
+    inp.f = dist > 16 ? 0.7 : dist < (boom ? 9 : 5) ? -0.6 : 0;
+    if (melee) { inp.f = dist > 1.6 ? 1 : 0; inp.s *= dist > 6 ? 0.5 : 0.25; }
+    else if (dist > (RANGE[wp.id] || 40)) inp.f = 1;
     if (dist > 8 && dist < 24 && rnd() < arena.botNadeChance) { inp.btn |= BTN.NADE; pitch += 0.25; }
-    if (p.abCd === 0 && p.char !== 1 && p.char !== 3 && rnd() < arena.botAbilityChance) inp.btn |= BTN.ABILITY;
+    if (p.abCd === 0 && p.char !== 1 && p.char !== 3 && b.react === 0 && rnd() < arena.botAbilityChance) inp.btn |= BTN.ABILITY;
     if (p.ult > 4 && b.react === 0 && rnd() < arena.botAbilityChance * 1.5) inp.btn |= BTN.ULT;
   }
 
   // Laufen
-  if (!engaged) {
-    if (b.field < 0) b.field = Math.floor(rnd() * arena.nav.fields.length);
+  const loot = !engaged || b.item ? wantItem(arena, e) : null;
+  if (loot && !engaged) {
+    const dx = loot.x - p.x, dz = loot.z - p.z;
+    yaw = Math.atan2(-dx, -dz); pitch *= 0.9;
+    inp.f = Math.abs(wrap(yaw - e.yaw)) < 1 ? 1 : 0.1;
+    if (dx * dx + dz * dz < 1.2 && b.itemT > 40) inp.btn |= BTN.USE;
+  } else if (!engaged) {
+    if (b.field < 0) b.field = pickField(arena, e);
     if (inp.seq % 4 === 0 || !b.has) b.has = arena.nav.next(b.field, p, b.wp) !== null;
     if (!b.has) { b.field = -1; b.giveUp++; }
     if (b.has) {
@@ -181,6 +196,8 @@ export function botInput(arena, e) {
       inp.f = off < 1.2 ? 1 : 0.2;
       if (b.wp.up >= 2 && b.stuck > 4) inp.btn |= BTN.JUMP;
     } else if (b.giveUp > 30) { inp.f = 1; yaw = e.yaw + (rnd() < 0.05 ? 1.5 : 0); }
+    if (inp.seq % 40 === 0) b.slot = choose(e, 20, b.skill);
+    inp.weapon = b.slot;
     if (p.ammo[p.slot] < WEAPONS[p.cur].mag * 0.3) inp.btn |= BTN.RELOAD;
   }
   // Festgelaufen?
@@ -198,12 +215,61 @@ export function botInput(arena, e) {
   return inp;
 }
 
+const RANGE = { shotgun: 14, smg: 30, saw: 28, sticky: 18 };
+const usable = (p, s) => p.loadout[s] !== NONE && (p.ammo[s] > 0 || p.reserve[s] > 0);
+/* Welcher Platz passt zur Entfernung? Leere Plätze und leere Waffen fallen raus. */
+function choose(e, dist, skill) {
+  const p = e.p;
+  let best = 0, bs = -1;
+  for (let s = 0; s < 4; s++) {
+    if (!usable(p, s)) continue;
+    let v = 1;
+    switch (WEAPONS[p.loadout[s]].id) {
+      case 'rifle': v = 3; break;
+      case 'smg': v = dist < 26 ? 3.1 : 1.4; break;
+      case 'revolver': v = 2.8; break;
+      case 'shotgun': v = dist < 9 ? 4 : dist < 18 ? 1.2 : 0.2; break;
+      case 'sniper': v = dist > 34 && skill > 0.45 ? 4 : 0.9; break;
+      case 'hammer': v = dist < 2.8 ? 3.5 : 0.05; break;
+      default: v = e.rocketT > 0 ? 6 : dist > 8 ? 0.7 : 0.15;
+    }
+    if (v > bs) { bs = v; best = s; }
+  }
+  return best;
+}
+const guns = (p) => { let n = 0; for (let s = 1; s < 4; s++) if (usable(p, s)) n++; return n; };
+
+/* Lohnt sich eine Waffe in der Nähe? Nur, was auf gleicher Höhe liegt, den Rest erledigen die Laufwege. */
+function wantItem(arena, e) {
+  const b = e.brain, p = e.p;
+  if (!arena.items.size) return b.item = null;
+  if (b.item && (arena.items.get(b.item.id) !== b.item || ++b.itemT > 240)) { b.item = null; b.itemT = 0; }
+  if (b.item || b.think !== 12) return b.item;
+  const have = guns(p);
+  if (have >= 3) return null;
+  let d0 = (have ? 7 : 16) ** 2;
+  for (const i of arena.items.values()) {
+    if (Math.abs(i.y - p.y) > 1.3) continue;
+    const d = (i.x - p.x) ** 2 + (i.z - p.z) ** 2;
+    if (d < d0 && arena.world.clearLine(p.x, p.y + 0.8, p.z, i.x, i.y + 0.8, i.z)) { d0 = d; b.item = i; b.itemT = 0; }
+  }
+  return b.item;
+}
+
+/* Laufziel: schlecht bewaffnet zu Waffen, sonst je nach Lage auf Gegner zu oder irgendwohin */
+function pickField(arena, e) {
+  const F = arena.nav.fields, l = [];
+  const kind = arena.items.size && !guns(e.p) ? 'item' : arena.hunting || (arena.rules.flow === 'rounds' && arena.rnd() < 0.4) ? 'hunt' : null;
+  if (kind) F.forEach((f, i) => { if (f && f.t.kind === kind && (kind === 'item' || (e.team >= 0 ? f.t.team !== e.team : f.t.id !== e.id))) l.push(i); });
+  return l.length ? l[Math.floor(arena.rnd() * l.length)] : Math.floor(arena.rnd() * F.length);
+}
+
 function look(arena, e) {
   const b = e.brain, p = e.p, ey = p.y + eyeOf(p);
   // die drei nächsten Gegner prüfen
   let c0 = null, c1 = null, c2 = null, d0 = 2500, d1 = 2500, d2 = 2500;
   for (const o of arena.ents) {
-    if (o === e || !o.alive || o.protect > 0) continue;
+    if (o === e || !o.alive || o.protect > 0 || (e.team >= 0 && o.team === e.team)) continue;
     const dx = o.p.x - p.x, dz = o.p.z - p.z, dy = o.p.y - p.y;
     let d = dx * dx + dz * dz + dy * dy * 2;
     if (d > d2) continue;

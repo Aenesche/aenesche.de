@@ -136,7 +136,42 @@ export class Sound {
   hurt() { if (!this.gap('hurt', 90)) return; const v = this.voice(0.5, 0.25); this.tone(v, 1, 0.15, 'sine', 170, 60); this.hiss(v, 0.4, 0.1, 'lowpass', 900, 200); }
   jump() { this.hiss(this.voice(0.14, 0.15), 0.8, 0.1, 'bandpass', 500, 1100); }
   land() { const v = this.voice(0.3, 0.2); this.tone(v, 0.9, 0.1, 'sine', 110, 45); this.hiss(v, 0.6, 0.09, 'lowpass', 900, 200); }
-  slide() { this.hiss(this.voice(0.28, 0.6), 0.7, 0.5, 'bandpass', 1500, 450, { q: 0.7, att: 0.03 }); }
+  /* Einrutschen: Schlag plus Anreißen, jump = aus dem Sprung, dann mit mehr Wucht */
+  slide(jump) {
+    const v = this.voice(jump ? 0.5 : 0.3, 0.6);
+    this.hiss(v, 0.8, 0.28, 'bandpass', 700, 2300, { q: 0.8, att: 0.02 });
+    if (jump) { this.tone(v, 1, 0.16, 'sine', 130, 42); this.hiss(v, 0.9, 0.1, 'lowpass', 1100, 200); }
+  }
+  /* Schleifen, jedes Bild mit dem Tempo aufrufen. 0 = aus, dann huscht es kurz nach. */
+  slideLoop(speed) {
+    const c = this.ctx; let l = this.sl;
+    if (!speed) {
+      if (!l) return;
+      this.sl = null; const t = c.currentTime;
+      l.g.gain.cancelScheduledValues(t); l.g.gain.setTargetAtTime(0, t, 0.035); l.a.stop(t + 0.3); l.b.stop(t + 0.3);
+      setTimeout(() => l.g.disconnect(), 450);
+      if (l.sp > 6) this.hiss(this.voice(0.2 + l.sp * 0.014, 0.4), 0.8, 0.26, 'bandpass', 1100, 420, { q: 0.7, att: 0.05 });
+      return;
+    }
+    if (!c || c.state !== 'running' || !this.vol) return;
+    if (!l) {
+      const src = (type, q, to) => { const s = c.createBufferSource(), f = c.createBiquadFilter(); s.buffer = this.noise; s.loop = true; f.type = type; f.Q.value = q; s.connect(f); f.connect(to); s.start(0, Math.random()); return [s, f]; };
+      const g = c.createGain(); g.gain.value = 0; g.connect(this.bus);
+      const lo = c.createGain(); lo.gain.value = 1.5; lo.connect(g);
+      const [a, fa] = src('bandpass', 0.9, g), [b, fb] = src('lowpass', 0.7, lo);
+      l = this.sl = { g, a, b, fa, fb, sp: 0 };
+    }
+    const t = c.currentTime, k = Math.min(1, speed / 15); l.sp = speed;
+    l.g.gain.setTargetAtTime(0.06 + 0.2 * k * k, t, 0.03);
+    l.fa.frequency.setTargetAtTime(500 + 1900 * k + Math.random() * 180, t, 0.03); l.fb.frequency.setTargetAtTime(90 + 200 * k, t, 0.05);
+    l.a.playbackRate.setTargetAtTime(0.6 + 0.6 * k, t, 0.05);
+  }
+  slideOther(x, y, z) { if (this.gap('slo', 80)) this.hiss(this.voice(0.4, 0.6, [x, y, z], 8), 0.8, 0.5, 'bandpass', 1500, 500, { q: 0.7, att: 0.03 }); }
+  readyTick() { const v = this.voice(0.32, 0.2); this.tone(v, 0.7, 0.09, 'triangle', 660, 650); this.hiss(v, 0.3, 0.03, 'bandpass', 2400, 1800, { q: 5 }); }
+  /* Baustellenhupe */
+  roundStart() { const v = this.voice(0.42, 0.8); [220, 277, 330].forEach((f) => this.tone(v, 0.32, 0.5, 'sawtooth', f, f * 0.995, { att: 0.02 })); this.tone(v, 0.5, 0.3, 'triangle', 880, 875); }
+  roundWon(won) { const v = this.voice(0.36, 0.8); (won ? [523, 784] : [392, 311]).forEach((f, i) => this.tone(v, 0.6, 0.32, 'triangle', f, f, { at: i * 0.13, att: 0.008 })); }
+  pickup(gun) { const v = this.voice(0.4, 0.4); this.click(v, gun ? 900 : 1600, 0); this.click(v, gun ? 1500 : 2200, 0.09); this.tone(v, 0.35, 0.12, 'triangle', gun ? 520 : 700, gun ? 780 : 1050, { at: 0.05 }); }
   nadeBounce(x, y, z) { const v = this.voice(0.45, 0.15, [x, y, z], 9), f = R(650, 850); this.tone(v, 0.7, 0.08, 'triangle', f, f * 0.8); this.hiss(v, 0.5, 0.03, 'highpass', 2000, 1500); }
   ui() { this.click(this.voice(0.16, 0.08), 1100, 0); }
   roundEnd(won) { const v = this.voice(0.4, 1.4); (won ? [392, 494, 587, 784] : [392, 370, 330, 294]).forEach((f, i) => { this.tone(v, 0.5, 0.4, 'triangle', f, f, { at: i * 0.14, att: 0.01 }); this.tone(v, 0.2, 0.3, 'sine', f * 2, f * 2, { at: i * 0.14 }); }); }

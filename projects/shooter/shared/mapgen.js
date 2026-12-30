@@ -14,7 +14,10 @@ export function rng(seed) {
 
 const LOT = 40, ROAD = 6, FH = 8; // Grundstück, Straße, Etagenhöhe in Blöcken
 
-export function generate(seed) {
+/* Kleine Karte: nur die vier mittleren Grundstücke, der Zaun steht mitten auf der Ringstraße */
+export const SMALL = { a: 47, b: 141, top: G + 12 };
+
+export function generate(seed, small = false) {
   const w = new World();
   const r = rng(seed);
   const ri = (a, b) => a + Math.floor(r() * (b - a + 1));
@@ -227,6 +230,9 @@ export function generate(seed) {
   for (let y = G; y < G + 9; y++) for (let i = 0; i < W; i++) for (const e of [0, 1]) {
     w.set(i, y, e, M.FENCE); w.set(i, y, D - 1 - e, M.FENCE);
     w.set(e, y, i, M.FENCE); w.set(W - 1 - e, y, i, M.FENCE);
+  }
+  if (small) for (let y = G; y < SMALL.top; y++) for (let i = SMALL.a; i <= SMALL.b; i++) for (const e of [SMALL.a, SMALL.b]) {
+    w.set(i, y, e, M.FENCE); w.set(e, y, i, M.FENCE);
   }
   // Was die Generierung schwebend hinterlassen hat, gleich entfernen
   w.collapse(floating(w));

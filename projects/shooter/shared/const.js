@@ -1,7 +1,7 @@
 /* Bruchbude: gemeinsame Werte für Server und Browser.
    Hier liegen alle Stellschrauben (Waffen, Tempo, Materialien). */
 
-export const PROTO_VERSION = 3;
+export const PROTO_VERSION = 4;
 
 // Welt: 1 Block = 0,5 m, insgesamt 96 x 24 x 96 m
 export const VOX = 0.5;
@@ -17,8 +17,11 @@ export const BREAK_TICKS = 9 * TICK;
 
 export const MOVE = {
   speed: 7.4, crouchSpeed: 3.4, accel: 75, friction: 9.5,
-  airAccel: 16, airCap: 7.4, gravity: 22, jump: 7.7,
-  slideSpeed: 11.8, slideTicks: 36, slideCd: 60, slideFriction: 1.1,
+  airAccel: 24, airCap: 7.4, gravity: 22, jump: 7.7, coyote: 6,
+  // Rutschen: ab slideMin m/s, Schub slidePush (frisch), dazu slideFall je m/s Fallhöhe. Der Schub läuft
+  // bis slideCap aus und erholt sich in slideRest Ticks. Reibung wächst mit der Rutschdauer.
+  slideMin: 4.6, slideEnd: 4, slidePush: 4.4, slideFall: 0.2, slideCap: 15, slideRest: 100,
+  slideFriction: 0.3, slideGrow: 0.018, slideTurn: 15, slideHold: 10,
   half: 0.34, height: 1.75, crouchHeight: 1.15, eye: 1.58, crouchEye: 0.98,
   maxV: 28,
 };
@@ -36,6 +39,8 @@ export const WEAPONS = [
   { id: 'hammer',  kind: 'melee', name: 'Presslufthammer', info: 'Gräbt Tunnel und schreddert Gegner',   interval: 5,  mag: 90, reload: 90,  dmg: 13, head: 1.2, pellets: 1, spread: 0,     zoomSpread: 0,     zoom: 1,    range: 3.1, voxDmg: 0,  speed: 1.1 },
   { id: 'sticky',  kind: 'proj',  name: 'Haftladung',      info: 'Klebt, piept, sprengt ganze Stützen weg', interval: 40, mag: 2, reload: 168, dmg: 110, head: 1,  pellets: 0, spread: 0,     zoomSpread: 0,     zoom: 0.9,  range: 0,   voxDmg: 0,  speed: 0.96, proj: 3 },
 ];
+export const NONE = 255;              // leerer Waffenplatz
+export const INF = 65535;             // Reserve ohne Ende, als abCd: Fähigkeiten aus
 export const DEFAULT_LOADOUT = [0, 1, 2, 3];
 export const HAMMER_CARVE8 = 11;      // Loch des Presslufthammers in Achtel-Blöcken
 
@@ -85,7 +90,7 @@ export const HP = 100, REGEN_DELAY = 300, REGEN_PER_TICK = 0.33;
 export const RESPAWN_TICKS = 210, RESPAWN_MIN = 45, PROTECT_TICKS = 80;
 
 // Knöpfe im Eingabepaket
-export const BTN = { JUMP: 1, CROUCH: 2, FIRE: 4, ZOOM: 8, RELOAD: 16, NADE: 32, ABILITY: 64, ULT: 128 };
+export const BTN = { JUMP: 1, CROUCH: 2, FIRE: 4, ZOOM: 8, RELOAD: 16, NADE: 32, ABILITY: 64, ULT: 128, USE: 256 };
 
 // blast: Anteil des Explosionsradius, der dieses Material zerlegt.
 // hard: so viel Schaden hält ein Block gegen Kugeln aus (0 = kugelfest).

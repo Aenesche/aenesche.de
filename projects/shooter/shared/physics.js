@@ -1,16 +1,19 @@
 /* Bewegung und Waffenzustand eines Spielers für genau einen Tick.
    Server und Client rufen dieselbe Funktion auf, dadurch kann der Client
    ohne Wartezeit vorausrechnen. Alle Timer sind ganze Ticks. */
-import { VOX, H, DT, MOVE as M, WEAPONS, BTN, NADE, CHARS, HOOK, COAT, DEFAULT_LOADOUT } from './const.js';
+import { VOX, H, DT, MOVE as M, WEAPONS, BTN, NADE, CHARS, HOOK, COAT, DEFAULT_LOADOUT, NONE, INF } from './const.js';
 
-/* cur = Waffe in der Hand, slot = Platz 0-3 in der Ausrüstung, ammo zählt je Platz */
+/* slideT = Ticks im Rutschen (0 = nicht), slideCd = Ermüdung des Schubs, air = Ticks ohne Boden
+   (255 = selbst abgesprungen), buf = in der Luft getipptes Ducken gilt noch so lange.
+   cur = Waffe in der Hand, slot = Platz 0-3 in der Ausrüstung, ammo = im Magazin,
+   reserve = daneben (INF = endlos), beides je Platz. NONE = leerer Platz. */
 export function newState(look) {
   const loadout = look ? [...look.loadout] : [...DEFAULT_LOADOUT];
   return {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
     ground: false, crouch: false, crouchHeld: false,
-    slideT: 0, slideCd: 0,
-    slot: 0, loadout, cur: loadout[0], ammo: loadout.map((w) => WEAPONS[w].mag), cool: 0, reloadT: 0, nadeCd: 0,
+    slideT: 0, slideCd: 0, air: 0, buf: 0,
+    slot: 0, loadout, cur: loadout[0], ammo: loadout.map((w) => (w === NONE ? 0 : WEAPONS[w].mag)), reserve: loadout.map(() => INF), cool: 0, reloadT: 0, nadeCd: 0,
     char: look ? look.char : 0, abCd: 0, ult: 0, haste: 0, shield: 0,
     hookT: 0, hx: 0, hy: 0, hz: 0,
   };
@@ -51,14 +54,23 @@ function slideAxis(world, p, axis, delta, h) {
 
 /* inp: { btn, f, s (-1..1), yaw, pitch, weapon }
    Rückgabe: Bitmaske, 1 = Schuss gelöst, 2 = Granate geworfen, 4 = gesprungen, 8 = gelandet,
-   16 = Rutschen, 32 = Fähigkeit, 64 = Ultimate */
+   16 = Rutschen beginnt, 128 = und zwar aus dem Sprung, 32 = Fähigkeit, 64 = Ultimate */
+/* Schub beim Einrutschen: Richtung bleibt, der Fall wird zu Tempo. Wer schon schnell ist
+   oder gerade erst gerutscht ist, bekommt weniger, deshalb wird keine Kette endlos schneller. */
+function startSlide(p, speed, fall) {
+  const soft = Math.max(0, Math.min(1, (M.slideCap - speed) / (M.slideCap - 9)));
+  const push = (M.slidePush * (1 - p.slideCd / M.slideRest) + Math.min(3.5, fall * M.slideFall)) * soft;
+  const k = (speed + push) / speed;
+  p.vx *= k; p.vz *= k; p.slideT = 1; p.slideCd = M.slideRest; p.buf = 0; p.crouch = true;
+}
+
 export function stepPlayer(world, p, inp) {
   let out = 0;
   const wantCrouch = (inp.btn & BTN.CROUCH) !== 0;
   const wasGround = p.ground;
   if (p.slideCd > 0) p.slideCd--;
   if (p.haste > 0) p.haste--;
-  if (p.abCd > 0) p.abCd--;
+  if (p.abCd > 0 && p.abCd < INF) p.abCd--;
 
   // Wunschrichtung
   const sin = Math.sin(inp.yaw), cos = Math.cos(inp.yaw);
@@ -77,47 +89,57 @@ export function stepPlayer(world, p, inp) {
         p.abCd = cd; out |= 32;
       }
     } else {
-      if (p.char === 2) { p.vx = -sin * 14; p.vz = -cos * 14; p.vy = 9.8; p.ground = false; p.slideT = 0; }
+      if (p.char === 2) { p.vx = -sin * 14; p.vz = -cos * 14; p.vy = 9.8; p.ground = false; p.air = 255; p.slideT = 0; }
       p.abCd = cd; out |= 32;
     }
   }
   if ((inp.btn & BTN.ULT) && p.ult >= CHARS[p.char].x.cost) { p.ult = 0; out |= 64; }
 
-  // Ducken, Aufstehen nur mit Platz über dem Kopf
-  if (wantCrouch && !p.crouch) p.crouch = true;
-  else if (!wantCrouch && p.crouch && !overlaps(world, p.x, p.y, p.z, M.height)) p.crouch = false;
+  // Ducken, Aufstehen nur mit Platz über dem Kopf. Ein Rutscher dauert mindestens slideHold Ticks.
+  const press = wantCrouch && !p.crouchHeld;
+  p.crouchHeld = wantCrouch;
+  if (press && !p.ground) p.buf = 14; else if (p.buf > 0) p.buf--;
+  if (wantCrouch) p.crouch = true;
+  else if (p.crouch && (p.slideT === 0 || p.slideT > M.slideHold) && !overlaps(world, p.x, p.y, p.z, M.height)) { p.crouch = false; p.slideT = 0; }
 
   let speed = Math.sqrt(p.vx * p.vx + p.vz * p.vz);
-  if (wantCrouch && !p.crouchHeld && p.ground && speed > 5 && p.slideCd === 0 && wl > 0.3) {
-    p.slideT = M.slideTicks; p.slideCd = M.slideTicks + M.slideCd;
-    const s = Math.max(speed, M.slideSpeed);
-    p.vx = (wx / Math.min(1, wl)) * s; p.vz = (wz / Math.min(1, wl)) * s;
-    out |= 16;
+  if (press && p.ground && p.slideT === 0 && speed > M.slideMin) { startSlide(p, speed, 0); out |= 16; }
+
+  if (p.slideT > 0) {
+    if (p.slideT < 255) p.slideT++;
+    speed = Math.sqrt(p.vx * p.vx + p.vz * p.vz);
+    if (speed < M.slideEnd) p.slideT = 0;
   }
-  p.crouchHeld = wantCrouch;
-  if (!p.crouch) p.slideT = 0;
-
-  if (p.ground) {
-    const fr = p.slideT > 0 ? M.slideFriction : M.friction;
-    const k = Math.max(0, 1 - fr * DT);
+  if (p.ground && p.slideT > 0) {
+    // Lenken dreht nur die Richtung, gegenhalten bremst
+    const along = (p.vx * wx + p.vz * wz) / speed;
+    let v = speed * Math.max(0, 1 - (M.slideFriction + M.slideGrow * p.slideT + (along < -0.3 ? 3.5 : 0)) * DT);
+    const nx = p.vx + (wx - p.vx / speed * along) * M.slideTurn * DT, nz = p.vz + (wz - p.vz / speed * along) * M.slideTurn * DT;
+    v /= Math.sqrt(nx * nx + nz * nz);
+    p.vx = nx * v; p.vz = nz * v;
+  } else if (p.ground) {
+    const k = Math.max(0, 1 - M.friction * DT);
     p.vx *= k; p.vz *= k;
-    if (p.slideT > 0) p.slideT--;
-    else {
-      const top = (p.crouch ? M.crouchSpeed : M.speed) * WEAPONS[p.cur].speed * (p.haste > 0 ? COAT.haste : 1) * ((inp.btn & BTN.ZOOM) ? 0.72 : 1);
-      accelerate(p, wx, wz, top, M.accel);
-    }
-  } else accelerate(p, wx, wz, M.airCap, M.airAccel);
+    const top = (p.crouch ? M.crouchSpeed : M.speed) * WEAPONS[p.cur].speed * (p.haste > 0 ? COAT.haste : 1) * ((inp.btn & BTN.ZOOM) ? 0.72 : 1);
+    accelerate(p, wx, wz, top, M.accel);
+  } else {
+    // In der Luft lenken, ohne dabei Tempo zu gewinnen
+    accelerate(p, wx, wz, M.airCap, M.airAccel);
+    const v = Math.sqrt(p.vx * p.vx + p.vz * p.vz), max = Math.max(speed, M.airCap);
+    if (v > max) { p.vx *= max / v; p.vz *= max / v; }
+  }
 
-  // Springen (gedrückt halten springt beim Landen direkt weiter)
-  if ((inp.btn & BTN.JUMP) && p.ground) {
-    p.vy = M.jump; p.ground = false; p.slideT = 0; out |= 4;
+  // Springen (gedrückt halten springt beim Landen weiter, beim Rutschen erst nach einem Moment).
+  // Kurz nach einer Kante geht es noch.
+  if ((inp.btn & BTN.JUMP) && (p.ground ? p.slideT === 0 || p.slideT > 7 : p.air < M.coyote && p.vy <= 0 && p.hookT === 0)) {
+    p.vy = M.jump; p.ground = false; p.air = 255; p.slideT = 0; out |= 4;
   }
   p.vy -= M.gravity * DT;
   if (p.hookT > 0) {
     const dx = p.hx - p.x, dy = p.hy - (p.y + 1), dz = p.hz - p.z, l = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (l < 1.5 || --p.hookT === 0 || wantCrouch || (out & 4)) {
       p.hookT = 0; p.vx *= 0.7; p.vz *= 0.7; p.vy = Math.max(p.vy, 5.5);   // kleiner Schubs über die Kante
-    } else { const v = HOOK.speed / l; p.vx = dx * v; p.vy = dy * v; p.vz = dz * v; p.ground = false; }
+    } else { const v = HOOK.speed / l; p.vx = dx * v; p.vy = dy * v; p.vz = dz * v; p.ground = false; p.air = 255; p.slideT = 0; }
   }
 
   speed = Math.max(Math.abs(p.vx), Math.abs(p.vz), Math.abs(p.vy));
@@ -129,25 +151,35 @@ export function stepPlayer(world, p, inp) {
   slideAxis(world, p, 2, p.vz * DT, h);
   // Vertikal
   const dy = p.vy * DT;
-  if (!overlaps(world, p.x, p.y + dy, p.z, h)) { p.y += dy; p.ground = false; }
+  if (!overlaps(world, p.x, p.y + dy, p.z, h)) { p.y += dy; p.ground = false; if (p.air < 254) p.air++; }
   else if (dy <= 0) {
     const fl = Math.floor((p.y + dy) / VOX + EPS) * VOX + VOX;
     if (fl <= p.y + 0.02) p.y = fl + EPS; 
     if (!wasGround && p.vy < -4) out |= 8;
-    p.vy = 0; p.ground = true;
+    if (!wasGround && p.vy < -2) {
+      speed = Math.sqrt(p.vx * p.vx + p.vz * p.vz);
+      if (p.slideT > 0) {   // über eine Kante gerutscht: der Fall gibt Tempo
+        const k = 1 + Math.min(3, -p.vy * M.slideFall) * Math.max(0, Math.min(1, (M.slideCap - speed) / (M.slideCap - 9))) / Math.max(1, speed);
+        p.vx *= k; p.vz *= k; p.slideT = Math.max(1, p.slideT - 12);
+      } else if ((wantCrouch || p.buf > 0) && speed > M.slideMin) { startSlide(p, speed, -p.vy); out |= 16 | 128; }
+    }
+    p.vy = 0; p.ground = true; p.air = 0;
   } else p.vy = 0;
 
   // Waffe
   if (p.cool > 0) p.cool--;
   if (p.nadeCd > 0) p.nadeCd--;
-  if (inp.weapon !== p.slot && inp.weapon < 4) {
+  if (inp.weapon !== p.slot && inp.weapon < 4 && p.loadout[inp.weapon] !== NONE) {
     p.slot = inp.weapon; p.cur = p.loadout[p.slot]; p.reloadT = 0; p.cool = Math.max(p.cool, 14);
   }
   const wp = WEAPONS[p.cur], sl = p.slot;
-  if (p.reloadT > 0 && --p.reloadT === 0) p.ammo[sl] = wp.mag;
+  if (p.reloadT > 0 && --p.reloadT === 0) {
+    const n = Math.min(wp.mag - p.ammo[sl], p.reserve[sl]);
+    p.ammo[sl] += n; if (p.reserve[sl] !== INF) p.reserve[sl] -= n;
+  }
   if (p.reloadT === 0) {
-    if (p.ammo[sl] === 0 && p.cool === 0) p.reloadT = wp.reload;
-    else if ((inp.btn & BTN.RELOAD) && p.ammo[sl] < wp.mag) p.reloadT = wp.reload;
+    if (p.ammo[sl] === 0) { if (p.cool === 0 && p.reserve[sl] > 0) p.reloadT = wp.reload; }
+    else if ((inp.btn & BTN.RELOAD) && p.ammo[sl] < wp.mag && p.reserve[sl] > 0) p.reloadT = wp.reload;
     else if ((inp.btn & BTN.FIRE) && p.cool === 0) {
       p.ammo[sl]--; p.cool = wp.interval; out |= 1;
     }
