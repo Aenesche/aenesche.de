@@ -230,7 +230,10 @@ export class View {
 
   setWorld(world) {
     this.world = world;
-    this.get = (x, y, z) => world.get(x, y, z);
+    // Blöcke, die nur Kollision sind, weil dort schräg liegende Trümmer gezeichnet werden
+    const hid = this.hidden = new Uint8Array(W * H * D);
+    this.get = (x, y, z) => (x >= 0 && z >= 0 && y >= 0 && x < W && z < D && y < H && hid[x + z * W + y * W * D] ? 0 : world.get(x, y, z));
+    this.onWorld?.();
     this.worldReady = false;
     for (const c of this.chunks) { c.dirty = true; }
     this.pending = this.chunks.length;
@@ -238,7 +241,9 @@ export class View {
 
   dirty(list) {
     for (let k = 0; k < list.length; k += 2) {
-      const i = list[k], x = i % W, z = ((i / W) | 0) % D;
+      const i = list[k];
+      if (this.hidden[i]) continue;      // war und bleibt für das Netz Luft
+      const x = i % W, z = ((i / W) | 0) % D;
       const cx = (x / CH) | 0, cz = (z / CH) | 0, lx = x % CH, lz = z % CH;
       this.touch(cx, cz);
       const ax = lx === 0 ? -1 : lx === CH - 1 ? 1 : 0, az = lz === 0 ? -1 : lz === CH - 1 ? 1 : 0;

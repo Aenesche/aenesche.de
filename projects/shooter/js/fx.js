@@ -7,6 +7,7 @@ import { meshBox } from './mesher.js';
 import { ballGeometry, bladeGeometry, box, merge, paint } from './viewmodel.js';
 
 const WD = W * D, NC = 2200, NP = 420, NT = 160, G = 18;
+const NB = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const R = (a) => (Math.random() - 0.5) * 2 * a;
 const col = new THREE.Color(), c = new THREE.Color(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), m4 = new THREE.Matrix4();
 const m5 = new THREE.Matrix4(), Z = new THREE.Vector3(0, 0, 1);
@@ -83,7 +84,8 @@ export class Fx {
     this.hookGeo = merge([box(0.07, 0.07, 0.16, 0, 0, -0.02, 0xf2b51d), box(0.05, 0.05, 0.16, 0, 0, 0.12, 0xaeb6bd), box(0.05, 0.16, 0.05, 0, -0.07, 0.19, 0xaeb6bd), box(0.05, 0.05, 0.12, 0, -0.14, 0.14, 0xaeb6bd)]);
     this.blobGeo = new THREE.IcosahedronGeometry(1, 1);
     this.fogColor = view.scene.fog.color.clone(); this.fogDensity = view.scene.fog.density;
-    this.falls = [];
+    this.falls = []; this.cracks = [];
+    this.crackMat = new THREE.MeshBasicMaterial({ color: 0x15110d, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.flashT = 0;
     this.clear();
   }
@@ -223,6 +225,91 @@ export class Fx {
     const x = f.x0 + Math.random() * (f.x1 - f.x0), z = f.z0 + Math.random() * (f.z1 - f.z0);
     const dx = x - f.cx, dz = z - f.cz, l = Math.hypot(dx, dz) + 0.5, t = 0.92 + Math.random() * 0.16;
     this.puff(x, y + Math.random() * 0.8, z, dx / l * v, 0.5 + Math.random() * 1.6, dz / l * v, sz * (0.7 + Math.random() * 0.6), 1.6 + Math.random() * 1.6, 0.6 * t, 0.545 * t, 0.47 * t);
+  }
+
+  /* Bauteile geben gleich nach: Risse wachsen über die Oberfläche, Staub und Splitter
+     rieseln. cells = Weltindizes, seconds = Zeit bis zum Bruch. */
+  crack(cells, seconds = 1) {
+    const w = this.view.world, hid = this.view.hidden;
+    if (!w || !cells.length) return;
+    if (this.cracks.length >= 12) this.crackEnd(0);
+    // freie Außenflächen einsammeln (Zelle, Seite 0..5 = +x -x +y -y +z -z)
+    const faces = [], step = Math.max(1, cells.length / 400);
+    for (let k = 0; k < cells.length; k += step) {
+      const i = cells[k | 0], x = i % W, y = (i / WD) | 0, z = ((i / W) | 0) % D;
+      if (!w.data[i] || hid?.[i]) continue;
+      for (let f = 0; f < 6; f++) if (!w.get(x + NB[f][0], y + NB[f][1], z + NB[f][2])) faces.push(x, y, z, f);
+    }
+    const f = { cells, faces, t: 0, life: Math.max(0.15, seconds), acc: 0, mesh: null, n: 0, x: 0, y: 0, z: 0 };
+    if (faces.length) {
+      const pos = [], runs = [];
+      for (let r = Math.min(26, 5 + faces.length / 200); r > 0; r--) { const l = []; this.crackLine(w, faces, l); runs.push(l); }
+      // reihum einsortieren, damit alle Risse gleichzeitig wachsen
+      for (let k = 0, more = true; more; k += 18) { more = false; for (const l of runs) if (k < l.length) { more = true; for (let j = 0; j < 18; j++) pos.push(l[k + j]); } }
+      if (pos.length) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+        g.computeBoundingSphere(); g.setDrawRange(0, 0);
+        f.mesh = new THREE.Mesh(g, this.crackMat); f.mesh.matrixAutoUpdate = false; f.mesh.renderOrder = 1; f.n = pos.length / 3;
+        this.view.scene.add(f.mesh);
+      }
+    }
+    this.cracks.push(f);
+  }
+  /* Ein Riss: Zickzack aus dünnen, spitz zulaufenden Streifen über eine Wandseite */
+  crackLine(w, faces, pos) {
+    // Außenwände bevorzugen: von einigen Kandidaten den mit der freiesten Sicht nehmen
+    let o = 0, far = -1;
+    for (let k = 0; k < 7; k++) {
+      const c1 = ((Math.random() * faces.length / 4) | 0) * 4, m = NB[faces[c1 + 3]];
+      let l = 1;
+      while (l < 12 && !w.get(faces[c1] + m[0] * l, faces[c1 + 1] + m[1] * l, faces[c1 + 2] + m[2] * l)) l++;
+      if (m[1]) l *= 0.4;
+      if (l > far) { far = l; o = c1; }
+    }
+    const f = faces[o + 3], n = NB[f], d = f >> 1, u = d === 0 ? 2 : 0, v = d === 1 ? 2 : 1;
+    const P = [faces[o], faces[o + 1], faces[o + 2]], plane = P[d] + (f & 1 ? -0.012 : 1.012), depth = P[d];
+    const at = [0, 0, 0], free = (a, b) => {
+      at[d] = depth; at[u] = Math.floor(a); at[v] = Math.floor(b);
+      return w.get(at[0], at[1], at[2]) && !w.get(at[0] + n[0], at[1] + n[1], at[2] + n[2]);
+    };
+    const put = (a, b) => { at[d] = plane; at[u] = a; at[v] = b; pos.push(at[0] * VOX, at[1] * VOX, at[2] * VOX); };
+    const walk = (a, b, main, len, wide, forks) => {
+      let dir = main;
+      for (let k = 0; k < len; k++) {
+        main += R(0.14); dir = main + R(0.8);
+        const l = 0.22 + Math.random() * 0.45, a1 = a + Math.cos(dir) * l, b1 = b + Math.sin(dir) * l;
+        if (!free(a1, b1) || !free((a + a1) / 2, (b + b1) / 2)) { main += R(1.2); continue; }
+        const w0 = wide * (1 - k / len), w1 = wide * (1 - (k + 1) / len), sx = -Math.sin(dir), sy = Math.cos(dir);
+        put(a - sx * w0, b - sy * w0); put(a + sx * w0, b + sy * w0); put(a1 + sx * w1, b1 + sy * w1);
+        put(a - sx * w0, b - sy * w0); put(a1 + sx * w1, b1 + sy * w1); put(a1 - sx * w1, b1 - sy * w1);
+        a = a1; b = b1;
+        if (forks && Math.random() < 0.22) walk(a, b, main + (Math.random() < 0.5 ? 1 : -1), 4 + Math.random() * 5, w1 * 0.7, 0);
+      }
+    };
+    const a = P[u] + 0.5, b = P[v] + 0.5, dir = Math.random() * 6.283, l = 10 + Math.random() * 16;
+    walk(a, b, dir, l, 0.075, 1); walk(a, b, dir + 3.14, l, 0.075, 1);
+  }
+  crackEnd(i) { const f = this.cracks[i]; this.cracks.splice(i, 1); if (f.mesh) { this.view.scene.remove(f.mesh); f.mesh.geometry.dispose(); } }
+  stepCracks(dt, w) {
+    for (let i = this.cracks.length - 1; i >= 0; i--) {
+      const f = this.cracks[i], F = f.faces, k = (f.t += dt) / f.life;
+      let gone = 0;
+      for (let j = 0; j < 3; j++) if (!w?.data[f.cells[(Math.random() * f.cells.length) | 0]]) gone++;
+      if (k >= 1 || gone === 3) { this.crackEnd(i); continue; }
+      if (f.mesh) f.mesh.geometry.setDrawRange(0, Math.ceil(f.n / 6 * Math.min(1, 0.15 + k * 1.1)) * 6);
+      if (!F.length) continue;
+      f.acc += dt * (6 + Math.min(40, F.length / 24)) * (0.4 + k * 1.6);
+      while (f.acc > 1) {
+        f.acc--;
+        const o = ((Math.random() * F.length / 4) | 0) * 4, n = NB[F[o + 3]], c0 = F[o] + F[o + 1] * WD + F[o + 2] * W, m = w.data[c0];
+        if (!m) continue;
+        const x = (F[o] + 0.5 + n[0] * 0.6 + (n[0] ? 0 : R(0.5))) * VOX, y = (F[o + 1] + 0.5 + n[1] * 0.6 + (n[1] ? 0 : R(0.5))) * VOX, z = (F[o + 2] + 0.5 + n[2] * 0.6 + (n[2] ? 0 : R(0.5))) * VOX;
+        const q2 = matCol[m];
+        if (Math.random() < 0.55) this.cube(x, y, z, n[0] * 0.7 + R(0.5), R(0.4), n[2] * 0.7 + R(0.5), 0.03 + Math.random() * 0.07, 0.9 + Math.random() * 0.8, q2);
+        else this.puff(x, y, z, n[0] * 0.35 + R(0.15), -0.7 - Math.random() * 0.8, n[2] * 0.35 + R(0.15), 0.35 + Math.random() * 0.5, 0.8 + Math.random() * 0.8, q2.r * 0.4 + 0.36, q2.g * 0.4 + 0.33, q2.b * 0.4 + 0.29);
+      }
+    }
   }
 
   /* Trümmer und Staub am Fuß eines zusammensackenden Gebäudes */
@@ -418,6 +505,7 @@ export class Fx {
     this.stepClouds(0);
     for (const f of this.falls) for (const m of f.meshes) { this.view.scene.remove(m); m.geometry.dispose(); }
     this.falls.length = 0; this.shake = 0;
+    while (this.cracks.length) this.crackEnd(0);
   }
 
   update(dt) {
@@ -426,7 +514,7 @@ export class Fx {
     this.flashT = Math.max(0, this.flashT - dt * 5);
     this.view.flash.intensity = this.flashT * 130;
     const w = this.view.world;
-    this.stepClouds(dt);
+    this.stepClouds(dt); this.stepCracks(dt, w);
     for (let i = this.marks.length - 1; i >= 0; i--) {
       const k = this.marks[i]; k.t += dt;
       if (k.t >= k.life) { this.view.scene.remove(k.m); k.m.material.dispose(); this.marks.splice(i, 1); } else k.fn(k.m, k.t / k.life, k.t);

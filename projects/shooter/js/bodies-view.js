@@ -1,11 +1,12 @@
 /* Zeigt die fallenden Gebäudeteile. Lagen kommen 30-mal pro Sekunde vom Server
    und werden wie die Mitspieler leicht verzögert und weich dargestellt. */
 import * as THREE from 'three';
-import { VOX, MATS } from '../shared/const.js';
-import { makeBody, splitBody, bakeBody, childPose } from '../shared/bodies.js';
+import { W, H, D, VOX, MATS } from '../shared/const.js';
+import { makeBody, splitBody, bakeBody, childPose, rotation } from '../shared/bodies.js';
 import { meshBox } from './mesher.js';
 
 const COL = MATS.map((m) => new THREE.Color(m ? m.color : 0));
+const WD = W * D, SLOTS = 70;
 const R = (a) => (Math.random() - 0.5) * 2 * a;
 const q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion(), v0 = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), back = new THREE.Matrix4();
 
@@ -15,9 +16,19 @@ export class BodyView {
     this.map = new Map();     // id -> Körper mit Netz und Lagepuffer
     this.dying = [];          // schon zerbrochen, aber noch kurz im Bild
     this.lastT = 0;
+    // Liegende Trümmer: view.hidden[Weltblock] = Platznummer des Stücks, das dort gezeichnet wird
+    this.rest = new Array(SLOTS + 1).fill(null); this.count = 0; this.check = 0;
+    view.onWorld = () => this.clear();
   }
 
   mesh(b, from) {
+    this.build(b);
+    b.from = from; b.vy = 0; b.quiet = 0;
+    b.buf = [{ T: from, x: b.x, y: b.y, z: b.z, qx: b.qx, qy: b.qy, qz: b.qz, qw: b.qw }];
+    this.place(b, b.buf[0], b.buf[0], 0);
+    this.map.set(b.id, b);
+  }
+  build(b) {
     const { g, sx, sy, sz, ox, oy, oz } = b, L = sx * sz;
     // Netz in den ursprünglichen Weltkoordinaten, damit Ziegel und Bretter nicht springen
     const m = meshBox((x, y, z) => {
@@ -31,10 +42,6 @@ export class BodyView {
       if (!o.castShadow) o.renderOrder = 2;
       this.view.scene.add(o); b.meshes.push(o);
     }
-    b.from = from; b.vy = 0; b.quiet = 0;
-    b.buf = [{ T: from, x: b.x, y: b.y, z: b.z, qx: b.qx, qy: b.qy, qz: b.qz, qw: b.qw }];
-    this.place(b, b.buf[0], b.buf[0], 0);
-    this.map.set(b.id, b);
   }
   drop(b) { for (const o of b.meshes) { this.view.scene.remove(o); o.geometry.dispose(); } b.meshes = []; }
 
@@ -82,15 +89,126 @@ export class BodyView {
     });
   }
 
-  /* Rechnet das Liegenbleiben nach und verändert die Welt, gibt die neuen Blöcke zurück */
+  /* Rechnet das Liegenbleiben nach und verändert die Welt, gibt die neuen Blöcke zurück.
+     Gezeichnet wird weiter das schräge Netz, die Blöcke sind dort nur Kollision. */
   bake(id, pose, world) {
     const b = this.map.get(id);
     if (!b) return [];
-    this.map.delete(id); this.drop(b);
+    this.map.delete(id);
     const placed = bakeBody(world, b, pose);
-    // ein bisschen Staub kaschiert das Einrasten
-    for (let k = 0; k < Math.min(8, 2 + b.n / 200); k++) this.puff(b, pose[0], pose[1] - b.rad * 0.4, pose[2], b.rad * 0.7, 0.8, 1.6);
+    this.link(b, pose, world, placed);
+    for (let k = 0; k < Math.min(5, 1 + b.n / 300); k++) this.puff(b, pose[0], pose[1] - b.rad * 0.4, pose[2], b.rad * 0.7, 0.8, 1.4);
     return placed;
+  }
+
+  /* Verknüpft Weltblöcke und Körperblöcke: src = Weltblock -> Körperblock, aus dem er
+     entstand; cnt = wie viele Weltblöcke ein Körperblock noch trägt; anc = Körperblöcke
+     ohne eigenen Weltblock, sie hängen am nächsten festen Block. */
+  link(b, pose, world, placed) {
+    const { g, sx, sy, sz } = b, L = sx * sz, m = rotation(pose[3], pose[4], pose[5], pose[6], new Float64Array(9));
+    const px = pose[0] / VOX, py = pose[1] / VOX, pz = pose[2] / VOX;
+    const at = (u, v, w) => { u = Math.floor(u); v = Math.floor(v); w = Math.floor(w); const j = u + w * sx + v * L; return u < 0 || v < 0 || w < 0 || u >= sx || v >= sy || w >= sz || !g[j] ? -1 : j; };
+    let slot = 0;
+    if (placed.length) {
+      if (this.count >= SLOTS) this.evict();
+      slot = this.rest.indexOf(null, 1);
+      this.rest[slot] = b; this.count++; b.slot = slot;
+    }
+    const src = b.src = new Map(), anc = b.anc = new Map(), cnt = b.cnt = new Uint8Array(g.length), hid = this.view.hidden;
+    for (let k = 0; k < placed.length; k += 2) {
+      const i = placed[k], dx = (i % W) + 0.5 - px, dy = ((i / WD) | 0) + 0.5 - py, dz = (((i / W) | 0) % D) + 0.5 - pz;
+      const u = m[0] * dx + m[3] * dy + m[6] * dz + b.cx, v = m[1] * dx + m[4] * dy + m[7] * dz + b.cy, w = m[2] * dx + m[5] * dy + m[8] * dz + b.cz;
+      let j = at(u, v, w);
+      // knapp daneben, wie beim Eintragen in die Welt
+      for (let a = 0; a < 3 && j < 0; a++) j = at(u + m[a * 3] * 0.3, v + m[a * 3 + 1] * 0.3, w + m[a * 3 + 2] * 0.3);
+      if (j < 0) continue;
+      src.set(i, j); cnt[j]++; hid[i] = slot;
+    }
+    const straight = Math.abs(pose[3]) + Math.abs(pose[4]) + Math.abs(pose[5]) + Math.abs(pose[6]);
+    const flush = Math.abs(straight - 1) < 1e-5 || Math.abs(straight - Math.SQRT2) < 1e-5 || Math.abs(straight - 2) < 1e-5;
+    const lost = [];
+    let j = 0;
+    for (let y = 0; y < sy; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++, j++) {
+      if (!g[j] || cnt[j]) continue;
+      const a = x + 0.5 - b.cx, c = y + 0.5 - b.cy, e = z + 0.5 - b.cz;
+      const wx = px + m[0] * a + m[1] * c + m[2] * e, wy = py + m[3] * a + m[4] * c + m[5] * e, wz = pz + m[6] * a + m[7] * c + m[8] * e;
+      const X = Math.floor(wx), Y = Math.floor(wy), Z = Math.floor(wz);
+      let best = 1.1, cell = -1;
+      for (let q = -1; q <= 1; q++) for (let r = -1; r <= 1; r++) for (let p = -1; p <= 1; p++) {
+        const A = X + p, B = Y + q, C = Z + r;
+        if (A < 0 || B < 0 || C < 0 || A >= W || B >= H || C >= D) continue;
+        const i = A + C * W + B * WD, d = (A + 0.5 - wx) ** 2 + (B + 0.5 - wy) ** 2 + (C + 0.5 - wz) ** 2;
+        if (d < best && world.data[i]) { best = d; cell = i; }
+      }
+      // gerade eingerastete Stücke: was in anderem Material steckt, würde nur flimmern
+      if (cell < 0 || (flush && world.get(X, Y, Z))) { lost.push(x, y, z, g[j]); g[j] = 0; continue; }
+      const l = anc.get(cell); if (l) l.push(j); else anc.set(cell, [j]);
+    }
+    if (!src.size) {
+      // liegt nirgends auf: zerfällt
+      const l = b.buf[b.buf.length - 1];
+      this.place(b, l, l, 0);
+      b.dust = lost; this.crumbs(b); this.drop(b);
+      if (slot) { this.rest[slot] = null; this.count--; }
+      return;
+    }
+    this.bounds(b);
+    b.stale = lost.length > 0; b.born = this.lastT;
+    // weich in die Endlage, das Bild hinkt der Welt ja ein paar Ticks nach
+    const l = b.buf[b.buf.length - 1], far = Math.abs(l.x - pose[0]) + Math.abs(l.y - pose[1]) + Math.abs(l.z - pose[2]);
+    const s = l.qx * pose[3] + l.qy * pose[4] + l.qz * pose[5] + l.qw * pose[6] < 0 ? -1 : 1;
+    b.buf.push({ T: Math.max(this.lastT, l.T || 0) + 4 + Math.min(14, far * 30), x: pose[0], y: pose[1], z: pose[2], qx: pose[3] * s, qy: pose[4] * s, qz: pose[5] * s, qw: pose[6] * s });
+  }
+  bounds(b) {
+    const o = b.box = [W, H, D, -1, -1, -1];
+    for (const t of [b.src, b.anc]) for (const i of t.keys()) {
+      const x = i % W, y = (i / WD) | 0, z = ((i / W) | 0) % D;
+      if (x < o[0]) o[0] = x; if (y < o[1]) o[1] = y; if (z < o[2]) o[2] = z;
+      if (x > o[3]) o[3] = x; if (y > o[4]) o[4] = y; if (z > o[5]) o[5] = z;
+    }
+  }
+
+  /* Blöcke [idx, mat, ...] sind aus der Welt verschwunden: Trümmer dort anpassen */
+  damaged(list) {
+    if (!this.count || !list.length) return;
+    let x0 = W, y0 = H, z0 = D, x1 = 0, y1 = 0, z1 = 0;
+    for (let k = 0; k < list.length; k += 2) {
+      const i = list[k], x = i % W, y = (i / WD) | 0, z = ((i / W) | 0) % D;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+    for (const b of this.rest) {
+      if (!b || b.box[0] > x1 || b.box[3] < x0 || b.box[1] > y1 || b.box[4] < y0 || b.box[2] > z1 || b.box[5] < z0) continue;
+      for (let k = 0; k < list.length; k += 2) this.lose(b, list[k]);
+      if (!b.src.size) this.remove(b);
+    }
+  }
+  lose(b, i) {
+    const j = b.src.get(i);
+    if (j !== undefined) {
+      b.src.delete(i); this.view.hidden[i] = 0;
+      if (!--b.cnt[j]) { b.g[j] = 0; b.stale = true; }
+    }
+    const l = b.anc.get(i);
+    if (l) { b.anc.delete(i); for (const v of l) b.g[v] = 0; b.stale = true; }
+  }
+  remove(b) { this.drop(b); if (this.rest[b.slot] === b) { this.rest[b.slot] = null; this.count--; } }
+
+  /* Trümmerstück wieder als gewöhnliche Blöcke zeigen */
+  release(b) {
+    const list = [];
+    for (const [i, j] of b.src) { this.view.hidden[i] = 0; list.push(i, b.g[j]); }
+    this.remove(b);
+    this.view.dirty(list);
+  }
+  evict() {
+    // am wenigsten fällt es weit weg und bei kleinen Stücken auf
+    const cam = this.view.camera.position;
+    let worst = null, w = -1;
+    for (const b of this.rest) if (b) {
+      const s = (Math.hypot(b.x - cam.x, b.z - cam.z) + 6 + (this.lastT - b.born) / 600) / Math.sqrt(20 + b.src.size);
+      if (s > w) { w = s; worst = b; }
+    }
+    if (worst) this.release(worst);
   }
 
   puff(b, x, y, z, spread, v, size) {
@@ -132,6 +250,29 @@ export class BodyView {
       this.move(b, renderTick);
       if (b.thud && renderTick >= b.thud.T) { this.thud(b, b.thud.v); b.thud = null; }
     }
+    if (!this.count) return;
+    const t0 = performance.now();
+    for (const b of this.rest) {
+      if (!b) continue;
+      if (b.stale && performance.now() - t0 < 3) { this.redo(b); if (!b.buf) { this.place(b, b.pose, b.pose, 0); continue; } }
+      if (!b.buf) continue;
+      if (b.from) { const on = renderTick >= b.from; for (const o of b.meshes) o.visible = on; if (!on) continue; b.from = 0; }
+      if (b.thud && renderTick >= b.thud.T) { this.thud(b, b.thud.v); b.thud = null; }
+      this.move(b, renderTick);
+      const l = b.buf[b.buf.length - 1];
+      if (renderTick >= l.T) { this.place(b, l, l, 0); b.pose = l; b.buf = null; }
+    }
+    // Sicherheitsnetz: pro Bild ein Stück gegen die Welt prüfen
+    const b = this.rest[this.check = (this.check % SLOTS) + 1], d = this.view.world?.data;
+    if (b && d) {
+      for (const t of [b.src, b.anc]) for (const i of t.keys()) if (!d[i]) this.lose(b, i);
+      if (!b.src.size) this.remove(b);
+    }
+  }
+  redo(b) {
+    const on = !b.meshes[0] || b.meshes[0].visible;
+    this.drop(b); this.build(b); b.stale = false;
+    for (const o of b.meshes) o.visible = on;
   }
   move(b, T) {
     const f = b.buf;
@@ -145,5 +286,6 @@ export class BodyView {
     for (const b of this.map.values()) this.drop(b);
     for (const b of this.dying) this.drop(b);
     this.map.clear(); this.dying.length = 0;
+    for (const b of this.rest) if (b) this.release(b);
   }
 }

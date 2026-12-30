@@ -1,7 +1,7 @@
 /* Bruchbude: gemeinsame Werte für Server und Browser.
    Hier liegen alle Stellschrauben (Waffen, Tempo, Materialien). */
 
-export const PROTO_VERSION = 2;
+export const PROTO_VERSION = 3;
 
 // Welt: 1 Block = 0,5 m, insgesamt 96 x 24 x 96 m
 export const VOX = 0.5;

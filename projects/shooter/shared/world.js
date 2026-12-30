@@ -104,6 +104,13 @@ export class World {
     return { removed, comps: removed.length ? this.collapse(removed) : [] };
   }
 
+  /* Gebrochene Blöcke aus der Statik entfernen, danach stürzt ab, was lose ist */
+  cut(cells) {
+    const removed = [];
+    for (const i of cells) if (this.data[i]) { removed.push(i, this.data[i]); this.data[i] = 0; }
+    return { removed, comps: removed.length ? this.collapse(removed) : [] };
+  }
+
   /* Sucht von jedem Nachbarn der Lücke einen Weg zum Boden. Was keinen
      findet, hängt in der Luft und stürzt ab. */
   collapse(removed) {

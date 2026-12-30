@@ -71,6 +71,16 @@ function hash(a, b, c) {
   return (h ^ (h >>> 16)) >>> 0;
 }
 
+/* Weiches Rauschen -1..1 über einem Raster von 4 Blöcken (nur Grundrechenarten) */
+function noise2(u, v, k) {
+  const a = Math.floor(u / 4), b = Math.floor(v / 4);
+  let f = u / 4 - a, g = v / 4 - b;
+  f = f * f * (3 - 2 * f); g = g * g * (3 - 2 * g);
+  const n = (i, j) => (hash(a + i, b + j, k) & 1023) / 511.5 - 1;
+  const p = n(0, 0) + (n(1, 0) - n(0, 0)) * f, q = n(0, 1) + (n(1, 1) - n(0, 1)) * f;
+  return p + (q - p) * g;
+}
+
 /* seed: je 6 Bit Aufschlagpunkt im Gitter (x, y, z), 3 Bit Wucht, Rest Zufall.
    Zuerst zerbröselt die Stelle des Aufschlags, dann reißt der Körper an den
    dünnsten Querschnitten (Fensterreihen, Wände, Mast) auseinander. */
@@ -92,14 +102,14 @@ export function splitBody(b, seed) {
     else { lab[i] = 1; n0++; }
   }
   boxes.push([0, 0, 0, sx, sy, sz, n0]);
-  const cuts = b.n > 5000 ? 4 : b.n > 1500 ? 3 : b.n > 350 ? 2 : 1;
+  const cuts = b.n > 5000 ? 5 : b.n > 1500 ? 4 : b.n > 350 ? 3 : 1;
   for (let c = 0; c < cuts && boxes.length < 12; c++) {
     // das größte Stück teilen
     let t = 1;
     for (let k = 2; k < boxes.length; k++) if (boxes[k][6] > boxes[t][6]) t = k;
     const [x0, y0, z0, x1, y1, z1, n] = boxes[t];
     if (n < BODY_MIN * 2) break;
-    let best = 1e18, axis = -1, at = 0;
+    let best = 1e18, axis = -1, at = 0, joint = false;
     const len = [x1 - x0, y1 - y0, z1 - z0], long = Math.max(len[0], len[1], len[2]);
     for (let a = 0; a < 3; a++) {
       const L = len[a];
@@ -124,20 +134,29 @@ export function splitBody(b, seed) {
         const p = a === 0 ? px : a === 1 ? py : pz;
         const near = Math.abs(lo + u - p) / long;
         const score = (bond[u] + 3) * (a === 1 && crush && c === 0 ? 0.3 : 1) * (long / L) * (1 + near * 0.6) * (0.75 + (hash(seed >>> 21, c * 3 + a, u) & 255) / 510);
-        if (score < best) { best = score; axis = a; at = lo + u; }
+        if (score < best) {
+          best = score; axis = a; at = lo + u;
+          // Fuge zwischen Decke und Wand: dort reißt es glatt, sonst quer durchs Material
+          joint = Math.max(mass[u], mass[u + 1]) > bond[u] * 2.5 + 6;
+        }
       }
     }
     if (axis < 0) break;
     const id = boxes.length;
-    // ausgefranste Bruchkante: blockweise um bis zu einen Block versetzt
+    // Bruchfläche: schräg und unregelmäßig quer durchs Material, an Fugen fast glatt
+    const rnd = seed >>> 21, L = len[axis], ua = axis === 0 ? 2 : 0, wa = axis === 1 ? 2 : 1;
+    const uc = ([x0, y0, z0][ua] + [x1, y1, z1][ua]) / 2, wc = ([x0, y0, z0][wa] + [x1, y1, z1][wa]) / 2;
+    const lim = joint ? 0.9 : Math.min(6, L * 0.24), amp = joint ? 0.5 : Math.min(2.6, L * 0.16);
+    const tilt = (k) => (joint ? 0 : ((hash(rnd, c * 5 + k, 91) & 255) / 255 - 0.5) * (axis === 1 ? 0.5 : 1.1));
+    const tu = tilt(1), tw = tilt(2);
     const nb = [sx, sy, sz, 0, 0, 0, 0], na = [sx, sy, sz, 0, 0, 0, 0];
     for (let y = y0; y < y1; y++) for (let z = z0; z < z1; z++) {
       let j = x0 + z * sx + y * layer;
       for (let x = x0; x < x1; x++, j++) {
         if (lab[j] !== t) continue;
         const v = axis === 0 ? x : axis === 1 ? y : z, u = axis === 0 ? z : x, w = axis === 1 ? z : y;
-        const o = (hash(u >> 1, w >> 1, seed >>> 21) % 3) - 1;
-        const q = v > at + o ? nb : na;
+        const o = tu * (u + 0.5 - uc) + tw * (w + 0.5 - wc) + amp * noise2(u, w, rnd + c) + ((hash(u, w, rnd) & 255) / 255 - 0.5) * (joint ? 0.4 : 0.8);
+        const q = v > at + 0.01 + (o > lim ? lim : o < -lim ? -lim : o) ? nb : na;
         if (q === nb) lab[j] = id;
         if (x < q[0]) q[0] = x; if (y < q[1]) q[1] = y; if (z < q[2]) q[2] = z;
         if (x >= q[3]) q[3] = x + 1; if (y >= q[4]) q[4] = y + 1; if (z >= q[5]) q[5] = z + 1;
@@ -434,22 +453,27 @@ export class Bodies {
     this.h.onSplit?.(b.id, seed, base);
   }
 
-  /* Endlage: fast gerade Stücke einrasten, dann absenken, bis sie aufliegen */
+  /* Endlage: bleibt liegen, wie es liegt. Nur fast gerade Stücke rasten ein,
+     und schwebt das Blockbild knapp über dem Boden, sinkt es ein kleines Stück. */
   bake(b) {
     let { x, y, z, qx, qy, qz, qw } = b;
     const s = snapQuat(b.m);
     if (s) {
-      [qx, qy, qz, qw] = s;
-      const m = rotation(qx, qy, qz, qw, new Float64Array(9));
-      const snap = (p, i) => { const c = p / VOX - m[i * 3] * b.cx - m[i * 3 + 1] * b.cy - m[i * 3 + 2] * b.cz; return (Math.round(c) - c) * VOX + p; };
-      x = snap(x, 0); y = snap(y, 1); z = snap(z, 2);
+      const m = rotation(s[0], s[1], s[2], s[3], new Float64Array(9));
+      const off = (p, i) => { const c = p / VOX - m[i * 3] * b.cx - m[i * 3 + 1] * b.cy - m[i * 3 + 2] * b.cz; return (Math.round(c) - c) * VOX; };
+      const dx = off(x, 0), dy = off(y, 1), dz = off(z, 2);
+      if (dx * dx + dy * dy + dz * dz < 0.045) { [qx, qy, qz, qw] = s; x += dx; y += dy; z += dz; }
     }
-    const p = Float32Array.of(x, y, z, qx, qy, qz, qw);
-    const cells = raster(this.world, b, p[0], p[1], p[2], p[3], p[4], p[5], p[6]);
-    if (cells.length) {
-      const d = this.world.dropDistance(cells);
-      if (d > 0 && d <= 4) p[1] = p[1] - d * VOX;
-    }
+    const p = Float32Array.of(x, y, z, qx, qy, qz, qw), y0 = p[1];
+    const gap = () => {
+      const cells = raster(this.world, b, p[0], p[1], p[2], p[3], p[4], p[5], p[6]);
+      return cells.length ? this.world.dropDistance(cells) : 0;
+    };
+    let d = gap();
+    // Liegt es auf einem Teil, das selbst noch nicht zur Ruhe kam? Dann später noch mal.
+    if (d > 1 && this.tick < b.end) { b.still = 8; return; }
+    if (d === 1) for (const down of [0.12, 0.25, 0.4]) { p[1] = y0 - down; if (!(d = gap())) break; }
+    if (d) { p[1] = y0; d = gap(); if (d <= 4) p[1] = y0 - d * VOX; }
     this.list.delete(b.id);
     this.h.onBake?.(b.id, p, b);
   }
@@ -684,13 +708,13 @@ export class Bodies {
   clear() { this.list.clear(); this.nc = 0; }
 }
 
-/* Nächste gerade Ausrichtung, wenn höchstens gut 11 Grad fehlen */
+/* Nächste gerade Ausrichtung, wenn höchstens 2 Grad fehlen */
 function snapQuat(m) {
   const r = new Float64Array(9), used = [false, false, false];
   for (let c = 0; c < 3; c++) {
     let k = 0;
     for (let i = 1; i < 3; i++) if (Math.abs(m[i * 3 + c]) > Math.abs(m[k * 3 + c])) k = i;
-    if (used[k] || Math.abs(m[k * 3 + c]) < 0.994) return null;
+    if (used[k] || Math.abs(m[k * 3 + c]) < 0.99939) return null;
     used[k] = true; r[k * 3 + c] = m[k * 3 + c] > 0 ? 1 : -1;
   }
   const t = r[0] + r[4] + r[8];

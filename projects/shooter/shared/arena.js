@@ -10,6 +10,7 @@ import { newState, stepPlayer, shotDir, spreadOf, eyeOf, heightOf, stepNade, ove
 import { Writer, Reader, C, S, EV, ENT_BYTES, INPUT_BYTES, readInput, writeEnt, writeSelf } from './proto.js';
 import { Nav, newBrain, botInput, botName } from './bots.js';
 import { Bodies, bakeBody } from './bodies.js';
+import { Statics } from './statics.js';
 import { cleanLook, PATTERNS, OUTFITS } from './skins.js';
 
 const HIST = 64;
@@ -47,6 +48,11 @@ export class Arena {
       onBake: (id, pose, body) => this.bake(id, pose, body),
       onImpact: (x, y, z, r8, owner) => this.carve(q8(x), q8(y), q8(z), r8, owner),
     });
+    this.statics = new Statics(this.world, {
+      onCrack: (cells, ticks) => { this.all.u8(EV.CRACK).u8(Math.min(255, ticks)); this.cells(cells); },
+      onBreak: (cells, owner) => this.fail(cells, owner),
+    });
+    this.statics.baseline();
     this.nav = new Nav(this.world, this.rnd);
     this.voxDmg = new Map(); this.projs = new Map(); this.nextProj = 1; this.later.length = 0;
     this.roundEnd = this.tickNo + ROUND_TICKS; this.inBreak = false; this.frames.length = 0;
@@ -311,11 +317,26 @@ export class Arena {
   /* Im selben Ereignis steht, welche abgelösten Stücke zu Körpern werden. Der Rest zerbröselt. */
   carve(x8, y8, z8, r8, owner) {
     const res = this.world.carve(x8, y8, z8, r8), made = [];
+    this.loosen(res, made, owner);
+    this.all.u8(EV.CARVE).u16(x8).u16(y8).u16(z8).u8(r8).u16(made.length / 2);
+    for (const v of made) this.all.u16(v);
+  }
+  loosen(res, made, owner) {
     res.comps.forEach((comp, i) => { const id = this.bodies.add(comp, owner); if (id) made.push(i, id); });
-    this.all.u8(EV.CARVE).u16(x8).u16(y8).u16(z8).u8(r8).u8(made.length / 2);
+    if (res.removed.length) this.statics.touch(res.removed, owner);
+  }
+  cells(list) { this.all.u16(list.length); for (const i of list) this.all.u32(i); }
+  /* Die Statik gibt nach: diese Blöcke brechen */
+  fail(cells, owner) {
+    cells = cells.slice(0, 4000);
+    const res = this.world.cut(cells), made = [];
+    this.loosen(res, made, this.present(owner));
+    this.all.u8(EV.FAIL); this.cells(cells);
+    this.all.u16(made.length / 2);
     for (const v of made) this.all.u16(v);
   }
   stepBodies() {
+    this.statics.step();
     if (!this.bodies.list.size) return;
     this.bodies.step();
     if (this.inBreak) return;
@@ -333,7 +354,7 @@ export class Arena {
   present(o) { return o && this.byId.get(o.id) === o ? o : null; }
   /* Ein Trümmerstück liegt still und wird wieder Teil der Welt */
   bake(id, pose, body) {
-    bakeBody(this.world, body, pose);
+    this.statics.adopt(bakeBody(this.world, body, pose));
     const w = this.all.u8(EV.BAKE).u16(id);
     for (let i = 0; i < 7; i++) w.f32(pose[i]);
     this.unstick();
@@ -356,6 +377,7 @@ export class Arena {
       for (const e of this.ents) if (e.alive && e.p.x + 0.36 > ax && e.p.x - 0.36 < ax + VOX && e.p.z + 0.36 > az && e.p.z - 0.36 < az + VOX && e.p.y < ay + VOX && e.p.y + 1.8 > ay) { hit = true; break; }
       if (!hit) { this.world.set(x, y, z, mat); ok.push(this.world.idx(x, y, z)); }
     }
+    this.statics.adopt(ok.flatMap((i) => [i, mat]));
     this.all.u8(EV.BUILD).u8(mat).u16(ok.length);
     for (const i of ok) this.all.u32(i);
   }

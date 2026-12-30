@@ -236,25 +236,35 @@ export class Locker {
     const roll = () => { let x = Math.random() * total, r = 0; while (r < 4 && (x -= RARITY[r].weight) > 0) r++; const l = pool[r].length ? pool[r] : pool[0]; return l[Math.floor(Math.random() * l.length)]; };
     const N = 42, at = 37, strip = el('div', 'strip', ...Array.from({ length: N }, (_, i) => {
       const id = i === at ? win : roll(), it = itemInfo(id), t = el('div', 'tile', picture(id, undefined, this.look.char), el('span', '', it.name));
-      t.style.setProperty('--r', RARITY[it.rar].color); return t;
+      t.dataset.id = id; t.style.setProperty('--r', RARITY[it.rar].color); return t;
     }));
-    const win_ = el('div', 'reel', strip, el('i', 'needle')), skip = btn('skip', null, 'Überspringen');
-    $('lk-body').replaceChildren(el('div', 'spin', el('h3', '', box.name), win_, skip));
+    const frame = el('div', 'frame'), rar = el('em'), name = el('strong'), now = el('div', 'now', rar, name);
+    const win_ = el('div', 'reel', strip, frame), skip = btn('skip', null, 'Überspringen');
+    $('lk-body').replaceChildren(el('div', 'spin', el('h3', '', box.name), win_, now, skip));
     const tw = strip.children[1].offsetLeft - strip.children[0].offsetLeft, mid = win_.clientWidth / 2;
-    const end = mid - (strip.children[at].offsetLeft + tw * (0.2 + Math.random() * 0.55));
-    const x0 = mid - tw * 1.5;
+    const centre = (i) => mid - (strip.children[i].offsetLeft + strip.children[i].offsetWidth / 2);
+    // hält irgendwo auf der Gewinnkachel und rastet dann genau im Rahmen ein
+    const end = centre(at), stop = end + tw * (Math.random() - 0.5) * 0.7, x0 = centre(1);
+    const show = (i) => { const it = itemInfo(strip.children[i].dataset.id), r = RARITY[it.rar]; win_.parentNode.style.setProperty('--r', r.color); rar.textContent = r.name; name.textContent = it.name; };
     return new Promise((done) => {
-      const a = strip.animate([{ transform: `translateX(${x0}px)` }, { transform: `translateX(${end}px)` }], { duration: 5600, easing: 'cubic-bezier(.12,.72,.12,1)', fill: 'forwards' });
-      let last = -1, raf = 0;
+      const sfx = this.ui.sfx, T = 6200, a = strip.animate([{ transform: `translateX(${x0}px)` }, { transform: `translateX(${stop}px)` }], { duration: T, easing: 'cubic-bezier(.12,.72,.12,1)', fill: 'forwards' });
+      let last = -1, raf = 0, timer = 0;
       const tick = () => {
-        const x = new DOMMatrixReadOnly(getComputedStyle(strip).transform).m41, n = Math.floor((mid - x) / tw);
-        if (n !== last) { last = n; this.ui.sfx?.tick?.(); }
+        const x = new DOMMatrixReadOnly(getComputedStyle(strip).transform).m41;
+        const n = Math.max(0, Math.min(N - 1, Math.floor((mid - x - strip.children[0].offsetLeft + 4) / tw)));
+        if (n !== last) { last = n; show(n); sfx?.tick?.((a.currentTime || 0) / T); }
         raf = requestAnimationFrame(tick);
       };
-      tick();
-      const fin = () => { cancelAnimationFrame(raf); done(); };
-      skip.onclick = () => { a.cancel(); fin(); };
-      a.onfinish = () => { cancelAnimationFrame(raf); setTimeout(fin, 550); };
+      sfx?.start?.(); tick();
+      const fin = () => { cancelAnimationFrame(raf); clearTimeout(timer); done(); };
+      skip.onclick = () => { a.onfinish = null; a.cancel(); fin(); };
+      a.onfinish = () => {
+        cancelAnimationFrame(raf); show(at);
+        strip.animate([{ transform: `translateX(${stop}px)` }, { transform: `translateX(${end}px)` }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
+        strip.children[at].classList.add('won'); win_.parentNode.classList.add('done'); rar.textContent = 'Dein Gewinn: ' + rar.textContent;
+        sfx?.lock?.(itemInfo(win).rar);
+        timer = setTimeout(fin, 1700);
+      };
     });
   }
 

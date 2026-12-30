@@ -2,7 +2,7 @@
 
 export const C = { INPUT: 1, PING: 2, RESPAWN: 3, BOTS: 4 };
 export const S = { WELCOME: 10, WORLD: 11, SNAP: 12, EVENTS: 13, PONG: 14, KILLCAM: 15, BODIES: 16, BODYFULL: 17 };
-export const EV = { SHOT: 1, CARVE: 2, PROJ: 3, PROJ_END: 4, HIT: 5, KILL: 6, DMG: 7, SPAWN: 8, SPLIT: 9, BAKE: 10, ABIL: 11, BUILD: 12, REVEAL: 13, PMOVE: 14 };
+export const EV = { SHOT: 1, CARVE: 2, PROJ: 3, PROJ_END: 4, HIT: 5, KILL: 6, DMG: 7, SPAWN: 8, SPLIT: 9, BAKE: 10, ABIL: 11, BUILD: 12, REVEAL: 13, PMOVE: 14, CRACK: 15, FAIL: 16 };
 export const ENT_BYTES = 13;
 export const INPUT_BYTES = 19;
 

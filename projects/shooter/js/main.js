@@ -3,7 +3,7 @@
    alle anderen werden 100 ms in der Vergangenheit weich dargestellt. */
 import * as THREE from 'three';
 import { SERVER } from '../config.js';
-import { TICK, DT, VOX, MOVE, WEAPONS, PROJ, NADE, BTN, PROTO_VERSION, CHARS, ABIL, SMOKE } from '../shared/const.js';
+import { TICK, DT, VOX, W, D, MOVE, WEAPONS, PROJ, NADE, BTN, PROTO_VERSION, CHARS, ABIL, SMOKE } from '../shared/const.js';
 import { World } from '../shared/world.js';
 import { generate } from '../shared/mapgen.js';
 import { newState, stepPlayer, shotDir, spreadOf, eyeOf, stepNade } from '../shared/physics.js';
@@ -45,7 +45,9 @@ function applySettings(s) {
   if (q !== curQuality) { curQuality = q; view.setQuality(q); }
 }
 applySettings(ui.settings);
-ui.sfx = { tick: () => sound.boxTick(), open: (r) => sound.boxOpen(r), coins: () => sound.coins() };
+// Der Browser erlaubt Ton erst nach einer Berührung, auch schon im Menü
+for (const e of ['pointerup', 'click', 'keydown']) addEventListener(e, () => sound.unlock(), { capture: true });
+ui.sfx = { start: () => sound.boxStart(), tick: (p) => sound.boxTick(p), lock: (r) => sound.boxLock(r), open: (r) => sound.boxOpen(r), coins: () => sound.coins() };
 addEventListener('resize', () => view.resize());
 
 // ---------- Menü, Login, Serverstatus ----------
@@ -286,6 +288,25 @@ function spawned(st) {
   pending = []; death = null; cam = null; ui.death(null); ui.killcam(null); input.weapon = me.slot; eyeH = MOVE.eye;
 }
 
+const readCells = (r) => { const l = []; for (let n = r.u16(); n > 0; n--) l.push(r.u32()); return l; };
+function middle(cells) {
+  let x = 0, y = 0, z = 0;
+  for (const i of cells) { x += i % W; z += ((i / W) | 0) % D; y += (i / (W * D)) | 0; }
+  const k = VOX / Math.max(1, cells.length);
+  return [x * k, y * k, z * k];
+}
+/* Entfernte Blöcke neu zeichnen, abgelöste Stücke fallen lassen */
+function loosen(res, r) {
+  const made = new Map();
+  for (let n = r.u16(); n > 0; n--) { const i = r.u16(); made.set(i, r.u16()); }
+  bodies.damaged(res.removed); view.dirty(res.removed);
+  res.comps.forEach((comp, i) => {
+    bodies.damaged(comp); view.dirty(comp);
+    if (made.has(i)) { bodies.add(made.get(i), comp); return; }
+    fx.fall(comp, world.dropDistance(comp), (lx, ly, lz, size) => { if (size > 12) sound.collapse(lx, ly, lz, size); });
+  });
+}
+
 function events(r) {
   const T = r.u32(); clock(T);
   while (r.left > 0) {
@@ -307,16 +328,21 @@ function events(r) {
       case EV.CARVE: {
         const x8 = r.u16(), y8 = r.u16(), z8 = r.u16(), r8 = r.u8();
         const x = x8 / 8 * VOX, y = y8 / 8 * VOX, z = z8 / 8 * VOX;
-        const res = world.carve(x8, y8, z8, r8), made = new Map();
-        for (let n = r.u8(); n > 0; n--) { const i = r.u16(); made.set(i, r.u16()); }
-        view.dirty(res.removed);
+        const res = world.carve(x8, y8, z8, r8);
         if (r8 > 20) { const R = r8 / 8 * VOX; fx.explosion(x, y, z, R); sound.explosion(x, y, z, R); }
         fx.debris(res.removed, x, y, z);
-        res.comps.forEach((comp, i) => {
-          view.dirty(comp);
-          if (made.has(i)) { bodies.add(made.get(i), comp); return; }
-          fx.fall(comp, world.dropDistance(comp), (lx, ly, lz, size) => { if (size > 12) sound.collapse(lx, ly, lz, size); });
-        });
+        loosen(res, r);
+        break;
+      }
+      case EV.CRACK: {
+        const sec = r.u8() / TICK, cells = readCells(r), [x, y, z] = middle(cells);
+        fx.crack(cells, sec); sound.creak(x, y, z, Math.min(1, cells.length / 80));
+        break;
+      }
+      case EV.FAIL: {
+        const cells = readCells(r), [x, y, z] = middle(cells), res = world.cut(cells);
+        fx.debris(res.removed, x, y - 1, z); sound.snap(x, y, z, cells.length);
+        loosen(res, r);
         break;
       }
       case EV.SPLIT: { const id = r.u16(), seed = r.u32(); bodies.split(id, seed, r.u16()); break; }

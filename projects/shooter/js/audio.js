@@ -159,14 +159,48 @@ export class Sound {
   sawBounce(x, y, z) { if (!this.gap('saw', 30)) return; const v = this.voice(0.55, 0.4, [x, y, z], 13), f = R(1700, 2500); this.tone(v, 0.5, 0.3, 'sawtooth', f, f * 0.8); this.tone(v, 0.4, 0.2, 'sine', f * 1.9, f * 1.7); this.hiss(v, 0.7, 0.05, 'highpass', 4500, 3000); }
   stickyBeep(x, y, z) { this.tone(this.voice(0.4, 0.12, [x, y, z], 9), 0.8, 0.06, 'square', 1760, 1760); }
   coins() { const v = this.voice(0.24, 0.35); [1568, 2093].forEach((f, i) => { this.tone(v, 0.6, 0.2, 'sine', f, f, { at: i * 0.06 }); this.tone(v, 0.2, 0.08, 'square', f * 1.5, f * 1.5, { at: i * 0.06 }); }); }
-  boxTick() { if (!this.gap('tick', 18)) return; const v = this.voice(0.3, 0.07); this.hiss(v, 0.8, 0.02, 'bandpass', 2600, 1800, { q: 5 }); this.tone(v, 0.5, 0.025, 'square', 880, 660); }
+  /* Lootbox: Deckel auf, Klacken je Kachel (zum Ende tiefer und satter), Einrasten */
+  boxStart() {
+    const v = this.voice(0.6, 1);
+    this.hiss(v, 0.8, 0.09, 'bandpass', 900, 400, { q: 2 }); this.tone(v, 0.9, 0.16, 'sine', 150, 55);
+    this.hiss(v, 0.4, 0.7, 'bandpass', 400, 2600, { q: 1.2, at: 0.08, att: 0.35 }); this.tone(v, 0.25, 0.6, 'sawtooth', 90, 330, { at: 0.08, att: 0.2 });
+  }
+  boxTick(p = 0) {
+    if (!this.gap('tick', 32)) return;
+    const v = this.voice(0.4 + p * 0.35, 0.16), f = 1250 - p * 520;
+    this.hiss(v, 0.9, 0.025, 'bandpass', 2900 - p * 900, 1500, { q: 4 }); this.tone(v, 0.6, 0.04 + p * 0.05, 'square', f, f * 0.7); this.tone(v, 0.5 * p, 0.09, 'sine', 210, 90);
+  }
+  boxLock(rar = 0) {
+    const v = this.voice(0.75, 1.7);
+    this.tone(v, 1, 0.24, 'sine', 170, 42); this.hiss(v, 0.8, 0.05, 'bandpass', 2200, 900, { q: 2 }); this.click(v, 1500, 0.09);
+    for (let i = 0; i < 4 + rar * 2; i++) { const f = 330 * 2 ** ((i * 2 + rar) / 12); this.tone(v, 0.16 + rar * 0.05, 0.12, 'triangle', f, f, { at: 0.35 + i * (1.2 / (4 + rar * 2)), att: 0.01 }); }
+  }
   boxOpen(rar = 0) {
-    const v = this.voice(0.5, 2.6), base = [262, 294, 330, 349, 392][rar] || 262;
+    const v = this.voice(0.75, 2.6), base = [262, 294, 330, 349, 392][rar] || 262;
     this.tone(v, 1, 0.22, 'sine', 130, 45); this.hiss(v, 0.5, 0.18, 'lowpass', 4000, 500);
     const seq = [[0, 7], [0, 4, 7], [0, 4, 7, 12], [0, 4, 7, 11, 14], [0, 4, 7, 12, 16, 19, 24]][rar] || [0];
     seq.forEach((n, i) => { const f = base * 2 ** (n / 12), at = 0.08 + i * 0.09; this.tone(v, 0.5, 0.5 + rar * 0.14, 'triangle', f, f, { at, att: 0.006 }); this.tone(v, 0.2, 0.4, 'sine', f * 2, f * 2, { at }); });
     if (rar >= 3) this.hiss(v, 0.3, 1.2, 'highpass', 5000, 9000, { at: 0.35, att: 0.3 });
     if (rar === 4) [0, 7, 12, 16].forEach((n) => this.tone(v, 0.3, 1.1, 'sawtooth', base * 2 ** (n / 12), base * 2 ** (n / 12), { at: 0.8, att: 0.03 }));
+  }
+  /* Ächzen vor dem Bruch: Beton stöhnt tief und ruckt, dazu Holz oder Stahl. strength 0..1 */
+  creak(x, y, z, strength = 0.5) {
+    if (!this.gap('creak', 140)) return;
+    const s = Math.max(0, Math.min(1, strength)), d = 0.5 + s * 0.9, v = this.voice(0.35 + s * 0.6, d + 0.4, [x, y, z], 12 + s * 16);
+    if (!v) return;
+    const f = R(58, 84) - s * 18;
+    this.tone(v, 0.55, d, 'sawtooth', f, f * R(0.6, 0.8), { att: 0.15 }); this.hiss(v, 0.6, d, 'bandpass', R(140, 230), R(90, 130), { q: 5, att: 0.2 });
+    // Haft-Gleit-Rucken: Folge kurzer Knackser, die dichter werden
+    const n = 5 + s * 9, wood = Math.random() < 0.5, b = wood ? R(320, 520) : R(900, 1500);
+    for (let i = 0; i < n; i++) this.hiss(v, R(0.25, 0.6), wood ? 0.03 : 0.05, 'bandpass', b * (1 + i / n * 0.35) * R(0.95, 1.05), b * 0.8, { q: wood ? 9 : 16, at: d * Math.sqrt(i / n) });
+    if (!wood) this.tone(v, 0.07, d * 0.8, 'triangle', b * 0.5, b * R(0.38, 0.46), { at: 0.08, att: 0.2 });
+  }
+  /* Der Moment, in dem es reißt, n = Blöcke */
+  snap(x, y, z, n = 100) {
+    if (!this.gap('snap', 70)) return;
+    const b = Math.min(1, Math.log10(Math.max(10, n)) / 3.6), v = this.voice(0.55 + b * 0.6, 0.5 + b * 0.4, [x, y, z], 15 + b * 20);
+    this.hiss(v, 1, 0.035, 'highpass', 2200, 900); this.tone(v, 0.9, 0.09, 'triangle', R(300, 380) - b * 120, 60); this.hiss(v, 0.8, 0.16 + b * 0.25, 'lowpass', 2600, 160, { at: 0.012 });
+    for (let i = 0; i < 2 + b * 5; i++) this.hiss(v, R(0.3, 0.7), 0.03, 'bandpass', R(700, 2600), 500, { q: 2, at: R(0.03, 0.16 + b * 0.25) });
   }
   /* Schweres Bauteil schlägt auf, n = Blöcke */
   thud(x, y, z, n = 100) {
