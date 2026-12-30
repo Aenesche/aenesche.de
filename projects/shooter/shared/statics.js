@@ -66,7 +66,7 @@ export class Statics {
   }
 
   reset() {
-    this.tasks = []; this.job = null; this.cur = null; this.now = 0; this.gen = 0; this.free = 0;
+    this.tasks = []; this.job = null; this.cur = null; this.now = 0; this.gen = 0;
   }
 
   alloc(n) {
@@ -96,7 +96,7 @@ export class Statics {
     // Einmal warmlaufen, damit der erste Einsturz der Runde nicht ruckelt
     const step = (this.n / 12) | 0, seeds = [];
     for (let s = step; step && s < this.n; s += step) seeds.push(this.list[s]);
-    for (const i of seeds) for (const _ of this.evaluate({ seeds: [i], due: 0, armed: false, gen: 0 })); // eslint-disable-line no-unused-vars
+    for (const i of seeds) for (const _ of this.evaluate({ seeds: [i], due: 0, gen: 0 })); // eslint-disable-line no-unused-vars
   }
 
   /* all = true: das ganze Bauwerk so nehmen, wie es jetzt dasteht */
@@ -116,8 +116,8 @@ export class Statics {
     if (!list.length) return;
     const c = list[0], x = c % W, z = ((c / W) | 0) % D;
     let t = null;
-    for (const q of this.tasks) if (!q.armed && q !== this.cur && q.seeds.length < 20000 && Math.abs(q.x - x) + Math.abs(q.z - z) < 14) { t = q; break; }
-    if (!t) this.tasks.push(t = { seeds: [], x, z, owner, due: this.now + 6, armed: false, gen: this.gen });
+    for (const q of this.tasks) if (q !== this.cur && q.seeds.length < 20000 && Math.abs(q.x - x) + Math.abs(q.z - z) < 14) { t = q; break; }
+    if (!t) this.tasks.push(t = { seeds: [], x, z, owner, due: this.now + 2, gen: this.gen });
     if (owner !== undefined && owner !== null) t.owner = owner;
     t.gen = Math.max(t.gen, this.gen);
     for (let k = 0; k < list.length; k += 2) t.seeds.push(list[k]);
@@ -172,8 +172,7 @@ export class Statics {
         same = this.has(i + WD < N ? i + WD : i) || this.has(i - WD) || this.has(i - 1) || this.has(i + 1) || this.has(i - W) || this.has(Math.min(N - 1, i + W));
       }
       if (!same) continue;
-      if (o.armed && !t.armed) { this.merge(o, t); return; } // es knirscht schon, dort geht es weiter
-      if (o.due <= this.now || o.armed) this.merge(t, o);
+      if (o.due <= this.now) this.merge(t, o);
     }
     yield* this.distances();
     yield* this.pressure();
@@ -181,16 +180,6 @@ export class Statics {
     this.learn(false);
     if (!f) { this.drop(t); return; }
     if (t.gen >= MAX_GEN) { this.learn(true); this.drop(t); return; }
-    if (!t.armed) {
-      t.armed = true;
-      const wait = Math.round(Math.max(25, Math.min(90, 90 - 50 * (f.over - 1))) * (t.gen ? 0.6 : 1));
-      t.due = this.now + Math.max(25, wait);
-      this.hooks.onCrack(f.cells, t.due - this.now);
-      return;
-    }
-    // Brüche nicht alle im selben Augenblick
-    while (this.now < this.free) yield;
-    this.free = this.now + 5;
     this.drop(t);
     const cells = f.cells.filter((i) => d[i] && !solidBase(d[i]));
     if (!cells.length) { this.gen = t.gen + 1; this.touch(t.seeds.flatMap((i) => [i, 0]), t.owner); this.gen = 0; return; }

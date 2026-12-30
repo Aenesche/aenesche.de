@@ -346,11 +346,7 @@ function events(r) {
         loosen(res, r);
         break;
       }
-      case EV.CRACK: {
-        const sec = r.u8() / TICK, cells = readCells(r), [x, y, z] = middle(cells);
-        fx.crack(cells, sec); sound.creak(x, y, z, Math.min(1, cells.length / 80));
-        break;
-      }
+      case EV.CRACK: r.u8(); readCells(r); break;   // schickt nur noch ein alter Server
       case EV.FAIL: {
         const cells = readCells(r), [x, y, z] = middle(cells), res = world.cut(cells);
         fx.debris(res.removed, x, y - 1, z); sound.snap(x, y, z, cells.length);

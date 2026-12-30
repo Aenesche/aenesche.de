@@ -49,7 +49,6 @@ export class Arena {
       onImpact: (x, y, z, r8, owner) => this.carve(q8(x), q8(y), q8(z), r8, owner),
     });
     this.statics = new Statics(this.world, {
-      onCrack: (cells, ticks) => { this.all.u8(EV.CRACK).u8(Math.min(255, ticks)); this.cells(cells); },
       onBreak: (cells, owner) => this.fail(cells, owner),
     });
     this.statics.baseline();

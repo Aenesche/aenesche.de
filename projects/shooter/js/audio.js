@@ -183,18 +183,6 @@ export class Sound {
     if (rar >= 3) this.hiss(v, 0.3, 1.2, 'highpass', 5000, 9000, { at: 0.35, att: 0.3 });
     if (rar === 4) [0, 7, 12, 16].forEach((n) => this.tone(v, 0.3, 1.1, 'sawtooth', base * 2 ** (n / 12), base * 2 ** (n / 12), { at: 0.8, att: 0.03 }));
   }
-  /* Ächzen vor dem Bruch: Beton stöhnt tief und ruckt, dazu Holz oder Stahl. strength 0..1 */
-  creak(x, y, z, strength = 0.5) {
-    if (!this.gap('creak', 140)) return;
-    const s = Math.max(0, Math.min(1, strength)), d = 0.5 + s * 0.9, v = this.voice(0.35 + s * 0.6, d + 0.4, [x, y, z], 12 + s * 16);
-    if (!v) return;
-    const f = R(58, 84) - s * 18;
-    this.tone(v, 0.55, d, 'sawtooth', f, f * R(0.6, 0.8), { att: 0.15 }); this.hiss(v, 0.6, d, 'bandpass', R(140, 230), R(90, 130), { q: 5, att: 0.2 });
-    // Haft-Gleit-Rucken: Folge kurzer Knackser, die dichter werden
-    const n = 5 + s * 9, wood = Math.random() < 0.5, b = wood ? R(320, 520) : R(900, 1500);
-    for (let i = 0; i < n; i++) this.hiss(v, R(0.25, 0.6), wood ? 0.03 : 0.05, 'bandpass', b * (1 + i / n * 0.35) * R(0.95, 1.05), b * 0.8, { q: wood ? 9 : 16, at: d * Math.sqrt(i / n) });
-    if (!wood) this.tone(v, 0.07, d * 0.8, 'triangle', b * 0.5, b * R(0.38, 0.46), { at: 0.08, att: 0.2 });
-  }
   /* Der Moment, in dem es reißt, n = Blöcke */
   snap(x, y, z, n = 100) {
     if (!this.gap('snap', 70)) return;
