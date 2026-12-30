@@ -57,7 +57,7 @@ export class Overlay {
         this.n = 0;
         this.labels = []; this.bits = [];
         // Schrift kommt eventuell erst später an
-const redraw = () => { this.letters(); tex.needsUpdate = true; };
+        const redraw = () => { this.letters(); tex.needsUpdate = true; };
         document.fonts?.load(FONT, '0123KMB').then(redraw).catch(() => {});
         document.fonts?.ready.then(redraw);
     }
@@ -108,6 +108,14 @@ const redraw = () => { this.letters(); tex.needsUpdate = true; };
             this.cells[ch] = [(x + 2) / W, 1 - y / H, (x + 2 + GLYPH_W) / W, 1 - (y + GLYPH_H) / H];
             this.widths[ch] = (c.measureText(ch).width + 2) / GLYPH_H;
         });
+        // Rauchwolke: eckig mit drei Tönen, passt hinter die letzte Buchstabenzeile
+        const x = 900, y = 424, blob = (r, n, dx, dy, tone, a) => {
+            c.fillStyle = tone; c.beginPath();
+            for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2 + a, q = r * (i % 2 ? 0.9 : 1); c.lineTo(x + 40 + dx + Math.sin(t) * q, y + 40 + dy + Math.cos(t) * q); }
+            c.fill();
+        };
+        blob(37, 9, 0, 0, 'rgba(202,206,236,.55)', 0.2); blob(30, 8, -2, -3, 'rgba(232,234,250,.8)', 0.5); blob(19, 7, -5, -8, '#ffffff', 0.1);
+        this.cells.puff = [x / W, 1 - y / H, (x + 80) / W, 1 - (y + 80) / H];
     }
 
     // ---------- Zeichnen, alles in CSS-Pixeln ----------

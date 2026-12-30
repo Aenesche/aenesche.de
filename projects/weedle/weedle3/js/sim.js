@@ -1,8 +1,8 @@
 // Spiellogik ohne DOM: läuft im Browser und im Balance-Bot (Node).
 import {
-    SAVE_VERSION, SHOPS, COUNTER_Y, WALK, GUEST_WALK, ORDER_TIME, ORDER_MAX, STARS, STAR_GEMS, BOOST, VIP, TIP,
+    SAVE_VERSION, SHOPS, COUNTER_Y, WALK, GUEST_WALK, ORDER_TIME, ORDER_MAX, SMOKE, FIRST_PRICE, STARS, STAR_GEMS, BOOST, VIP, TIP,
     OFFLINE, VAULT, RARITIES, ITEMS, ITEM, SLOTS, BOXES, FREE_BOX_SECONDS, FEATURES, MAX_ITEM_LEVEL,
-    economy, stationLayout, slotX, levelCost, starsAt, maxLevel, machinesAt, vaultCost, itemProfit, itemStat, itemPoints,
+    economy, stationLayout, slotX, levelCost, levelProfit, startMoney, starsAt, maxLevel, machinesAt, vaultCost, itemProfit, itemStat, itemPoints,
 } from './data.js';
 
 const CRATE_WAIT = 20;          // danach packt sich neues Personal selbst aus
@@ -64,7 +64,7 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
     // Ertrag je Ware ohne Boost
     sim.profit = (i, level = sim.levels[i]) => {
         const st = sim.eco.stations[i];
-        return st.profit * Math.max(1, level) * 2 ** starsAt(level) * sim.mods.station[i].profit * sim.mods.profit;
+        return st.profit * levelProfit(level) * sim.mods.station[i].profit * sim.mods.profit;
     };
     sim.workTime = (i) => sim.eco.stations[i].time / sim.mods.station[i].speed;
     sim.levelCost = (i) => (sim.levels[i] ? levelCost(sim.eco.stations[i], sim.levels[i]) : sim.eco.stations[i].unlock);
@@ -75,7 +75,8 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         return !to || to > sim.maxLevel() ? null : { from: STARS[STARS.indexOf(to) - 1] || 0, to, gems: STAR_GEMS[STARS.indexOf(to)] };
     };
     sim.openUpgrades = () => sim.eco.upgrades.filter((u) => !sim.bought.includes(u.id));
-    sim.canMove = () => sim.money >= sim.eco.moveCost;
+    sim.maxed = () => sim.levels.filter((l) => l >= sim.maxLevel()).length;
+    sim.canMove = () => sim.maxed() === sim.levels.length;      // alles auf Max, mehr kostet der Umzug nicht
 
     // ---------- Aktionen ----------
     sim.levelUp = (i) => {
@@ -246,7 +247,7 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         if (sim.shop >= SHOPS.length) { sim.shop = 0; sim.loop++; }
         sim.levels = []; sim.bought = []; sim.rate = 0; sim.stats.shopTime = 0;
         setup();
-        sim.money = sim.eco.start * (1 + (sim.vault.pig || 0) * 4);
+        sim.money = startMoney(sim.vault.pig || 0);
         emit('move', { reward, items });
         return true;
     };
@@ -264,7 +265,6 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         sim.eco = economy(sim.shop, sim.loop);
         sim.layout = sim.def.stations.map((_, i) => stationLayout(sim.def, i));
         sim.levels = sim.def.stations.map((_, i) => Math.min(sim.maxLevel(), Math.floor(num(sim.levels[i]))));
-        if (!sim.levels[0]) sim.levels[0] = 1;
         sim.machines = sim.def.stations.map(() => []);
         sim.workers = []; sim.guests = []; sim.crates = []; sim.tips = []; sim.vip = null;
         guestTimer = 0; tipTimer = TIP.every; vipTimer = rnd(...VIP.every);
@@ -288,6 +288,7 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
     }
 
     // ---------- Kunden ----------
+    const spots = () => [0.35, sim.def.w - 0.35, 1.15, sim.def.w - 1.15];       // Raucherplätze vor dem Laden
     function newOrder() {
         const open = sim.levels.map((l, i) => (l ? i : -1)).filter((i) => i >= 0);
         return { station: open[Math.floor(random() * open.length)], left: 1 + Math.floor(random() * ORDER_MAX), promised: 0 };
@@ -295,7 +296,7 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
 
     function tickGuests(dt) {
         guestTimer -= dt;
-        const here = sim.guests.filter((g) => g.state !== 'leave').length;
+        const here = sim.guests.filter((g) => g.state !== 'leave' && g.state !== 'smoke').length;
         if (here < sim.mods.guests && guestTimer <= 0) {
             guestTimer = rnd(0.5, 1.4);
             const left = random() < 0.5;
@@ -306,7 +307,15 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         }
         // Freie Plätze am Tresen der Reihe nach vergeben, der Rest wartet dahinter
         let waiting = 0;
+        const open = sim.levels.some((l) => l > 0);
         for (const g of sim.guests) {
+            if (g.state === 'smoke') {
+                // erst geradeaus hinaus, dann zum Platz
+                if (g.t > 0 && go(g, g.y > -3 ? g.x : spots()[g.spot], g.y > -3 ? -3.05 : -3.3, GUEST_WALK, dt) && g.y < -3.2) {
+                    g.dir = 0; g.smoking = true; g.t -= dt;
+                } else if (g.t <= 0) { g.state = 'leave'; g.smoking = false; g.out = true; }
+                continue;
+            }
             if (g.state === 'leave') {
                 if (g.y > -3.6 && g.x > -0.5 && g.x < sim.def.w + 0.5 && !g.out) { if (go(g, g.x, -3.7, GUEST_WALK, dt)) g.out = true; }
                 else if (go(g, g.side < 0 ? sim.def.w + 5 : -5, -3.9, GUEST_WALK, dt)) g.gone = true;
@@ -323,7 +332,7 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
             if (!inside) go(g, x, -3.8, GUEST_WALK, dt);
             else if (go(g, x, y, GUEST_WALK, dt)) {
                 g.dir = 0;
-                if (g.slot >= 0 && g.state === 'come') { g.state = 'wait'; g.order = newOrder(); }
+                if (g.slot >= 0 && g.state === 'come' && open) { g.state = 'wait'; g.order = newOrder(); }
             }
         }
         if (sim.guests.some((g) => g.gone)) sim.guests = sim.guests.filter((g) => !g.gone);
@@ -400,7 +409,13 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
             sim.stats.served += j.count;
             emit('pay', { x: gx, y: COUNTER_Y, money: boosted, gold: w.carry.gold });
             if (o.left <= 0) {
-                j.guest.state = 'leave'; j.guest.slot = -1;
+                const g = j.guest;
+                g.state = 'leave'; g.slot = -1;
+                const smokers = sim.guests.filter((o) => o.state === 'smoke');
+                if (smokers.length < SMOKE.max && random() < SMOKE.chance) {
+                    g.state = 'smoke'; g.t = rnd(...SMOKE.time);
+                    g.spot = spots().findIndex((_, i) => !smokers.some((o) => o.spot === i));
+                }
                 emit('happy', { id: j.guest.id });
             }
             w.carry = null; w.job = null; w.state = 'idle';
@@ -455,6 +470,8 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
     });
 
     if (save && typeof save === 'object') {
+        // Bis Version 1 galt eine andere Economy: Laden behalten, darin neu anfangen
+        if (save.v < 2) save = { ...save, levels: [], bought: [], rate: 0, money: startMoney(num(save.vault?.pig)) };
         sim.loop = Math.floor(num(save.loop));
         sim.shop = Math.min(SHOPS.length - 1, Math.floor(num(save.shop)));
         sim.money = num(save.money); sim.gems = Math.floor(num(save.gems));
@@ -474,7 +491,9 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         for (const k of Object.keys(sim.stats)) sim.stats[k] = num(save.stats?.[k]);
         sim.rate = num(save.rate); sim.tutorial = num(save.tutorial);
     }
+    else sim.money = startMoney(0);
     setup();
+    if (!sim.levels[0]) sim.money = Math.max(sim.money, FIRST_PRICE);   // die erste Pflanze ist immer drin
     if (save?.seen) {
         const seconds = Math.min(clock() - save.seen, (OFFLINE.hours + (sim.vault.lamp || 0)) * 3600);
         if (seconds > OFFLINE.min && sim.rate > 0) {

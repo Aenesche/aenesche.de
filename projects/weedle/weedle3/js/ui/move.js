@@ -1,6 +1,5 @@
 // Umzug: Fenster mit dem nächsten Laden und die Markise, hinter der die Szene wechselt.
 import { SHOPS, PRODUCTS } from '../data.js';
-import { fmt } from '../format.js';
 import { h, setText, setClass, setVar, animate, SPRING, nope } from './dom.js';
 import { icon, shopArt } from './icons.js';
 
@@ -9,7 +8,7 @@ export function openMove(ctx) {
     const last = sim.shop + 1 >= SHOPS.length;
     const next = SHOPS[last ? 0 : sim.shop + 1];
     const reward = sim.moveReward();
-    const bar = h('i.fill'), have = h('span');
+    const bar = h('i.fill'), have = h('span'), hint = h('p.hint');
     const btn = h('button.btn.price.big.wide', { onclick: () => {
         if (!ctx.sim.canMove()) { ctx.audio.play('error'); nope(btn); return; }
         ctx.startMove();
@@ -23,15 +22,18 @@ export function openMove(ctx) {
             return img;
         })),
         h('div.reward', h('span', 'Belohnung'), h('b', ctx.img('gem'), `+${reward.gems}`), reward.box && h('b', ctx.img('box', reward.box), '+1')),
-        h('div.bar.tall', bar, h('label', ctx.img('coin'), have)),
+        h('div.bar.tall', bar, h('label', have)),
         btn,
-        h('p.hint', 'Geld und Beete starten neu, der Ertrag steigt.'));
+        hint);
     return ctx.popups.open({
         name: 'move', title: last ? `Runde ${sim.loop + 2}` : 'Neuer Laden', body,
         update() {
-            const cost = ctx.sim.eco.moveCost;
-            setVar(bar, '--f', Math.min(1, ctx.sim.money / cost).toFixed(3));
-            setText(have, `${fmt(Math.min(ctx.sim.money, cost))} / ${fmt(cost)}`);
+            const { sim } = ctx, max = sim.maxLevel();
+            // Zählt Stufen statt fertiger Beete, damit sich der Balken stetig bewegt
+            const f = sim.levels.reduce((sum, l) => sum + Math.min(l, max), 0) / (max * sim.levels.length);
+            setVar(bar, '--f', f.toFixed(3));
+            setText(have, `${sim.maxed()} / ${sim.levels.length} Beete auf Max`);
+            setText(hint, sim.canMove() ? 'Geld und Beete starten neu.' : `Bring erst alle Beete auf Stufe ${max}.`);
             setClass(btn, 'can', ctx.sim.canMove());
         },
     });

@@ -1,41 +1,42 @@
 // Alle Spielwerte von Weedle 3.0. Reine Daten und Formeln, kein Zustand.
 
+import { fmt } from './format.js';
+
 export const SAVE_KEY = 'weedle3.save';
 export const SETTINGS_KEY = 'weedle3.settings';
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 // ---------- Sorten ----------
-// time: Pflegezeit in Sekunden
 export const PRODUCTS = {
-    mint:    { name: 'Mint',    color: '#35cf8b', time: 2.2 },
-    lemon:   { name: 'Lemon',   color: '#f5d33b', time: 2.8 },
-    haze:    { name: 'Haze',    color: '#a45cf0', time: 3.4 },
-    kush:    { name: 'Kush',    color: '#ff8a2a', time: 4 },
-    crystal: { name: 'Crystal', color: '#35c6f4', time: 4.6 },
-    og:      { name: 'OG',      color: '#f0405c', time: 5.2 },
+    mint:    { name: 'Mint',    color: '#35cf8b' },
+    lemon:   { name: 'Lemon',   color: '#f5d33b' },
+    haze:    { name: 'Haze',    color: '#a45cf0' },
+    kush:    { name: 'Kush',    color: '#ff8a2a' },
+    crystal: { name: 'Crystal', color: '#35c6f4' },
+    og:      { name: 'OG',      color: '#f0405c' },
 };
 
 // ---------- Läden ----------
 // Maße in Kacheln. y wächst nach unten zum Spieler hin, der Tresen liegt bei y = COUNTER_Y.
 // stations: [Sorte, Wand (L links, R rechts, B unten), Startposition entlang der Wand]
-// range: Umzugskosten geteilt durch den Startertrag. pace: wie lange sich neue Beete erst lohnen müssen.
-// Beide bestimmen die Dauer, eingestellt mit dem Balance-Bot.
+// stars: so viele Sterne kann jedes Beet hier bekommen. growth: Preisanstieg je Stufe.
+// wait: so viel länger spart man nach den ersten Stufen auf etwas. Beide mit dem Balance-Bot eingestellt.
 export const COUNTER_Y = 2;
-const shop = (id, name, theme, w, h, stations, slots, range, pace) => ({ id, name, theme, w, h, slots, range, pace, stations });
+const shop = (id, name, theme, w, h, stations, slots, stars, growth, wait) => ({ id, name, theme, w, h, slots, stars, growth, wait, stations });
 
 export const SHOPS = [
-    shop('stand',     'Straßenstand',     'stand',     4, 7,  [['mint', 'B', 0]], 2, 1.8e4, 12),
-    shop('park',      'Parkbude',         'park',      5, 8,  [['mint', 'L', 3], ['lemon', 'B', 1.2]], 3, 2.1e7, 16),
-    shop('hof',       'Hinterhof',        'hof',       6, 9,  [['mint', 'L', 3], ['lemon', 'R', 3], ['haze', 'B', 1.1]], 4, 1.6e9, 24),
-    shop('kiosk',     'Spätkauf',         'kiosk',     6, 9,  [['lemon', 'L', 3], ['haze', 'R', 3], ['kush', 'B', 1.1]], 4, 1.4e11, 32),
-    shop('markt',     'Wochenmarkt',      'markt',     7, 11, [['mint', 'L', 3], ['haze', 'R', 3], ['kush', 'L', 7], ['crystal', 'R', 7]], 5, 5.7e11, 44),
-    shop('ubahn',     'U-Bahnhof',        'ubahn',     7, 11, [['lemon', 'L', 3], ['kush', 'R', 3], ['haze', 'L', 7], ['og', 'R', 7]], 5, 2.5e13, 56),
-    shop('strand',    'Strandbar',        'strand',    7, 12, [['mint', 'L', 3], ['lemon', 'R', 3], ['haze', 'L', 7], ['crystal', 'R', 7], ['og', 'B', 1.6]], 5, 1.8e15, 68),
-    shop('treibhaus', 'Treibhaus',        'treibhaus', 7, 12, [['haze', 'L', 3], ['mint', 'R', 3], ['kush', 'L', 7], ['crystal', 'R', 7], ['og', 'B', 1.6]], 5, 2.5e15, 80),
-    shop('dach',      'Dachgarten',       'dach',      7, 12, [['lemon', 'L', 3], ['haze', 'R', 3], ['kush', 'L', 7], ['crystal', 'R', 7], ['og', 'B', 1.6]], 6, 8.3e17, 92),
-    shop('casino',    'Casino',           'casino',    8, 12, [['mint', 'L', 3], ['lemon', 'R', 3], ['haze', 'L', 7], ['kush', 'R', 7], ['crystal', 'B', 0], ['og', 'B', 4]], 6, 4.7e20, 104),
-    shop('schiff',    'Kreuzfahrtschiff', 'schiff',    8, 12, [['lemon', 'L', 3], ['mint', 'R', 3], ['kush', 'L', 7], ['haze', 'R', 7], ['og', 'B', 0], ['crystal', 'B', 4]], 6, 2.6e21, 120),
-    shop('mond',      'Mondbasis',        'mond',      8, 12, [['haze', 'L', 3], ['lemon', 'R', 3], ['crystal', 'L', 7], ['mint', 'R', 7], ['kush', 'B', 0], ['og', 'B', 4]], 6, 4.5e21, 136),
+    shop('gasse',      'Dunkle Gasse',      'gasse',      4, 7,  [['mint', 'B', 0]], 2, 2, 1.184, 8),
+    shop('keller',     'Keller',            'keller',     5, 8,  [['mint', 'L', 3], ['lemon', 'B', 1.2]], 3, 2, 1.153, 10),
+    shop('garage',     'Garage',            'garage',     6, 9,  [['mint', 'L', 3], ['lemon', 'R', 3], ['haze', 'B', 1.1]], 4, 2, 1.162, 14),
+    shop('farm',       'Hanffarm',          'farm',       6, 9,  [['lemon', 'L', 3], ['haze', 'R', 3], ['kush', 'B', 1.1]], 4, 3, 1.162, 18),
+    shop('coffeeshop', 'Coffeeshop',        'coffeeshop', 7, 11, [['mint', 'L', 3], ['haze', 'R', 3], ['kush', 'L', 7], ['crystal', 'R', 7]], 5, 3, 1.158, 23),
+    shop('treibhaus',  'Treibhaus',         'treibhaus',  7, 11, [['lemon', 'L', 3], ['kush', 'R', 3], ['haze', 'L', 7], ['og', 'R', 7]], 5, 3, 1.162, 30),
+    shop('ubahn',      'Alte U-Bahn',       'ubahn',      7, 12, [['mint', 'L', 3], ['lemon', 'R', 3], ['haze', 'L', 7], ['crystal', 'R', 7], ['og', 'B', 1.6]], 5, 4, 1.156, 39),
+    shop('festival',   'Festival',          'festival',   7, 12, [['haze', 'L', 3], ['mint', 'R', 3], ['kush', 'L', 7], ['crystal', 'R', 7], ['og', 'B', 1.6]], 5, 4, 1.158, 50),
+    shop('dschungel',  'Dschungelplantage', 'dschungel',  7, 12, [['lemon', 'L', 3], ['haze', 'R', 3], ['kush', 'L', 7], ['crystal', 'R', 7], ['og', 'B', 1.6]], 6, 5, 1.16, 65),
+    shop('labor',      'Geheimlabor',       'labor',      8, 12, [['mint', 'L', 3], ['lemon', 'R', 3], ['haze', 'L', 7], ['kush', 'R', 7], ['crystal', 'B', 0], ['og', 'B', 4]], 6, 5, 1.158, 85),
+    shop('club',       'Nachtclub',         'club',       8, 12, [['lemon', 'L', 3], ['mint', 'R', 3], ['kush', 'L', 7], ['haze', 'R', 7], ['og', 'B', 0], ['crystal', 'B', 4]], 6, 5, 1.16, 110),
+    shop('mond',       'Mondfarm',          'mond',       8, 12, [['haze', 'L', 3], ['lemon', 'R', 3], ['crystal', 'L', 7], ['mint', 'R', 7], ['kush', 'B', 0], ['og', 'B', 4]], 6, 5, 1.162, 140),
 ];
 
 // ---------- Aufbau eines Beets ----------
@@ -55,71 +56,72 @@ export function stationLayout(shopDef, i) {
 export const slotX = (shopDef, i) => shopDef.w / 2 + (i - (shopDef.slots - 1) / 2) * Math.min(1.25, (shopDef.w - 1) / (shopDef.slots - 1 || 1));
 
 // ---------- Economy ----------
-export const STARS = [25, 50, 100, 150, 200];       // Stufen, an denen sich der Ertrag verdoppelt
-export const STAR_GEMS = [1, 1, 2, 2, 3];
-export const GROWTH = 1.16;                         // Preis je Stufe
+// Alle Beete eines Ladens liegen auf derselben Kurve, jedes weitere um OFFSET Stufen versetzt:
+// Beet 1 auf Stufe 60 kostet und bringt etwa so viel wie Beet 2 auf Stufe 35 und Beet 3 auf Stufe 10.
+// Längere Pflege kostet und bringt entsprechend mehr.
+export const STARS = [10, 25, 50, 75, 100];         // Stufen, an denen sich der Ertrag verdoppelt
+export const STAR_GEMS = [1, 1, 1, 2, 2];
+export const OFFSET = 25;
+export const FIRST_PRICE = 5;                       // erste Pflanze, zugleich das Startgeld
+const TIMES = [3, 5, 8, 12, 17, 23];                // Pflegezeit nach Reihenfolge der Beete
+const WAY = 3;                                      // Sekunden Laufweg je Ware, für den Zeitausgleich
+const STEP_PROFIT = 40;                             // Ertrag eines neuen Beets gegenüber dem vorigen
+const LEVEL_PROFIT = 1.03;                          // zusätzlich zum linearen Anstieg
+const BOOSTS = [5, 5, 10];                          // Ertrag-Verbesserungen ab Stern 2, 3 und 4
 
-const COLORS = 7;                                   // so stark steigt der Grundwert von Laden zu Laden
 const nice = (n) => { const e = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 1); return Math.round(n / e) * e; };
 
-// Preise liegen gleichmäßig auf einer Log-Skala zwischen Start und Umzug,
-// dadurch gibt es in jedem Laden ständig ein nächstes erreichbares Ziel.
+export const starsAt = (level) => STARS.filter((s) => level >= s).length;
+export const maxLevel = (index) => STARS[SHOPS[index].stars - 1];
+export const machinesAt = (level) => (level ? Math.min(MACHINES, 1 + starsAt(level)) : 0);
+export const levelProfit = (level) => Math.max(1, level) * LEVEL_PROFIT ** (Math.max(1, level) - 1) * 2 ** starsAt(level);
+export const levelCost = (st, level) => Math.ceil(st.cost(level));
+
 export function economy(index, loop = 0) {
-    const def = SHOPS[index];
-    const unit = COLORS ** index * 1000 ** loop * (index || loop ? 4 : 1);
-    const span = Math.log(def.range);
-    const price = (f) => Math.exp(span * f) * unit;
-    const n = def.stations.length;
+    const def = SHOPS[index], { growth } = def, n = def.stations.length;
+    const hard = 3 ** loop;                         // jede weitere Runde ist teurer
+    // Preis einer Stufe an der Stelle x der gemeinsamen Kurve
+    const price = (x) => 3 * hard * growth ** x * (1 + (def.wait - 1) * (1 - Math.exp(-x / 20)));
 
     const stations = def.stations.map(([product], i) => {
-        const f = n === 1 ? 0 : (i / n) ** 0.75 * 0.88;
-        const unlock = i ? nice(price(f + 0.035)) : 0;
-        // Spätere Beete tragen mehr, brauchen aber länger, bis sie sich lohnen
-        const profit = i ? unlock / (def.pace * (1 + i * 0.5)) : unit;
-        return { product, unlock, profit, cost: i ? unlock * 0.12 : unit * 4, time: PRODUCTS[product].time };
+        const slow = (TIMES[i] + WAY) / (TIMES[0] + WAY);
+        const cost = (level) => price(i * OFFSET + level - 1) * slow;
+        return { product, cost, time: TIMES[i], profit: STEP_PROFIT ** i * slow, unlock: i ? nice(cost(1) * 4) : FIRST_PRICE };
     });
 
     const upgrades = [];
-    const add = (f, u) => upgrades.push({ ...u, id: `${u.type}${u.station ?? ''}_${upgrades.filter((o) => o.type === u.type && o.station === u.station).length}`, f });
-    const team = [0.12, 0.34, 0.56, 0.74, 0.88].slice(0, Math.min(5, 1 + Math.ceil(n * 0.8)));
-    const guests = [0.2, 0.44, 0.65, 0.82].slice(0, def.slots - 2 + (index ? 1 : 0));
-    team.forEach((f) => add(f, { type: 'worker' }));
-    guests.forEach((f) => add(f, { type: 'guest' }));
-    if (index) add(0.28, { type: 'walk', value: 1.25 });
-    if (index > 2) add(0.7, { type: 'walk', value: 1.25 });
+    // x: Stelle auf der Kurve, ab der sich die Verbesserung lohnt. size: Preis in Stufen
+    const add = (x, size, u) => upgrades.push({ ...u, id: `${u.type}${u.station ?? ''}_${upgrades.filter((o) => o.type === u.type && o.station === u.station).length}`, cost: nice(price(x) * size) });
+    const end = (n - 1) * OFFSET + maxLevel(index);
+    const spread = (list, u) => list.forEach((f) => add(f * end, 5, u));
+    spread([0.16, 0.38, 0.58, 0.76, 0.88].slice(0, Math.min(5, 1 + Math.ceil(n * 0.8))), { type: 'worker' });
+    spread([0.24, 0.48, 0.68, 0.82].slice(0, def.slots - 2 + (index ? 1 : 0)), { type: 'guest' });
+    if (index) spread(index > 2 ? [0.32, 0.64] : [0.32], { type: 'walk', value: 1.25 });
     stations.forEach((s, i) => {
-        const from = i ? Math.log(s.unlock / unit) / span : 0.1;
-        const room = 0.95 - from;
-        add(from + room * 0.24, { type: 'profit', station: i, value: 2 });
-        add(from + room * 0.46, { type: 'speed', station: i, value: 1.4 });
-        if (index) add(from + room * 0.66, { type: 'profit', station: i, value: 3 });
-        if (index > 3) add(from + room * 0.9, { type: 'profit', station: i, value: 4 });
+        const at = (level, size, u) => { if (level < maxLevel(index)) add(i * OFFSET + level, size * s.time / TIMES[0], { ...u, station: i }); };
+        at(14, 5, { type: 'speed', value: 1.4 });
+        BOOSTS.forEach((value, k) => at(STARS[k + 1] + 6, 8, { type: 'profit', value }));
+        at(60, 6, { type: 'speed', value: 1.4 });
     });
-    upgrades.sort((a, b) => a.f - b.f);
-    for (const u of upgrades) u.cost = nice(price(u.f));
-
-    return { stations, upgrades, moveCost: nice(def.range * unit), start: index || loop ? unit * 4 : 0 };
+    upgrades.sort((a, b) => a.cost - b.cost);
+    return { stations, upgrades };
 }
-
-export const levelCost = (st, level) => Math.ceil(st.cost * GROWTH ** (level - 1));
-export const starsAt = (level) => STARS.filter((s) => level >= s).length;
-export const maxLevel = (index) => STARS[Math.min(STARS.length - 1, 1 + Math.floor((index + 1) / 2))];
-export const machinesAt = (level) => (level ? Math.min(MACHINES, 1 + starsAt(level)) : 0);
 
 // Namen der Verbesserungen, je Laden der Reihe nach
 export const UPGRADE_NAMES = {
     worker: ['Aushilfe', 'Praktikum', 'Cousin Paco', 'Stammkraft', 'Profigärtner'],
     guest:  ['Flyer', 'Neonschild', 'Mundpropaganda', 'Radiospot'],
     walk:   ['Turnschuhe', 'Rollschuhe'],
-    speed:  ['Gute Schere'],
+    speed:  ['Gute Schere', 'Wachstumslampe'],
     profit: ['Frische Erde', 'Bio-Dünger', 'Hübsche Gläser'],
 };
 
 // ---------- Bewegung und Kundschaft ----------
-export const WALK = 2.5;            // Kacheln pro Sekunde
-export const GUEST_WALK = 2.6;
+export const WALK = 1.6;            // Kacheln pro Sekunde
+export const GUEST_WALK = 1.9;
 export const ORDER_TIME = 0.45;
 export const ORDER_MAX = 3;
+export const SMOKE = { chance: 0.3, max: 3, time: [12, 22] };   // manche bleiben draußen noch kurz stehen
 
 // ---------- Boost, VIP, Trinkgeld, Offline ----------
 export const BOOST = { power: 2, time: 300, ready: 900 };    // 5 min an, 15 min nach Start wieder bereit
@@ -128,9 +130,10 @@ export const TIP = { every: 50, seconds: 5 };
 export const OFFLINE = { min: 60, hours: 2, share: 0.5 };
 
 // ---------- Tresor: dauerhaft, kostet Edelsteine ----------
+export const startMoney = (level) => Math.round(FIRST_PRICE * 3 ** level);
 export const VAULT = [
     { id: 'can',   name: 'Goldene Gießkanne', text: (n) => `Alle Erträge +${n * 20} %`, max: 10, cost: 4 },
-    { id: 'pig',   name: 'Sparschwein',       text: (n) => `Startgeld in neuen Läden: Stufe ${n}`, max: 10, cost: 3 },
+    { id: 'pig',   name: 'Sparschwein',       text: (n) => `Startgeld in neuen Läden: ${fmt(startMoney(n))}`, max: 10, cost: 3 },
     { id: 'speaker', name: 'Musikbox',        text: (n) => `Boost x${(2 + n * 0.2).toFixed(1).replace('.', ',')}`, max: 10, cost: 3 },
     { id: 'jar',   name: 'Trinkgeldglas',     text: (n) => (n ? `Trinkgeld zum Antippen: Stufe ${n}` : 'Kunden lassen Trinkgeld liegen'), max: 10, cost: 2 },
     { id: 'lamp',  name: 'Nachtlampe',        text: (n) => `Läuft bis zu ${2 + n} Std. ohne dich`, max: 6, cost: 5 },

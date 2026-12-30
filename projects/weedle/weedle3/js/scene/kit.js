@@ -146,6 +146,39 @@ export class Builder {
         return this.geo(proto(`q${o.seg ?? 6}`, () => new THREE.CylinderGeometry(1, 1, 1, o.seg ?? 6)), A.x, A.y, A.z, color, { ...o, rx: e.x, ry: e.y, rz: e.z, sx: r, sy: len, sz: r });
     }
 
+    // Fertiges Modell mit eigenen Farben hineinkopieren, viel schneller als jede Form neu zu bauen
+    stamp(g, x, y, z, { ry = 0, s = 1, sy = s } = {}) {
+        _m.compose(_p.set(x, y, z), _q.setFromEuler(_e.set(0, ry, 0)), _s.set(s, sy, s)).premultiply(this.stack.at(-1));
+        _nm.getNormalMatrix(_m);
+        const P = g.attributes.position, N = g.attributes.normal, C = g.attributes.color.array;
+        for (let i = 0; i < P.count; i++) {
+            _a.fromBufferAttribute(P, i).applyMatrix4(_m); _n.fromBufferAttribute(N, i).applyMatrix3(_nm).normalize();
+            this.pos.push(_a.x, _a.y, _a.z); this.nor.push(_n.x, _n.y, _n.z); this.col.push(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
+        }
+        return this;
+    }
+    // Ecke mit eigener Farbe, für Verläufe. c = [r, g, b] linear
+    corner(x, y, z, c, k) { _a.set(x, y, z).applyMatrix4(this.stack.at(-1)); this.pos.push(_a.x, _a.y, _a.z); this.nor.push(0, 1, 0); this.col.push(c[0] * k, c[1] * k, c[2] * k); }
+    // Lichtfleck: in der Mitte hell, am Rand schwarz. Nur für das addierende Material. rx = 0 liegt flach
+    halo(r, x, y, z, color, power = 1, { sx = 1, sz = 1, rx = 0, seg = 20 } = {}) {
+        const c = _c.set(color).toArray(), rings = [[0, 1], [0.22, 0.7], [0.45, 0.32], [0.7, 0.085], [0.87, 0.016], [1, 0]];
+        return this.group(x, y, z, () => {
+            for (let k = 1; k < rings.length; k++) for (let i = 0; i < seg; i++) {
+                const [r0, p0] = rings[k - 1], [r1, p1] = rings[k], a = (i / seg) * Math.PI * 2, e = ((i + 1) / seg) * Math.PI * 2;
+                const pt = (q, t, p) => this.corner(Math.sin(t) * q * r * sx, 0, Math.cos(t) * q * r * sz, c, p * power);
+                pt(r0, a, p0); pt(r1, a, p1); pt(r1, e, p1);
+                if (r0) { pt(r0, a, p0); pt(r1, e, p1); pt(r0, e, p0); }
+            }
+        }, { rx });
+    }
+    // Lichtkegel als Fläche: oben (y1) schmal und hell, unten breit und dunkel, der Kamera zugewandt
+    beam(x, y0, y1, z, w0, w1, color, power = 0.5, dx = 0) {
+        const c = _c.set(color).toArray();
+        const p = [[x - w1 / 2, y1, power], [x + dx - w0 / 2, y0, 0], [x + dx + w0 / 2, y0, 0], [x - w1 / 2, y1, power], [x + dx + w0 / 2, y0, 0], [x + w1 / 2, y1, power]];
+        for (const [px, py, k] of p) this.corner(px, py, z, c, k);
+        return this;
+    }
+
     build() {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
@@ -160,8 +193,12 @@ export const model = (fn) => { const b = new Builder(); fn(b); return b.build();
 // Ein Material für alles Feste. Die Farben stecken in den Eckpunkten.
 export const MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
 
-export function mesh(geometry, { cast = true, receive = true } = {}) {
-    const m = new THREE.Mesh(geometry, MAT);
+// Leuchtet von selbst (Neon, Lampen), und Licht, das sich auf den Boden legt
+export const LIT = new THREE.MeshBasicMaterial({ vertexColors: true });
+export const AIR = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+
+export function mesh(geometry, { cast = true, receive = true, material = MAT } = {}) {
+    const m = new THREE.Mesh(geometry, material);
     m.castShadow = cast; m.receiveShadow = receive;
     return m;
 }

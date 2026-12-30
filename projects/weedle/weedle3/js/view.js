@@ -2,9 +2,9 @@
 import * as THREE from 'three';
 import { COUNTER_Y, machinesAt } from './data.js';
 import { fmt } from './format.js';
-import { Builder, mesh, Pool, model, clamp, lerp, pop } from './scene/kit.js';
+import { Builder, mesh, LIT, AIR, Pool, model, clamp, lerp, pop } from './scene/kit.js';
 import { THEMES } from './scene/themes.js';
-import { VEHICLES } from './scene/props.js';
+import { VEHICLES, headlights } from './scene/props.js';
 import { Crowd, newFigure } from './scene/people.js';
 import { Stations, footprint, BENCH_TOP } from './scene/stations.js';
 import { Overlay } from './scene/overlay.js';
@@ -18,7 +18,7 @@ const PARTY = ['#35b34a', '#ffd23a', '#ff7f9f', '#5fc3ff', '#ffffff'], GOLDS = [
 const CARS = ['#e59bd8', '#ffd23a', '#7fb8ff', '#ff7a5c', '#8fd67a', '#f4f1e6', '#b18cf0'];
 
 export function createView(canvas, firstSim) {
-    let sim = firstSim, def = null, theme = null, world = [], time = 0, zoom = 0;
+    let sim = firstSim, def = null, theme = null, world = [], lamps = [], time = 0, zoom = 0;
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -37,18 +37,21 @@ export function createView(canvas, firstSim) {
 
     // ---------- Laden aufbauen ----------
     function build() {
-        def = sim.def; theme = THEMES[def.theme] ?? THEMES.stand;
+        def = sim.def; theme = THEMES[def.theme] ?? THEMES.gasse;
         for (const m of world) { m.removeFromParent(); m.geometry.dispose(); }
-        const ground = new Builder(), props = new Builder();
-        theme.build(ground, props, def.w, def.h);
+        const ground = new Builder(), props = new Builder(), lit = new Builder(), air = new Builder();
+        theme.build(ground, props, def.w, def.h, lit, air);
         world = [mesh(ground.build(), { cast: false }), mesh(props.build())];
+        if (!lit.empty) world.push(mesh(lit.build(), { cast: false, receive: false, material: LIT }));
+        if (!air.empty) world.push(mesh(air.build(), { cast: false, receive: false, material: AIR }));
+        lamps = (theme.lamps?.(def.w, def.h) ?? []).map(([x, y, z, color, size, speed = 1]) => ({ x, y, z, size, speed, c: new THREE.Color(color).convertLinearToSRGB() }));
         scene.add(...world);
         scene.background.set(theme.bg);
         const L = theme.light;
         sky.color.set(L.sky); sky.groundColor.set(L.ground); sky.intensity = L.fill;
-        sun.color.set(L.sun); sun.intensity = L.power;
+        sun.color.set(L.sun); sun.intensity = L.power; front.color.set(L.front ?? '#ffffff'); front.intensity = L.face ?? 0.32;
         stations.selected = null; stations.build(def, theme.bench);
-        overlay.clear(); crateAge.clear(); tipAge.clear();
+        overlay.clear(); for (const p of fumes) p.t = p.life; crateAge.clear(); tipAge.clear();
         crowd.dress(sim.worn);
         setupVehicle();
         zoom = 0.22;
@@ -77,7 +80,7 @@ export function createView(canvas, firstSim) {
     function fit() {
         if (!def) return;
         const fw = Math.max(80, size.w - insets.left - insets.right), fh = Math.max(80, size.h - insets.top - insets.bottom);
-        const side = Math.max(0.42, (MIN_COLUMNS - def.w) / 2), z1 = def.h + 0.35, z0 = Math.min(theme.top ?? -4.4, z1 - MIN_ROWS);
+        const side = Math.max(0.42, (MIN_COLUMNS - def.w) / 2), z1 = def.h + 0.35, z0 = Math.min(theme.top ?? -4.9, z1 - MIN_ROWS);
         const x0 = -side, x1 = def.w + side;
         camera.aspect = size.w / size.h;
         target.set(def.w / 2, 0, (z0 + z1) / 2);
@@ -144,16 +147,19 @@ export function createView(canvas, firstSim) {
     const car = { mesh: null, x: 0, dir: 1, wait: 2, on: false, mask: null, puff: 0 };
     const smoke = Array.from({ length: 14 }, () => ({ x: 0, y: 0, z: 0, t: 9 }));
     function setupVehicle() {
-        if (car.mesh) { car.mesh.removeFromParent(); car.mesh.geometry.dispose(); }
-        car.mesh = mesh(model(VEHICLES[theme.vehicle]), { receive: false }); car.mesh.visible = false; scene.add(car.mesh);
+        if (car.mesh) { car.mesh.removeFromParent(); car.mesh.traverse((o) => o.geometry.dispose()); }
+        car.mesh = null; for (const p of smoke) p.t = 9;
+        if (!theme.vehicle) return;
+        car.mesh = mesh(model(VEHICLES[theme.vehicle]), { receive: false });
+        if (theme.night) car.mesh.add(mesh(model(headlights[theme.vehicle] ?? headlights.car), { cast: false, receive: false, material: AIR })); car.mesh.visible = false; scene.add(car.mesh);
         // Weiße Flächen sind Lack und werden je Fahrt umgefärbt
         const c = car.mesh.geometry.attributes.color; car.mask = [];
-        if (theme.vehicle === 'car' || theme.vehicle === 'tractor') for (let i = 0; i < c.count; i++) if (c.getX(i) === 1 && c.getY(i) === 1 && c.getZ(i) === 1) car.mask.push(i);
+        if (theme.vehicle === 'car' || theme.vehicle === 'tractor' || theme.vehicle === 'van') for (let i = 0; i < c.count; i++) if (c.getX(i) === 1 && c.getY(i) === 1 && c.getZ(i) === 1) car.mask.push(i);
         car.on = false; car.wait = 1.5;
-        for (const p of smoke) p.t = 9;
     }
     const paint = new THREE.Color();
     function traffic(dt) {
+        if (!car.mesh) return;
         const speed = theme.speed ?? 5, road = theme.road ?? -6.6, reach = Math.min(20, size.w / unit / 2 + 5), mid = def.w / 2;
         if (!car.on) {
             if ((car.wait -= dt) > 0) { car.mesh.visible = false; return; }
@@ -168,9 +174,9 @@ export function createView(canvas, firstSim) {
         car.x += car.dir * speed * dt;
         const tail = theme.vehicle === 'train' ? 26 : 0;
         if ((car.x - mid) * car.dir > reach + tail) { car.on = false; car.wait = 5 + Math.random() * 9; return; }
-        const z = road + (theme.vehicle === 'train' ? 0.2 : car.dir * 0.95), sea = theme.vehicle === 'boat' || theme.vehicle === 'blimp';
+        const z = road + (theme.vehicle === 'train' ? 0.2 : car.dir * (theme.lane ?? 0.95)), sea = theme.vehicle === 'boat' || theme.vehicle === 'canoe';
         car.mesh.visible = true;
-        car.mesh.position.set(car.x, (def.theme === 'schiff' ? -2.6 : 0) + (sea ? Math.sin(time * 1.6) * 0.08 : Math.abs(Math.sin(time * 9)) * 0.025), z);
+        car.mesh.position.set(car.x, (theme.level ?? 0) + (sea ? Math.sin(time * 1.6) * 0.08 : Math.abs(Math.sin(time * 9)) * 0.025), z);
         car.mesh.rotation.set(sea ? Math.sin(time * 1.3) * 0.05 : 0, car.dir > 0 ? 0 : Math.PI, 0);
         if (theme.puffs !== false && (car.puff -= dt) <= 0) {
             car.puff = 0.13;
@@ -209,13 +215,46 @@ export function createView(canvas, firstSim) {
             f.carry = null;
         }
     };
+    // Rauchpause: Hand zum Mund, ziehen, absetzen, ausatmen, eine Weile nichts tun
+    const fumes = Array.from({ length: 48 }, () => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 0, rot: 0, t: 1, life: 1 }));
+    let lastFume = 0;
+    function fume(x, y, z, vx, vy, vz, size, life) {
+        const p = fumes[lastFume = (lastFume + 1) % fumes.length];
+        p.x = x; p.y = y; p.z = z; p.vx = vx; p.vy = vy; p.vz = vz; p.size = size; p.life = life; p.t = 0; p.rot = Math.random() * 6;
+    }
+    const soft = (v) => { const u = clamp(v); return u * u * (3 - 2 * u); };
+    function smokeBreak(f, dt) {
+        if (!f.chill) { f.phase = Math.random() * 6; f.side = f.x < def.w / 2 ? 1 : -1; }
+        f.chill += dt;
+        const t = f.chill % (4.9 + f.style * 0.12);
+        f.lift = soft((t - 0.7) / 0.5) * (1 - soft((t - 2.2) / 0.5));
+        const drag = soft((t - 1.2) / 0.3) * (1 - soft((t - 2) / 0.35));
+        f.ember = drag + (0.5 + Math.sin(time * 7 + f.style) * 0.5) * 0.12 * (1 - drag);
+        if ((f.puffs -= dt) > 0) return;
+        if (t > 2.6 && t < 3.7) {
+            f.puffs = 0.11;
+            const u = (t - 2.6) / 1.1;
+            fume(f.mouth.x + f.side * 0.04, f.mouth.y, f.mouth.z, f.side * (0.75 - u * 0.4 + Math.random() * 0.2), 0.6 + Math.random() * 0.3, 0.3 * (1 - u), 0.42 + Math.random() * 0.24, 1.8 + Math.random() * 0.7);
+        } else { f.puffs = 0.42; fume(f.tip.x, f.tip.y + 0.02, f.tip.z, 0.06, 0.38, 0, 0.2, 1.3); }
+    }
+    function drawFumes(dt) {
+        for (const p of fumes) {
+            if (p.t >= p.life) continue;
+            p.t += dt;
+            const u = clamp(p.t / p.life), slow = Math.exp(-dt * 1.2);
+            p.x += p.vx * dt + Math.sin(time * 1.7 + p.rot) * dt * 0.08; p.y += p.vy * dt; p.z += p.vz * dt; p.vx *= slow; p.vz *= slow; p.vy *= Math.exp(-dt * 0.35);
+            const s = proj(p.x, p.y, p.z);
+            overlay.image('puff', s.x, s.y, unit * p.size * (0.3 + 0.95 * Math.sqrt(u)), Math.min(1, u * 9) * (1 - u) ** 1.2 * 0.85, p.rot + p.t * 0.5);
+        }
+    }
     const drawGuest = (g, dt) => {
-        const f = figure(g, 'guest'), got = g.state === 'leave' && g.order;
+        const f = figure(g, 'guest'), smoking = g.state === 'smoke' && g.smoking, got = (g.state === 'leave' || g.state === 'smoke') && g.order;
         f.scale = edgeFade(g.x);
-        f.arms = got ? 'carry' : 'swing';
+        f.arms = smoking ? 'smoke' : got ? 'carry' : 'swing';
+        if (smoking) smokeBreak(f, dt);
         // Wartende wippen ungeduldig, wer dran ist schaut zum Tresen
         crowd.draw(f, g.x, g.y, g.dir, g.moving, dt);
-        if (got && f.scale > 0.05) stations.jar(sim.eco.stations[g.order.station].product, f.hand.x, f.hand.y, f.hand.z, 1.05 * f.scale, f.yaw);
+        if (got && f.scale > 0.05) stations.jar(sim.eco.stations[g.order.station].product, f.hand.x, f.hand.y, f.hand.z, (smoking ? 0.85 : 1.05) * f.scale, f.yaw);
         const ask = g.state === 'wait' && g.taken && g.order.left > 0;
         f.seen = clamp(f.seen + (ask ? dt * 5 : -dt * 8));
     };
@@ -224,6 +263,9 @@ export function createView(canvas, firstSim) {
     const HEAD = 1.12;
     function floating(dt) {
         overlay.begin(size.w, size.h);
+        for (const l of lamps) { const p = proj(l.x, l.y, l.z), k = 0.5 + Math.sin(time * 2.4 * l.speed + l.x * 2.1) * 0.5; overlay.glow(p.x, p.y, unit * l.size * (0.92 + k * 0.12), l.c.r, l.c.g, l.c.b, 0.1 + k * 0.22); }
+        for (const g of sim.guests) if (g.smoking) { const f = figures.get(g); if (!f) continue; const p = proj(f.tip.x, f.tip.y, f.tip.z); overlay.glow(p.x, p.y, unit * (0.3 + f.ember * 0.5), 1, 0.5, 0.12, 0.35 + f.ember * 0.65); }
+        drawFumes(dt);
         for (let i = 0; i < def.stations.length; i++) {
             const open = sim.levels[i] > 0, next = i === stations.next;
             if (!open && !next) continue;

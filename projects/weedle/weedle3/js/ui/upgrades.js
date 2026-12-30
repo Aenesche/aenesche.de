@@ -23,7 +23,7 @@ export function describe(ctx, u) {
 
 export function openUpgrades(ctx) {
     const list = h('div.list');
-    const empty = h('p.empty', { hidden: true }, 'Alles gekauft. Zeit für einen neuen Laden!');
+    const empty = h('p.empty', { hidden: true }, 'Alles gekauft.');
     const rows = ctx.sim.openUpgrades().sort((a, b) => a.cost - b.cost).map((u) => {
         const d = describe(ctx, u);
         const btn = priceButton(ctx, 'coin', () => {

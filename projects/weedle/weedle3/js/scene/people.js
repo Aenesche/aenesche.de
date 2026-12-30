@@ -9,6 +9,21 @@ const HEAD = [[0, -0.28], [0.12, -0.27], [0.215, -0.19], [0.285, -0.05], [0.31, 
 
 export const HEAD_GEO = model((b) => b.lathe('head', HEAD, 0, 0, 0, '#ffffff', { seg: 14, smooth: true }));
 export const EYES = model((b) => { for (const s of [-1, 1]) b.ball(1, s * 0.098, 0.005, 0.288, '#2a211d', { sx: 0.027, sy: 0.052, sz: 0.022, rx: -0.22, seg: 8 }); });
+// Entspannt: halb geschlossen, leicht gerötet, dazu ein Lächeln
+const CHILL = model((b) => {
+    for (const s of [-1, 1]) {
+        b.ball(1, s * 0.1, 0.004, 0.281, '#f39a92', { sx: 0.042, sy: 0.044, sz: 0.02, rx: -0.22, seg: 8 });
+        b.ball(1, s * 0.1, -0.01, 0.294, '#2a211d', { sx: 0.031, sy: 0.027, sz: 0.018, rx: -0.22, seg: 8 });
+        b.box(0.085, 0.016, 0.02, s * 0.1, 0.012, 0.292, '#4a2f28', { rz: -s * 0.12 });
+    }
+    b.torus(0.055, 0.012, 0, -0.085, 0.272, '#7d3a30', { arc: Math.PI, rz: Math.PI, rx: 0.25, seg: 7 });
+});
+// Selbstgedrehte, Mundstück im Ursprung, Spitze nach +z
+const JOINT = model((b) => {
+    b.cyl(0.036, 0.021, 0.24, 0, -0.12, 0.12, '#fffdf4', { rx: Math.PI / 2, seg: 7 });
+    b.cyl(0.0215, 0.0215, 0.06, 0, -0.03, 0.03, '#d8b27a', { rx: Math.PI / 2, seg: 7 });
+});
+const EMBER = model((b) => b.ball(0.041, 0, 0, 0.245, '#ff7a2a', { seg: 7, sz: 0.8 }));
 export const BODY = model((b) => torso(b, '#ffffff'));
 // Arm hängt vom Schultergelenk nach unten: Ärmel und Hand
 export const SLEEVE_GEO = model((b) => b.lathe('sleeve', [[0, -0.15], [0.05, -0.14], [0.062, -0.06], [0.05, 0.02], [0, 0.04]], 0, 0, 0, '#ffffff', { seg: 8, smooth: true }));
@@ -74,10 +89,12 @@ export function newFigure(look, kind = 'guest') {
         shirt: kind === 'vip' ? GOLD : kind === 'staff' ? STAFF[look % STAFF.length] : pick(SHIRT, 3),
         style: look % HAIR.length, seen: 0,
         hand: new THREE.Vector3(),       // Punkt vor dem Bauch, hier schwebt getragene Ware
+        lift: 0, ember: 0, chill: 0, puffs: 0, side: 1,      // Rauchpause: Hand am Mund, Glut, Zeit seit Beginn
+        tip: new THREE.Vector3(), mouth: new THREE.Vector3(),
     };
 }
 
-const _root = new THREE.Matrix4(), _part = new THREE.Matrix4(), _loc = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _v = new THREE.Vector3(), _s = new THREE.Vector3();
+const _root = new THREE.Matrix4(), _part = new THREE.Matrix4(), _loc = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _glow = new THREE.Color();
 const at = (out, x, y, z, rx, ry, rz, s = 1) => out.compose(_v.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), _s.set(s, s, s));
 
 export class Crowd {
@@ -87,7 +104,8 @@ export class Crowd {
         this.sleeve = pool(SLEEVE_GEO, max * 2, { cast: false }); this.hand = pool(HAND_GEO, max * 2, { cast: false }); this.foot = pool(FOOT, max * 2, { cast: false });
         this.hair = HAIR.map((g) => pool(g, 20)); this.under = pool(UNDER, 12, { cast: false });
         this.cap = pool(gearModel('cap'), 12); this.vip = pool(VIP_HAT, 1);
-        this.pools = [this.head, this.eyes, this.body, this.sleeve, this.hand, this.foot, ...this.hair, this.under, this.cap, this.vip];
+        this.chill = pool(CHILL, 4, { cast: false }); this.joint = pool(JOINT, 4, { cast: false }); this.ember = pool(EMBER, 4, { cast: false });
+        this.pools = [this.head, this.eyes, this.body, this.sleeve, this.hand, this.foot, ...this.hair, this.under, this.cap, this.vip, this.chill, this.joint, this.ember];
         // Die Spielerfigur trägt eigene Teile
         this.gear = {};
         for (const slot of ['hat', 'body', 'hand']) {
@@ -115,9 +133,9 @@ export class Crowd {
         if (d > Math.PI) d -= Math.PI * 2; else if (d < -Math.PI) d += Math.PI * 2;
         f.yaw += d * Math.min(1, dt * 12);
         f.move = lerp(f.move, moving ? 1 : 0, Math.min(1, dt * 10));
-        f.phase += dt * (moving ? 11 : 2.6);
+        f.phase += dt * (moving ? 11 : f.arms === 'smoke' ? 1.3 : 2.6);
         f.reach = lerp(f.reach, f.arms === 'carry' ? 1 : 0, Math.min(1, dt * 14));
-        const step = Math.sin(f.phase), m = f.move, busy = f.arms === 'work' ? 1 : 0;
+        const step = Math.sin(f.phase), m = f.move, busy = f.arms === 'work' ? 1 : 0, rest = f.arms === 'smoke' ? 1 : 0;
         const bob = Math.abs(step) * 0.055 * m + (1 - m) * step * 0.006;
         const s = BUILD * f.scale * pop(clamp(f.age * 3.2));
         if (s < 0.02) return;
@@ -128,15 +146,16 @@ export class Crowd {
             at(_loc, k * 0.095, Math.max(0, w) * 0.06 * m, Math.cos(f.phase + (k > 0 ? 0 : Math.PI)) * -0.09 * m, 0, 0, 0);
             this.foot.push(_part.multiplyMatrices(_root, _loc), SHOE);
         }
-        at(_loc, 0, bob, 0, 0.07 * m + busy * 0.1, 0, step * 0.075 * m);
+        at(_loc, 0, bob, 0, 0.07 * m + busy * 0.1 - rest * 0.05, 0, step * (0.075 * m + rest * 0.055));
         _root.multiply(_loc);
         const isPlayer = f.kind === 'player';
         if (isPlayer) this.wear('body', _root); else this.body.push(_root, f.shirt);
         const shirt = isPlayer ? this.sleeveColor : f.shirt;
         for (const k of [-1, 1]) {
             const swing = step * k * 0.6 * m;
-            const rx = lerp(swing, -1.75, f.reach) - busy * (1.15 + Math.sin(f.age * 13 + k) * 0.28);
-            at(_loc, k * 0.2, 0.41, 0.01, rx, 0, lerp(k * 0.32, -k * 0.3, Math.max(f.reach, busy)));
+            let rx = lerp(swing, -1.75, f.reach) - busy * (1.15 + Math.sin(f.age * 13 + k) * 0.28), rz = lerp(k * 0.32, -k * 0.3, Math.max(f.reach, busy));
+            if (rest) { rx = k < 0 ? -1.2 : lerp(-0.8, -2.2, f.lift); rz = k < 0 ? -0.12 : lerp(0.38, -0.42, f.lift); }
+            at(_loc, k * 0.2, 0.41, 0.01, rx, 0, rz, 1 + (rest && k > 0 ? f.lift * 0.22 : 0));
             _part.multiplyMatrices(_root, _loc);
             this.sleeve.push(_part, shirt); this.hand.push(_part, f.skin);
             if (isPlayer && k > 0 && this.worn.hand && f.arms !== 'carry') {
@@ -145,17 +164,26 @@ export class Crowd {
                 this.wear('hand', _part);
             }
         }
-        at(_loc, 0, HEAD_Y + bob * 0.25, 0, 0, 0, -step * 0.05 * m, HEAD_SIZE);
+        if (rest) {
+            // zwischen Hand und Mund
+            const u = f.lift, grow = pop(clamp(f.chill * 3));
+            at(_loc, lerp(0.29, 0.03, u), lerp(0.3, 0.665, u), lerp(0.17, 0.245, u), lerp(-0.45, 0.1, u), lerp(0.5, 0.45, u), 0, grow * 1.1);
+            _part.multiplyMatrices(_root, _loc);
+            this.joint.push(_part, SHOE);
+            _glow.setRGB(0.75 + f.ember * 0.9, 0.55 + f.ember * 1.6, 0.6 + f.ember * 1.6); this.ember.push(_part, _glow);
+            f.tip.set(0, 0, 0.25).applyMatrix4(_part); f.mouth.set(0, 0.66, 0.32).applyMatrix4(_root);
+        }
+        at(_loc, 0, HEAD_Y + bob * 0.25, 0, rest * -0.16, 0, -step * 0.05 * m + rest * step * 0.05, HEAD_SIZE);
         _part.multiplyMatrices(_root, _loc);
         this.head.push(_part, f.skin);
-        this.eyes.push(_part, SHOE);
+        (rest ? this.chill : this.eyes).push(_part, SHOE);
         if (f.kind === 'guest') this.hair[f.style].push(_part, f.hair);
         else if (f.kind === 'vip') { this.vip.push(_part, SHOE); this.under.push(_part, f.hair); }
         else {
             this.under.push(_part, isPlayer ? PLAYER_HAIR : f.hair);
             if (isPlayer) this.wear('hat', _part); else this.cap.push(_part, SHOE);
         }
-        f.hand.set(0, 0.47, 0.45).applyMatrix4(_root);
+        if (rest) f.hand.set(-0.27, 0.36, 0.27).applyMatrix4(_root); else f.hand.set(0, 0.47, 0.45).applyMatrix4(_root);
     }
 
     wear(slot, matrix) { const g = this.gear[slot]; g.visible = true; g.matrix.copy(matrix); g.matrixWorldNeedsUpdate = true; }
