@@ -8,6 +8,8 @@ Echtzeit-Server für den Shooter auf aenesche.de/projects/shooter. Supabase prü
 curl -fsSL https://raw.githubusercontent.com/Aenesche/aenesche.de/main/projects/shooter/server/install.sh | bash
 ```
 
+Zum Aktualisieren denselben Befehl nochmal ausführen. Bestenliste, Münzen und Skins bleiben dabei erhalten.
+
 **Öffentlich machen:** `sudo tailscale funnel --bg 8090`. Ausschalten: `sudo tailscale funnel reset`.
 
 **Nützlich**
@@ -15,7 +17,15 @@ curl -fsSL https://raw.githubusercontent.com/Aenesche/aenesche.de/main/projects/
 - Status: `http://SERVER-IP:8090`, als JSON unter `/status`, Bestenliste unter `/top`
 - Meldungen: `sudo docker logs -f bruchbude`
 - Stoppen / starten: `sudo docker stop bruchbude` / `sudo docker start bruchbude`
-- Bestenliste liegt im Docker-Volume `bruchbude-data`
+- Bestenliste (`stats.json`) und Konten mit Münzen und Skins (`konten.json`) liegen im Docker-Volume `bruchbude-data`
+
+**Sichern** (legt den Ordner `bruchbude-sicherung` an):
+
+```bash
+sudo docker cp bruchbude:/data ./bruchbude-sicherung
+```
+
+Zurückspielen: Server stoppen, `sudo docker cp ./bruchbude-sicherung/. bruchbude:/data`, Server starten.
 
 **Einstellungen** als Umgebungsvariablen (`docker run -e ...`): `MAX_HUMANS` (64), `LIVE_BOTS` (16), `CHAOS_BOTS` (200), `CHAOS_MAX_BOTS` (500), `ORIGINS`, `BANNED_UIDS`, `CONN_PER_MIN` (60).
 

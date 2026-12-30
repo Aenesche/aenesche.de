@@ -75,6 +75,21 @@ export class Sound {
     } else if (w === 2) {
       const v = this.voice(own ? 0.8 : 1, 0.8, p, 26);
       this.hiss(v, 1, 0.06, 'highpass', 1800, 1200); this.tone(v, 1, 0.22, 'triangle', 320 * k, 42); this.hiss(v, 0.4, 0.7, 'bandpass', 1500, 250, { at: 0.02 });
+    } else if (w === 4) {
+      const v = this.voice(own ? 0.36 : 0.45, 0.12, p, 10);
+      this.hiss(v, 0.8, 0.035, 'bandpass', 3800 * k, 1800, { q: 1.4 }); this.tone(v, 0.8, 0.05, 'square', 420 * k, 130); this.hiss(v, 0.4, 0.03, 'highpass', 5200, 4000, { at: 0.03 });
+    } else if (w === 5) {
+      const v = this.voice(own ? 0.75 : 0.9, 0.5, p, 19);
+      this.hiss(v, 1, 0.09, 'lowpass', 7000 * k, 700); this.tone(v, 1.1, 0.17, 'triangle', 240 * k, 44); this.tone(v, 0.22, 0.25, 'sine', 1900 * k, 1820, { at: 0.01 }); this.hiss(v, 0.3, 0.4, 'bandpass', 1200, 300, { at: 0.02 });
+    } else if (w === 6) {
+      const v = this.voice(own ? 0.6 : 0.7, 0.5, p, 13);
+      this.tone(v, 0.8, 0.08, 'triangle', 190, 60); this.tone(v, 0.3, 0.42, 'sawtooth', 620 * k, 1900 * k, { att: 0.02 }); this.hiss(v, 0.5, 0.4, 'bandpass', 2600, 5200, { q: 3, att: 0.02 });
+    } else if (w === 7) {
+      const v = this.voice(own ? 0.5 : 0.6, 0.14, p, 11);
+      this.tone(v, 1, 0.055, 'square', 95 * k, 48); this.hiss(v, 0.8, 0.05, 'bandpass', 1500 * k, 600, { q: 1.2 }); this.tone(v, 0.35, 0.05, 'triangle', 780 * k, 640);
+    } else if (w === 8) {
+      const v = this.voice(own ? 0.4 : 0.45, 0.3, p, 9);
+      this.hiss(v, 0.8, 0.16, 'bandpass', 500, 1500, { att: 0.03 }); this.tone(v, 0.3, 0.05, 'square', 1250, 1250, { at: 0.1 });
     } else {
       const v = this.voice(own ? 0.75 : 0.8, 0.6, p, 15);
       this.tone(v, 1, 0.2, 'sine', 120 * k, 45); this.hiss(v, 0.7, 0.5, 'bandpass', 500, 2600, { q: 0.6 });
@@ -108,9 +123,11 @@ export class Sound {
     this.hiss(v, 0.8, 0.06, 'lowpass', R(500, 800), 180); this.tone(v, 0.5, 0.05, 'sine', 95, 50);
   }
   reload(w) {
-    const v = this.voice(0.3, 1.2), len = [1.4, 1.8, 2.1, 2.3][w] || 1.5;
+    const v = this.voice(0.3, 1.2), len = [1.4, 1.8, 2.1, 2.3, 1.3, 1.6, 1.8, 1.5, 2.8][w] || 1.5;
     this.click(v, 1400, 0); this.click(v, 900, len * 0.45);
     const e = this.voice(0.34, len + 0.2); this.click(e, 1700, len * 0.82); this.click(e, 700, len * 0.9);
+    if (w === 5) for (let i = 0; i < 5; i++) this.click(v, 2400, 0.35 + i * 0.13);      // Trommel
+    if (w === 7) this.hiss(e, 0.4, 0.7, 'highpass', 3500, 6000, { at: 0.3, att: 0.1 }); // Druckluft
   }
   click(v, f, at) { this.hiss(v, 0.9, 0.035, 'bandpass', f, f * 0.7, { q: 4, at }); this.tone(v, 0.4, 0.03, 'square', f * 0.5, f * 0.3, { at }); }
   empty() { if (this.gap('empty', 150)) this.click(this.voice(0.25, 0.1), 2000, 0); }
@@ -123,4 +140,39 @@ export class Sound {
   nadeBounce(x, y, z) { const v = this.voice(0.45, 0.15, [x, y, z], 9), f = R(650, 850); this.tone(v, 0.7, 0.08, 'triangle', f, f * 0.8); this.hiss(v, 0.5, 0.03, 'highpass', 2000, 1500); }
   ui() { this.click(this.voice(0.16, 0.08), 1100, 0); }
   roundEnd(won) { const v = this.voice(0.4, 1.4); (won ? [392, 494, 587, 784] : [392, 370, 330, 294]).forEach((f, i) => { this.tone(v, 0.5, 0.4, 'triangle', f, f, { at: i * 0.14, att: 0.01 }); this.tone(v, 0.2, 0.3, 'sine', f * 2, f * 2, { at: i * 0.14 }); }); }
+
+  /* kind = ABIL */
+  ability(kind, x, y, z, own) {
+    const p = own ? null : [x, y, z], v = this.voice(own ? 0.6 : 0.8, 1.6, p, 18);
+    if (!v) return;
+    if (kind === 0) for (let i = 0; i < 6; i++) { this.hiss(v, 0.7, 0.07, 'bandpass', 700 + i * 90, 300, { q: 1.5, at: i * 0.055 }); this.tone(v, 0.6, 0.06, 'triangle', 150 + i * 14, 80, { at: i * 0.055 }); }
+    else if (kind === 1) { this.tone(v, 1, 0.5, 'sine', 90, 34); this.hiss(v, 0.9, 0.7, 'lowpass', 900, 90, { att: 0.05 }); for (let i = 0; i < 5; i++) this.tone(v, 0.7, 0.09, 'square', 70, 45, { at: i * 0.09 }); }
+    else if (kind === 2) { this.hiss(v, 0.6, 0.25, 'bandpass', 900, 4200, { q: 2 }); this.tone(v, 0.5, 0.14, 'square', 1300, 1240, { at: 0.12 }); this.tone(v, 0.14, 0.5, 'sawtooth', 240, 720, { at: 0.16 }); }
+    else if (kind === 3) { for (let i = 0; i < 3; i++) this.tone(v, 0.5, 0.2, 'square', 520, 390, { at: i * 0.3 }); this.tone(v, 0.7, 1.1, 'sine', 1200, 170, { at: 0.2, att: 0.2 }); }
+    else if (kind === 4) { this.hiss(v, 1, 0.12, 'lowpass', 8000, 900); this.tone(v, 1.2, 0.35, 'sine', 140, 32); this.hiss(v, 0.6, 0.5, 'bandpass', 600, 2400, { at: 0.05 }); }
+    else if (kind === 5) for (let i = 0; i < 4; i++) this.tone(v, 0.5, 0.3, 'sawtooth', 380 + (i % 2) * 130, 360 + (i % 2) * 130, { at: i * 0.22, att: 0.03 });
+    else if (kind === 6) { this.tone(v, 0.9, 0.7, 'sine', 1450, 1380, { att: 0.005 }); this.tone(v, 0.4, 0.6, 'sine', 1450, 1380, { at: 0.35, att: 0.005 }); }
+    else if (kind === 7) [660, 880, 1320, 1760].forEach((f, i) => { this.tone(v, 0.5, 0.7, 'sine', f, f, { at: i * 0.1, att: 0.01 }); });
+    else if (kind === 8) { this.hiss(v, 1, 0.8, 'bandpass', 5200, 1300, { q: 0.6, att: 0.04 }); this.tone(v, 0.6, 0.15, 'sine', 200, 60); }
+    else { this.hiss(v, 0.6, 0.6, 'highpass', 2500, 6500, { att: 0.08 }); [392, 587, 784].forEach((f, i) => this.tone(v, 0.45, 0.5, 'triangle', f, f, { at: 0.08 + i * 0.09, att: 0.01 })); }
+  }
+  sawBounce(x, y, z) { if (!this.gap('saw', 30)) return; const v = this.voice(0.55, 0.4, [x, y, z], 13), f = R(1700, 2500); this.tone(v, 0.5, 0.3, 'sawtooth', f, f * 0.8); this.tone(v, 0.4, 0.2, 'sine', f * 1.9, f * 1.7); this.hiss(v, 0.7, 0.05, 'highpass', 4500, 3000); }
+  stickyBeep(x, y, z) { this.tone(this.voice(0.4, 0.12, [x, y, z], 9), 0.8, 0.06, 'square', 1760, 1760); }
+  coins() { const v = this.voice(0.24, 0.35); [1568, 2093].forEach((f, i) => { this.tone(v, 0.6, 0.2, 'sine', f, f, { at: i * 0.06 }); this.tone(v, 0.2, 0.08, 'square', f * 1.5, f * 1.5, { at: i * 0.06 }); }); }
+  boxTick() { if (!this.gap('tick', 18)) return; const v = this.voice(0.3, 0.07); this.hiss(v, 0.8, 0.02, 'bandpass', 2600, 1800, { q: 5 }); this.tone(v, 0.5, 0.025, 'square', 880, 660); }
+  boxOpen(rar = 0) {
+    const v = this.voice(0.5, 2.6), base = [262, 294, 330, 349, 392][rar] || 262;
+    this.tone(v, 1, 0.22, 'sine', 130, 45); this.hiss(v, 0.5, 0.18, 'lowpass', 4000, 500);
+    const seq = [[0, 7], [0, 4, 7], [0, 4, 7, 12], [0, 4, 7, 11, 14], [0, 4, 7, 12, 16, 19, 24]][rar] || [0];
+    seq.forEach((n, i) => { const f = base * 2 ** (n / 12), at = 0.08 + i * 0.09; this.tone(v, 0.5, 0.5 + rar * 0.14, 'triangle', f, f, { at, att: 0.006 }); this.tone(v, 0.2, 0.4, 'sine', f * 2, f * 2, { at }); });
+    if (rar >= 3) this.hiss(v, 0.3, 1.2, 'highpass', 5000, 9000, { at: 0.35, att: 0.3 });
+    if (rar === 4) [0, 7, 12, 16].forEach((n) => this.tone(v, 0.3, 1.1, 'sawtooth', base * 2 ** (n / 12), base * 2 ** (n / 12), { at: 0.8, att: 0.03 }));
+  }
+  /* Schweres Bauteil schlägt auf, n = Blöcke */
+  thud(x, y, z, n = 100) {
+    if (!this.gap('thud', 55)) return;
+    const b = Math.min(1, Math.log10(Math.max(10, n)) / 3.6), v = this.voice(0.4 + b * 0.9, 0.5 + b, [x, y, z], 12 + b * 22);
+    this.tone(v, 1.2, 0.25 + b * 0.35, 'sine', 105 - b * 45, 24); this.hiss(v, 0.9, 0.2 + b * 0.6, 'lowpass', 800, 70);
+    for (let i = 0; i < 3 + b * 7; i++) this.hiss(v, R(0.2, 0.5), 0.07, 'bandpass', R(300, 1500), 250, { q: 2, at: R(0.03, 0.2 + b * 0.6) });
+  }
 }

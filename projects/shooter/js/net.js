@@ -14,12 +14,12 @@ export class Net {
     ws.onmessage = (e) => this.recv(typeof e.data === 'string' ? e.data : new Uint8Array(e.data));
     ws.onclose = () => { if (this.ws === ws) { this.ws = null; this.on.close(this.error); } };
   }
-  offline(name, bots) {
+  offline(name, bots, look) {
     this.local = true;
     const w = this.worker = new Worker(new URL('./offline-worker.js', import.meta.url), { type: 'module' });
     w.onmessage = (e) => this.recv(e.data);
     w.onerror = () => { this.close(); this.on.close({ code: 'local', msg: 'Die Übungsarena konnte nicht starten.' }); };
-    w.postMessage({ t: 'start', name, bots });
+    w.postMessage({ t: 'start', name, bots, look });
   }
   recv(d) {
     this.bytesIn += d.length;
@@ -28,6 +28,7 @@ export class Net {
     if (m.t === 'error') { this.error = m; return; }
     this.on.json(m);
   }
+  look(l) { if (this.worker) this.worker.postMessage({ t: 'look', look: l }); }
   send(bytes) {
     if (this.worker) this.worker.postMessage(bytes, [bytes.buffer]);
     else if (this.ws && this.ws.readyState === 1) this.ws.send(bytes);

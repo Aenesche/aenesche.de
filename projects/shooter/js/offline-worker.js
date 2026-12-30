@@ -11,14 +11,15 @@ onmessage = (ev) => {
       mode: 'offline', seed: (Math.random() * 1e9) | 0, bots: m.bots, maxBots: 150,
       send: (_id, d) => { if (typeof d === 'string') postMessage(d); else postMessage(d, [d.buffer]); },
     });
-    arena.join(1, { uid: 'local', name: m.name });
+    arena.join(1, { uid: 'local', name: m.name, look: m.look });
     next = performance.now(); loop();
     setInterval(() => {
       all.sort((a, b) => a - b);
       arena.broadcastJson({ t: 'stats', tickMs: n ? sum / n : 0, tickP99: all[(all.length * 0.99) | 0] || 0, tickMax: max, hz: n * 2, humans: 1, bots: arena.botCount });
       sum = max = n = 0; all = [];
     }, 500);
-  } else if (arena) arena.message(1, m);
+  } else if (m.t === 'look') { if (arena) arena.look(1, m.look); }
+  else if (arena) arena.message(1, m);
 };
 
 function loop() {

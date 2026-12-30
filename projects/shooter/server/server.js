@@ -7,6 +7,8 @@ import { WebSocketServer } from 'ws';
 import { PROTO_VERSION } from '../shared/const.js';
 import { verify, DEV_AUTH } from './auth.js';
 import { Stats } from './stats.js';
+import { Economy } from './economy.js';
+import { BOXES } from '../shared/skins.js';
 
 const num = (k, d) => { const v = Number(process.env[k]); return process.env[k] && Number.isFinite(v) ? v : d; };
 const list = (k, d = '') => (process.env[k] ?? d).split(',').map((s) => s.trim()).filter(Boolean);
@@ -23,6 +25,7 @@ const MODES = {
   chaos: { bots: num('CHAOS_BOTS', 200), maxBots: num('CHAOS_MAX_BOTS', 500) },
 };
 const stats = new Stats(process.env.DATA_DIR || '/data');
+const economy = new Economy(process.env.DATA_DIR || '/data');
 
 const conns = new Map();   // id -> { ws, mode, uid, ... }
 const arenas = new Map();  // mode -> { worker, conns:Set, perf, emptySince }
@@ -41,7 +44,7 @@ function getArena(mode) {
   worker.on('message', (m) => {
     if (m.t === 'out') {
       for (let i = 0; i < m.out.length; i += 3) deliver(m.out[i], m.out[i + 1], m.out[i + 2]);
-    } else if (m.t === 'stat') stats.add(m.s);
+    } else if (m.t === 'stat') { stats.add(m.s); earn(a, m.s); }
     else if (m.t === 'perf') a.perf = m;
   });
   const gone = (why) => {
@@ -55,6 +58,26 @@ function getArena(mode) {
   console.log(`Arena ${mode} gestartet`);
   return a;
 }
+
+/* Münzen gutschreiben und dem Spieler gesammelt melden (höchstens einmal pro Sekunde) */
+const WHY = ['kill', 'round', 'win'];
+function earn(a, s) {
+  const { add, why } = economy.reward(s);
+  if (!add) return;
+  for (const id of a.conns) {
+    const c = conns.get(id);
+    if (c?.uid !== s.uid) continue;
+    c.earned = { add: (c.earned?.add || 0) + add, why: WHY[Math.max(WHY.indexOf(why), WHY.indexOf(c.earned?.why))] };
+    break;
+  }
+}
+setInterval(() => {
+  for (const c of conns.values()) {
+    if (!c.earned || c.ws.readyState !== 1) continue;
+    c.ws.send(JSON.stringify({ t: 'coins', add: c.earned.add, coins: economy.get(c.uid).coins, why: c.earned.why }));
+    c.earned = null;
+  }
+}, 1000);
 
 function deliver(id, data, droppable) {
   const c = conns.get(id);
@@ -93,8 +116,64 @@ h1{margin:0 0 4px}p{color:#9a9aa6}table{border-collapse:collapse;width:100%;marg
 <h1>${esc(s.name)} läuft</h1><p>Seit ${Math.floor(s.uptime / 3600)} h ${Math.floor(s.uptime / 60) % 60} min. ${s.rssMB} von ${s.ramTotalMB} MB RAM, ${s.cores} Kerne, Last ${s.load}, ${s.msgsPerSec} Nachrichten/s, ${s.kbPerSec} KB/s.</p>
 <table><tr><th>Arena<th>Spieler<th>Bots<th>Tick<th>Spitze</tr>${rows}</table><a href="https://aenesche.de/projects/shooter/">Zum Spiel</a></html>`;
 }
+/* ---------- Konto: /me, /open, /equip ---------- */
+const API = { '/me': 'GET', '/open': 'POST', '/equip': 'POST' };
+const apiHits = new Map();
+setInterval(() => apiHits.clear(), 60000).unref();
+const tooMany = (key, max) => { const n = (apiHits.get(key) || 0) + 1; apiHits.set(key, n); return n > max; };
+
+function readBody(req) {
+  return new Promise((ok, no) => {
+    let size = 0; const parts = [];
+    req.on('data', (d) => { size += d.length; if (size > 2048) { req.pause(); no(new Error('zu groß')); } else parts.push(d); });
+    req.on('end', () => { try { ok(JSON.parse(Buffer.concat(parts).toString())); } catch (e) { no(e); } });
+    req.on('error', no); req.on('aborted', () => no(new Error('abgebrochen')));
+  });
+}
+
+async function api(path, req, res) {
+  const origin = req.headers.origin;
+  const head = { Vary: 'Origin', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'application/json' };
+  if (origin && originOk(origin)) head['Access-Control-Allow-Origin'] = origin;
+  const send = (code, obj) => { if (code >= 400 && req.method === 'POST') head.Connection = 'close'; res.writeHead(code, head); res.end(obj ? JSON.stringify(obj) : undefined); };
+  const err = (code, id, msg) => send(code, { error: id, msg });
+  if (origin && !originOk(origin)) return err(403, 'origin', 'Von dieser Seite aus nicht erlaubt.');
+  if (req.method === 'OPTIONS') {
+    Object.assign(head, { 'Access-Control-Allow-Methods': API[path], 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '3600' });
+    return send(204);
+  }
+  if (req.method !== API[path]) return err(405, 'method', 'Falsche Anfrage.');
+  const busy = () => err(429, 'busy', 'Etwas langsamer bitte. Versuch es in einer Minute nochmal.');
+  if (tooMany('ip:' + clientIp(req), 240)) return busy();
+  let user;
+  try { user = await verify((/^Bearer (\S+)$/i.exec(req.headers.authorization || '') || [])[1]); } catch (e) {
+    console.error('Konto, Login nicht prüfbar:', e.message);
+    return err(503, 'auth_down', 'Das Login konnte gerade nicht geprüft werden.');
+  }
+  if (!user) return err(401, 'auth', 'Dein Login ist abgelaufen. Melde dich neu an.');
+  if (BANNED.has(user.uid)) return err(403, 'banned', 'Dieser Account ist gesperrt.');
+  if (tooMany('uid:' + user.uid, 90)) return busy();
+  if (!economy.ok) return err(503, 'store', 'Die Konten sind gerade nicht verfügbar.');
+  if (path === '/me') return send(200, { name: user.name, ...economy.view(user.uid) });
+  let body;
+  try { body = await readBody(req); } catch { return err(400, 'bad', 'Die Anfrage war unlesbar.'); }
+  if (path === '/open') {
+    if (!BOXES.some((b) => b.id === body?.box)) return err(400, 'bad', 'Diese Kiste gibt es nicht.');
+    const r = economy.open(user.uid, body.box);
+    return r ? send(200, r) : err(402, 'coins', 'Dafür reichen deine Münzen nicht.');
+  }
+  if (!body?.look || typeof body.look !== 'object') return err(400, 'bad', 'Es fehlt die Ausrüstung.');
+  const look = economy.equip(user.uid, body.look);
+  for (const c of conns.values()) if (c.arena && c.uid === user.uid) c.arena.worker.postMessage({ t: 'look', id: c.id, look });
+  send(200, { look });
+}
+
 const server = http.createServer((req, res) => {
   const path = req.url.split('?')[0];
+  if (Object.hasOwn(API, path)) {
+    api(path, req, res).catch((e) => { console.error('Konto:', e.message); if (!res.headersSent) res.writeHead(500); res.end(); });
+    return;
+  }
   const head = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
   const send = (code, type, body) => { res.writeHead(code, { ...head, 'Content-Type': type }); res.end(req.method === 'HEAD' ? undefined : body); };
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'text/plain', 'Nur GET');
@@ -198,7 +277,7 @@ async function join(c, text) {
   clearTimeout(c.timer);
   c.uid = user.uid; c.state = 'in'; c.arena = a;
   a.conns.add(c.id);
-  a.worker.postMessage({ t: 'join', id: c.id, user });
+  a.worker.postMessage({ t: 'join', id: c.id, user: { ...user, look: economy.look(user.uid) } });
 }
 
 /* ---------- Takte ---------- */
@@ -232,7 +311,7 @@ function stop() {
   if (stopping) return;
   stopping = true;
   for (const c of [...conns.values()]) fail(c, 'busy', 'Der Server startet neu.');
-  stats.save();
+  stats.save(); economy.save();
   setTimeout(() => process.exit(0), 400);
 }
 process.on('SIGTERM', stop);

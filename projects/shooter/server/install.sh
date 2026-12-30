@@ -7,8 +7,8 @@ set -euo pipefail
 main() {
   local BASE="${BRUCHBUDE_BASE:-https://raw.githubusercontent.com/Aenesche/aenesche.de/main/projects/shooter}"
   local DIR="$HOME/bruchbude-server" PORT=8090 f new
-  local SERVER="server.js arena-worker.js auth.js stats.js package.json Dockerfile install.sh"
-  local SHARED="const.js world.js mapgen.js physics.js proto.js bots.js arena.js"
+  local SERVER="server.js arena-worker.js auth.js stats.js economy.js package.json Dockerfile install.sh"
+  local SHARED="const.js world.js mapgen.js physics.js proto.js bots.js arena.js bodies.js skins.js"
 
   command -v curl >/dev/null || { echo "curl fehlt: sudo apt install -y curl"; exit 1; }
   command -v docker >/dev/null || { echo "Docker fehlt: sudo apt install -y docker.io docker-cli"; exit 1; }

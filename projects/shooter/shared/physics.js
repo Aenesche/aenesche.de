@@ -1,14 +1,18 @@
 /* Bewegung und Waffenzustand eines Spielers für genau einen Tick.
    Server und Client rufen dieselbe Funktion auf, dadurch kann der Client
    ohne Wartezeit vorausrechnen. Alle Timer sind ganze Ticks. */
-import { VOX, H, DT, MOVE as M, WEAPONS, BTN, NADE } from './const.js';
+import { VOX, H, DT, MOVE as M, WEAPONS, BTN, NADE, CHARS, HOOK, COAT, DEFAULT_LOADOUT } from './const.js';
 
-export function newState() {
+/* cur = Waffe in der Hand, slot = Platz 0-3 in der Ausrüstung, ammo zählt je Platz */
+export function newState(look) {
+  const loadout = look ? [...look.loadout] : [...DEFAULT_LOADOUT];
   return {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
-    ground: false, crouch: false, jumpHeld: false, crouchHeld: false,
+    ground: false, crouch: false, crouchHeld: false,
     slideT: 0, slideCd: 0,
-    cur: 0, ammo: WEAPONS.map((w) => w.mag), cool: 0, reloadT: 0, nadeCd: 0,
+    slot: 0, loadout, cur: loadout[0], ammo: loadout.map((w) => WEAPONS[w].mag), cool: 0, reloadT: 0, nadeCd: 0,
+    char: look ? look.char : 0, abCd: 0, ult: 0, haste: 0, shield: 0,
+    hookT: 0, hx: 0, hy: 0, hz: 0,
   };
 }
 
@@ -46,18 +50,38 @@ function slideAxis(world, p, axis, delta, h) {
 }
 
 /* inp: { btn, f, s (-1..1), yaw, pitch, weapon }
-   Rückgabe: Bitmaske, 1 = Schuss gelöst, 2 = Granate geworfen, 4 = gesprungen, 8 = gelandet, 16 = Rutschen */
+   Rückgabe: Bitmaske, 1 = Schuss gelöst, 2 = Granate geworfen, 4 = gesprungen, 8 = gelandet,
+   16 = Rutschen, 32 = Fähigkeit, 64 = Ultimate */
 export function stepPlayer(world, p, inp) {
   let out = 0;
   const wantCrouch = (inp.btn & BTN.CROUCH) !== 0;
   const wasGround = p.ground;
   if (p.slideCd > 0) p.slideCd--;
+  if (p.haste > 0) p.haste--;
+  if (p.abCd > 0) p.abCd--;
 
   // Wunschrichtung
   const sin = Math.sin(inp.yaw), cos = Math.cos(inp.yaw);
   let wx = -sin * inp.f + cos * inp.s, wz = -cos * inp.f - sin * inp.s;
   const wl = Math.sqrt(wx * wx + wz * wz);
   if (wl > 1) { wx /= wl; wz /= wl; }
+
+  // Fähigkeiten. Haken und Sprung sind Bewegung und werden deshalb auch im Client gerechnet.
+  if ((inp.btn & BTN.ABILITY) && p.abCd === 0) {
+    const cd = CHARS[p.char].e.cd;
+    if (p.char === 1) {
+      const cp = Math.cos(inp.pitch), dx = -sin * cp, dy = Math.sin(inp.pitch), dz = -cos * cp;
+      const h = world.raycast(p.x, p.y + eyeOf(p), p.z, dx, dy, dz, HOOK.range);
+      if (h) {
+        p.hookT = HOOK.max; p.hx = p.x + dx * h.t; p.hy = p.y + eyeOf(p) + dy * h.t; p.hz = p.z + dz * h.t;
+        p.abCd = cd; out |= 32;
+      }
+    } else {
+      if (p.char === 2) { p.vx = -sin * 14; p.vz = -cos * 14; p.vy = 9.8; p.ground = false; p.slideT = 0; }
+      p.abCd = cd; out |= 32;
+    }
+  }
+  if ((inp.btn & BTN.ULT) && p.ult >= CHARS[p.char].x.cost) { p.ult = 0; out |= 64; }
 
   // Ducken, Aufstehen nur mit Platz über dem Kopf
   if (wantCrouch && !p.crouch) p.crouch = true;
@@ -79,7 +103,7 @@ export function stepPlayer(world, p, inp) {
     p.vx *= k; p.vz *= k;
     if (p.slideT > 0) p.slideT--;
     else {
-      const top = (p.crouch ? M.crouchSpeed : M.speed) * WEAPONS[p.cur].speed * ((inp.btn & BTN.ZOOM) ? 0.72 : 1);
+      const top = (p.crouch ? M.crouchSpeed : M.speed) * WEAPONS[p.cur].speed * (p.haste > 0 ? COAT.haste : 1) * ((inp.btn & BTN.ZOOM) ? 0.72 : 1);
       accelerate(p, wx, wz, top, M.accel);
     }
   } else accelerate(p, wx, wz, M.airCap, M.airAccel);
@@ -89,6 +113,12 @@ export function stepPlayer(world, p, inp) {
     p.vy = M.jump; p.ground = false; p.slideT = 0; out |= 4;
   }
   p.vy -= M.gravity * DT;
+  if (p.hookT > 0) {
+    const dx = p.hx - p.x, dy = p.hy - (p.y + 1), dz = p.hz - p.z, l = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (l < 1.5 || --p.hookT === 0 || wantCrouch || (out & 4)) {
+      p.hookT = 0; p.vx *= 0.7; p.vz *= 0.7; p.vy = Math.max(p.vy, 5.5);   // kleiner Schubs über die Kante
+    } else { const v = HOOK.speed / l; p.vx = dx * v; p.vy = dy * v; p.vz = dz * v; p.ground = false; }
+  }
 
   speed = Math.max(Math.abs(p.vx), Math.abs(p.vz), Math.abs(p.vy));
   if (speed > M.maxV) {
@@ -110,16 +140,16 @@ export function stepPlayer(world, p, inp) {
   // Waffe
   if (p.cool > 0) p.cool--;
   if (p.nadeCd > 0) p.nadeCd--;
-  if (inp.weapon !== p.cur && inp.weapon < WEAPONS.length) {
-    p.cur = inp.weapon; p.reloadT = 0; p.cool = Math.max(p.cool, 14);
+  if (inp.weapon !== p.slot && inp.weapon < 4) {
+    p.slot = inp.weapon; p.cur = p.loadout[p.slot]; p.reloadT = 0; p.cool = Math.max(p.cool, 14);
   }
-  const wp = WEAPONS[p.cur];
-  if (p.reloadT > 0 && --p.reloadT === 0) p.ammo[p.cur] = wp.mag;
+  const wp = WEAPONS[p.cur], sl = p.slot;
+  if (p.reloadT > 0 && --p.reloadT === 0) p.ammo[sl] = wp.mag;
   if (p.reloadT === 0) {
-    if (p.ammo[p.cur] === 0 && p.cool === 0) p.reloadT = wp.reload;
-    else if ((inp.btn & BTN.RELOAD) && p.ammo[p.cur] < wp.mag) p.reloadT = wp.reload;
+    if (p.ammo[sl] === 0 && p.cool === 0) p.reloadT = wp.reload;
+    else if ((inp.btn & BTN.RELOAD) && p.ammo[sl] < wp.mag) p.reloadT = wp.reload;
     else if ((inp.btn & BTN.FIRE) && p.cool === 0) {
-      p.ammo[p.cur]--; p.cool = wp.interval; out |= 1;
+      p.ammo[sl]--; p.cool = wp.interval; out |= 1;
     }
   }
   if ((inp.btn & BTN.NADE) && p.nadeCd === 0) { p.nadeCd = NADE.cd; out |= 2; }

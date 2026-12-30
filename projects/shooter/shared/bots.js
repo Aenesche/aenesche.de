@@ -1,6 +1,6 @@
 /* Bots: Laufwege über Distanzfelder, dazu ein bisschen Ziel- und Schießverhalten.
    Die Felder werden häppchenweise gerechnet, damit kein Tick aus dem Takt gerät. */
-import { W, H, D, VOX, GROUND, BTN, MOVE } from './const.js';
+import { W, H, D, VOX, GROUND, BTN, WEAPONS } from './const.js';
 import { eyeOf, heightOf } from './physics.js';
 
 const NX = W / 2, NZ = D / 2, NC = NX * NZ;
@@ -119,7 +119,7 @@ export class Nav {
 
 export function newBrain(rnd) {
   return {
-    field: -1, target: null, seen: 0, react: 0, skill: 0.35 + rnd() * 0.65,
+    field: -1, target: null, seen: 0, react: 0, fresh: 0, skill: 0.1 + rnd() * 0.6,
     strafe: 1, strafeT: 0, stuck: 0, lx: 0, lz: 0, giveUp: 0, errX: 0, errY: 0, wx: 0, wz: 0,
     inp: { seq: 0, btn: 0, f: 0, s: 0, yaw: 0, pitch: 0, weapon: 0, view: 0 }, wp: { x: 0, z: 0, up: 0 }, think: Math.floor(rnd() * 12),
   };
@@ -137,29 +137,35 @@ export function botInput(arena, e) {
   if (t && b.seen > 0) {
     b.seen--;
     if (b.react > 0) b.react--;
+    if (b.fresh > 0) b.fresh--;
     const dx = t.p.x - p.x, dz = t.p.z - p.z;
     const dist = Math.sqrt(dx * dx + dz * dz) + 0.01;
     const dy = t.p.y + heightOf(t.p) * 0.62 - (p.y + eyeOf(p));
-    if (inp.seq % 20 === 0) {
-      const err = (1.15 - b.skill) * 0.055;
+    if (inp.seq % 24 === 0) {
+      // Zielfehler: größer bei schnellen Gegnern, direkt nach dem Entdecken und auf Distanz
+      const tv = Math.sqrt(t.p.vx * t.p.vx + t.p.vz * t.p.vz);
+      const err = (1.15 - b.skill) * (0.045 + Math.min(0.06, tv * 0.006) + (t.p.ground ? 0 : 0.02)) * (b.fresh > 0 ? 1.8 : 1);
       b.errX = (rnd() - 0.5) * 2 * err; b.errY = (rnd() - 0.5) * err;
     }
     yaw = Math.atan2(-dx, -dz) + b.errX; pitch = Math.atan2(dy, dist) + b.errY;
     engaged = true;
-    let w = dist < 9 ? 1 : dist > 34 && b.skill > 0.6 ? 2 : 0;
+    // Platz 0: Dauerfeuer, 1: nah, 2: weit oder Spezial, 3: Sprengstoff
+    let w = dist < 9 ? 1 : dist > 34 && b.skill > 0.45 ? 2 : 0;
     if (e.rocketT > 0) { e.rocketT--; w = 3; }
     else if (dist > 9 && dist < 40 && rnd() < arena.botRocketChance) e.rocketT = 70;
     inp.weapon = w;
     const off = Math.abs(wrap(yaw - e.yaw)) + Math.abs(pitch - e.pitch);
-    if (b.react === 0 && off < 0.07 && b.seen > 100) {
+    if (b.react === 0 && off < 0.09 && b.seen > 100) {
       // Dauerfeuer in kurzen Stößen
-      if (w !== 0 || (inp.seq + e.id * 13) % 50 < 16 + b.skill * 16) inp.btn |= BTN.FIRE;
+      if (w !== 0 || (inp.seq + e.id * 13) % 60 < 14 + b.skill * 18) inp.btn |= BTN.FIRE;
       if (w === 2) inp.btn |= BTN.ZOOM;
     }
     if (b.strafeT-- <= 0) { b.strafeT = 20 + rnd() * 50; b.strafe = rnd() < 0.5 ? -1 : 1; if (rnd() < 0.18) inp.btn |= BTN.JUMP; }
     inp.s = b.strafe * 0.9;
     inp.f = dist > 16 ? 0.7 : dist < 5 ? -0.6 : 0;
     if (dist > 8 && dist < 24 && rnd() < arena.botNadeChance) { inp.btn |= BTN.NADE; pitch += 0.25; }
+    if (p.abCd === 0 && p.char !== 1 && p.char !== 3 && rnd() < arena.botAbilityChance) inp.btn |= BTN.ABILITY;
+    if (p.ult > 4 && b.react === 0 && rnd() < arena.botAbilityChance * 1.5) inp.btn |= BTN.ULT;
   }
 
   // Laufen
@@ -175,7 +181,7 @@ export function botInput(arena, e) {
       inp.f = off < 1.2 ? 1 : 0.2;
       if (b.wp.up >= 2 && b.stuck > 4) inp.btn |= BTN.JUMP;
     } else if (b.giveUp > 30) { inp.f = 1; yaw = e.yaw + (rnd() < 0.05 ? 1.5 : 0); }
-    if (p.ammo[p.cur] < 6 && p.cur === 0) inp.btn |= BTN.RELOAD;
+    if (p.ammo[p.slot] < WEAPONS[p.cur].mag * 0.3) inp.btn |= BTN.RELOAD;
   }
   // Festgelaufen?
   const mv = Math.abs(p.x - b.lx) + Math.abs(p.z - b.lz);
@@ -185,7 +191,7 @@ export function botInput(arena, e) {
   if (b.stuck > 90) { b.stuck = 0; b.field = -1; b.strafe *= -1; }
 
   // Drehen mit begrenztem Tempo
-  const rate = engaged ? 0.07 + b.skill * 0.1 : 0.16;
+  const rate = engaged ? 0.045 + b.skill * 0.075 : 0.14;
   const dyaw = wrap(yaw - e.yaw), dp = pitch - e.pitch;
   inp.yaw = e.yaw + Math.max(-rate, Math.min(rate, dyaw));
   inp.pitch = Math.max(-1.4, Math.min(1.4, e.pitch + Math.max(-rate, Math.min(rate, dp))));
@@ -210,8 +216,8 @@ function look(arena, e) {
   }
   for (const o of [c0, c1, c2]) {
     if (!o) continue;
-    if (arena.world.clearLine(p.x, ey, p.z, o.p.x, o.p.y + heightOf(o.p) * 0.7, o.p.z)) {
-      if (b.target !== o || b.seen <= 0) b.react = Math.round(38 - b.skill * 20);
+    if (arena.sees(p.x, ey, p.z, o.p.x, o.p.y + heightOf(o.p) * 0.7, o.p.z)) {
+      if (b.target !== o || b.seen <= 0) { b.react = Math.round(52 - b.skill * 26); b.fresh = 50; }
       b.target = o; b.seen = 118;
       return;
     }

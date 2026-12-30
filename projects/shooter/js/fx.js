@@ -1,17 +1,37 @@
 /* Trümmer, Staub, Leuchtspuren und einstürzende Gebäudeteile. Alles aus festen
    Vorräten: ist einer voll, wird der älteste Eintrag überschrieben. */
 import * as THREE from 'three';
-import { W, H, D, VOX, MATS } from '../shared/const.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { W, H, D, VOX, MATS, ABIL, SMOKE, SCAN, BALL_DELAY } from '../shared/const.js';
 import { meshBox } from './mesher.js';
-import { ballGeometry, box, merge } from './viewmodel.js';
+import { ballGeometry, bladeGeometry, box, merge, paint } from './viewmodel.js';
 
 const WD = W * D, NC = 2200, NP = 420, NT = 160, G = 18;
 const R = (a) => (Math.random() - 0.5) * 2 * a;
-const c = new THREE.Color(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), m4 = new THREE.Matrix4();
+const col = new THREE.Color(), c = new THREE.Color(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), m4 = new THREE.Matrix4();
 const m5 = new THREE.Matrix4(), Z = new THREE.Vector3(0, 0, 1);
 const matCol = MATS.map((m) => new THREE.Color(m ? m.color : 0));
-const TRACE = [[0xffd86b, 0.018, 5, 190], [0xffc070, 0.014, 3, 170], [0xaee4ff, 0.03, 40, 420], [0xffffff, 0.02, 4, 200]].map(([k, ...r]) => [new THREE.Color(k), ...r]);
+const TRACE = [[0xffd86b, 0.018, 5, 190], [0xffc070, 0.014, 3, 170], [0xaee4ff, 0.03, 40, 420], [0xffffff, 0.02, 4, 200],
+  [0xdff6ff, 0.012, 2.5, 180], [0xffa24a, 0.026, 9, 260], [0xffffff, 0.02, 4, 200], [0xffffff, 0.02, 4, 200], [0xffffff, 0.02, 4, 200]].map(([k, ...r]) => [new THREE.Color(k), ...r]);
 
+const PAINT = [0x7d52c4, 0xe0559f, 0x28b3a4, 0xf0a63a], ease = (k) => 1 - (1 - k) * (1 - k) * (1 - k);
+const flatRing = (a, b, seg = 64) => new THREE.RingGeometry(a, b, seg).rotateX(-Math.PI / 2);
+const RING = flatRing(0.93, 1), DISC = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2), DOME = new THREE.SphereGeometry(1, 32, 12, 0, 6.2832, 0, 1.5708);
+const BEAM = new THREE.CylinderGeometry(0.35, 0.35, 28, 12, 1, true);
+const HAZ = mergeGeometries(Array.from({ length: 16 }, (_, i) => new THREE.RingGeometry(0.88, 1.02, 6, 1, (i / 16) * 6.2832, 0.24).rotateX(-Math.PI / 2)));
+const CHEV = (() => { const a = new THREE.Shape(); a.moveTo(0, 1); a.lineTo(1, 0); a.lineTo(1, -0.5); a.lineTo(0, 0.5); a.lineTo(-1, -0.5); a.lineTo(-1, 0); return new THREE.ShapeGeometry(a).rotateX(-Math.PI / 2); })();
+const ball = (r, col2, y = 0, d = 2) => paint(new THREE.IcosahedronGeometry(r, d).translate(0, y, 0), col2);
+const stickyGeometry = () => merge([-0.075, 0, 0.075].map((x) => box(0.068, 0.068, 0.24, x, 0, 0, 0xc8382c)).concat([box(0.24, 0.08, 0.05, 0, 0, 0.05, 0x23262b), box(0.24, 0.08, 0.05, 0, 0, -0.06, 0x23262b), box(0.13, 0.07, 0.12, 0, 0.065, 0, 0xf5b71c)]));
+const wreckGeometry = () => merge([ball(1.5, 0x3a3f47), box(1.1, 0.5, 1.1, 0, 1.45, 0, 0x2a2d33), box(0.6, 0.5, 0.6, 0, 1.85, 0, 0xf2b51d),
+  ...Array.from({ length: 7 }, (_, i) => box(i % 2 ? 0.16 : 0.42, 0.62, i % 2 ? 0.42 : 0.16, 0, 2.3 + i * 0.5, 0, 0x8d959c)),
+  ...Array.from({ length: 12 }, (_, i) => box(0.5, 0.34, 0.14, Math.sin(i * 0.5236) * 1.46, 0, Math.cos(i * 0.5236) * 1.46, i % 2 ? 0xf2b51d : 0x1d1f23, 0, i * 0.5236))]);
+const bombGeometry = () => merge([box(0.3, 0.3, 0.5, 0, 0, 0, 0xd8322a), box(0.31, 0.31, 0.1, 0, 0, -0.05, 0xf3efe2), box(0.2, 0.2, 0.14, 0, 0, 0.3, 0x26282c), box(0.42, 0.03, 0.2, 0, 0, -0.32, 0x26282c), box(0.03, 0.42, 0.2, 0, 0, -0.32, 0x26282c)]);
+
+function cloudMaterial() {
+  const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
+  m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * 0.3;'); };
+  return m;
+}
 export class Fx {
   constructor(view) {
     this.view = view;
@@ -53,9 +73,16 @@ export class Fx {
     this.td = new Float32Array(NT * 10); // start, richtung, länge, weg, art, aktiv
     this.ti = 0;
     view.scene.add(this.cubes, this.puffs, this.trace);
-    this.proj = new Map(); this.pool = [[], []];
+    this.proj = new Map(); this.pool = [[], [], [], [], [], []];
     this.projMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-    this.projGeo = [ballGeometry(0.22), merge([box(0.14, 0.2, 0.14, 0, 0, 0, 0xd1382c), box(0.15, 0.05, 0.15, 0, 0, 0, 0xf3efe2), box(0.05, 0.07, 0.05, 0, 0.13, 0, 0x26282c)])];
+    this.projGeo = [ballGeometry(0.22), merge([box(0.14, 0.2, 0.14, 0, 0, 0, 0xd1382c), box(0.15, 0.05, 0.15, 0, 0, 0, 0xf3efe2), box(0.05, 0.07, 0.05, 0, 0.13, 0, 0x26282c)]),
+      bladeGeometry(0.3), stickyGeometry(), wreckGeometry(), bombGeometry()];
+    this.blinkGeo = new THREE.SphereGeometry(0.06, 8, 6); this.blinkMat = new THREE.MeshBasicMaterial({ color: 0xff2a1a, fog: false });
+    this.marks = []; this.ropes = new Map(); this.clouds = new Map(); this.fogIn = 0;
+    this.ropeGeo = new THREE.BoxGeometry(0.065, 0.065, 1); this.ropeMat = new THREE.MeshLambertMaterial({ color: 0x2b2d31 });
+    this.hookGeo = merge([box(0.07, 0.07, 0.16, 0, 0, -0.02, 0xf2b51d), box(0.05, 0.05, 0.16, 0, 0, 0.12, 0xaeb6bd), box(0.05, 0.16, 0.05, 0, -0.07, 0.19, 0xaeb6bd), box(0.05, 0.05, 0.12, 0, -0.14, 0.14, 0xaeb6bd)]);
+    this.blobGeo = new THREE.IcosahedronGeometry(1, 1);
+    this.fogColor = view.scene.fog.color.clone(); this.fogDensity = view.scene.fog.density;
     this.falls = [];
     this.flashT = 0;
     this.clear();
@@ -77,6 +104,12 @@ export class Fx {
   }
 
   tracer(ax, ay, az, bx, by, bz, w) {
+    if (w === 7) { // Presslufthammer: Splitter und Staub statt Leuchtspur
+      c.set(0xc9c2b4);
+      for (let i = 0; i < 4; i++) this.cube(bx, by, bz, R(2.4) + (ax - bx), 1.2 + Math.random() * 2.4, R(2.4) + (az - bz), 0.04 + Math.random() * 0.07, 0.6, c);
+      this.puff(bx, by, bz, R(0.6), 0.7, R(0.6), 0.45, 0.4, 0.72, 0.68, 0.6);
+      return;
+    }
     const i = this.ti; this.ti = (i + 1) % NT;
     const o = i * 10, d = this.td, dx = bx - ax, dy = by - ay, dz = bz - az, l = Math.hypot(dx, dy, dz) || 1;
     d[o] = ax; d[o + 1] = ay; d[o + 2] = az; d[o + 3] = dx / l; d[o + 4] = dy / l; d[o + 5] = dz / l; d[o + 6] = l; d[o + 7] = 0; d[o + 8] = w; d[o + 9] = 1;
@@ -209,16 +242,24 @@ export class Fx {
 
   projectile(id, kind, x, y, z) {
     this.removeProjectile(id);
-    const m = this.pool[kind].pop() || new THREE.Mesh(this.projGeo[kind], this.projMat);
-    m.castShadow = true; m.position.set(x, y, z); m.userData.kind = kind; m.userData.t = 0;
+    let m = this.pool[kind].pop();
+    if (!m) {
+      m = new THREE.Mesh(this.projGeo[kind], this.projMat);
+      if (kind === 3) { const l = new THREE.Mesh(this.blinkGeo, this.blinkMat); l.position.set(0, 0.16, 0); m.add(l); }
+    }
+    m.castShadow = true; m.position.set(x, y, z); m.rotation.set(0, 0, 0); m.userData.kind = kind; m.userData.t = 0; m.userData.age = 0;
     this.view.scene.add(m); this.proj.set(id, m);
   }
   moveProjectile(id, x, y, z, vx, vy, vz) {
     const m = this.proj.get(id);
     if (!m) return;
     m.position.set(x, y, z);
-    if (m.userData.kind === 0) m.rotation.set(0, Math.atan2(-vx, -vz), 0);
-    else { m.rotation.x += 0.16; m.rotation.z += 0.11; }
+    const k = m.userData.kind;
+    if (k === 0) m.rotation.set(0, Math.atan2(-vx, -vz), 0);
+    else if (k === 1) { m.rotation.x += 0.16; m.rotation.z += 0.11; }
+    else if (k === 2) m.rotation.set(m.rotation.x - 0.7, Math.atan2(-vx, -vz), 0, 'YXZ');
+    else if (k === 3) { if (Math.abs(vx) + Math.abs(vy) + Math.abs(vz) > 0.5) { m.rotation.x += 0.12; m.rotation.y += 0.07; } }
+    else if (k === 5) m.rotation.set(Math.atan2(-vy, Math.hypot(vx, vz) + 0.01) , Math.atan2(vx, vz), 0, 'YXZ');
   }
   removeProjectile(id) {
     const m = this.proj.get(id);
@@ -226,9 +267,155 @@ export class Fx {
     this.view.scene.remove(m); this.proj.delete(id); this.pool[m.userData.kind].push(m);
   }
 
+  // ---------- Fähigkeiten ----------
+  /* Zeitlich begrenztes Zeichen in der Welt: fn(mesh, k 0..1, t) */
+  mark(geo, color, life, fn, opt = {}) {
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false, depthTest: opt.depth !== false, blending: opt.add ? THREE.AdditiveBlending : THREE.NormalBlending }));
+    m.renderOrder = 4; this.view.scene.add(m); this.marks.push({ m, t: 0, life, fn }); fn(m, 0, 0);
+    return m;
+  }
+  ability(kind, x, y, z, yaw, own) {
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    if (kind === ABIL.WALL) {
+      c.set(0xb0573c);
+      for (let i = 0; i < 26; i++) {
+        const a = (i / 25 - 0.5) * 4.5, px = x + rx * a, pz = z + rz * a;
+        this.puff(px, y + 0.2, pz, R(1.2), 0.8 + Math.random() * 2, R(1.2), 1.1, 0.7, 0.75, 0.62, 0.52);
+        this.cube(px, y + Math.random() * 2.4, pz, fx * R(3) + R(1), 1 + Math.random() * 3, fz * R(3) + R(1), 0.08 + Math.random() * 0.1, 0.9, c);
+      }
+    } else if (kind === ABIL.BUNKER) {
+      c.set(0xa9aba8);
+      for (let i = 0; i < 46; i++) {
+        const a = Math.random() * 6.283, r = 2.6 + Math.random() * 0.7;
+        this.puff(x + Math.cos(a) * r, y + 0.2 + Math.random() * 0.8, z + Math.sin(a) * r, Math.cos(a) * 2.4, 0.8 + Math.random() * 2, Math.sin(a) * 2.4, 1.6, 1, 0.72, 0.7, 0.66);
+        if (i % 2) this.cube(x + Math.cos(a) * r, y + Math.random() * 2.6, z + Math.sin(a) * r, Math.cos(a) * 3, 2 + Math.random() * 2, Math.sin(a) * 3, 0.1 + Math.random() * 0.12, 1.1, c);
+      }
+    } else if (kind === ABIL.HOOK) {
+      c.setRGB(1, 0.75, 0.3);
+      for (let i = 0; i < 18; i++) this.cube(x, y, z, R(5), 1 + R(4), R(5), 0.035, 0.45, c, 1);
+      this.puff(x, y, z, 0, 0.4, 0, 0.7, 0.4, 0.75, 0.72, 0.66);
+    } else if (kind === ABIL.BALL) this.target(x, y, z);
+    else if (kind === ABIL.LEAP) {
+      this.puff(x, y + 0.3, z, 0, 0, 0, 3.6, 0.1, 1, 0.8, 0.4, 2);
+      for (let i = 0; i < 22; i++) { const a = (i / 22) * 6.283; this.puff(x, y + 0.2, z, Math.cos(a) * 9, 0.7 + Math.random(), Math.sin(a) * 9, 1.1, 0.7, 0.72, 0.68, 0.6); if (i % 2) this.puff(x, y + 0.25, z, Math.cos(a) * 6, 1.6, Math.sin(a) * 6, 0.9, 0.4, 1, 0.25, 0.03, 1); }
+      this.ring(x, y + 0.12, z, 0xffb347, 4.5, 0.45);
+      this.view.flash.position.set(x, y + 1, z); this.flashT = Math.max(this.flashT, 0.7);
+      if (own) this.shake = Math.min(1, this.shake + 0.35);
+    } else if (kind === ABIL.CARPET) {
+      // Streifen aus Pfeilen, wandern in Flugrichtung
+      for (let i = 0; i < 7; i++) {
+        const d = 5 + i * 4;
+        this.mark(CHEV, 0xff4a2a, 1.7, (m, k, t) => {
+          m.position.set(x + fx * d, y + 0.14, z + fz * d); m.rotation.y = yaw;
+          const p = Math.max(0, Math.sin(t * 9 - i * 0.9)); m.scale.setScalar(1.7); m.material.opacity = (0.35 + 0.65 * p) * Math.min(1, (1 - k) * 5);
+        });
+      }
+    } else if (kind === ABIL.SCAN || kind === ABIL.PLAN) {
+      const far = kind === ABIL.PLAN ? 95 : SCAN.radius, life = kind === ABIL.PLAN ? 1.8 : 1.1;
+      for (let i = 0; i < 3; i++) this.ring(x, y + 0.2 + i * 0.7, z, 0x46d6ff, far, life, i * 0.1);
+      this.mark(DOME, 0x46d6ff, life, (m, k) => { m.position.set(x, y, z); m.scale.setScalar(0.5 + far * ease(k)); m.material.opacity = 0.2 * (1 - k); }, { add: true });
+    } else if (kind === ABIL.SMOKE) {
+      const p = PAINT[1];
+      for (let i = 0; i < 14; i++) { c.set(PAINT[i % 4]); this.cube(x, y + 0.3, z, R(7), 2 + Math.random() * 5, R(7), 0.1 + Math.random() * 0.12, 0.9, c); }
+      c.set(p); this.puff(x, y + 0.5, z, 0, 1, 0, 4, 0.5, c.r, c.g, c.b);
+    } else if (kind === ABIL.COAT) {
+      for (let i = 0; i < 40; i++) {
+        const a = (i / 40) * 12.566, h = (i / 40) * 2; c.set(PAINT[i % 4]);
+        this.cube(x + Math.cos(a) * 0.7, y + h, z + Math.sin(a) * 0.7, Math.cos(a) * 1.6 - Math.sin(a) * 2, 1.5 + Math.random() * 1.6, Math.sin(a) * 1.6 + Math.cos(a) * 2, 0.07 + Math.random() * 0.09, 0.9, c, 0.12);
+      }
+      this.ring(x, y + 0.12, z, 0xb57bff, 2.6, 0.6); this.ring(x, y + 1, z, 0xff5fae, 1.8, 0.6, 0.1);
+    }
+  }
+  ring(x, y, z, color, r, life, wait = 0) {
+    this.mark(RING, color, life + wait, (m, k, t) => {
+      const q2 = Math.max(0, (t - wait) / life); m.visible = t >= wait;
+      m.position.set(x, y, z); m.scale.set(0.3 + r * ease(q2), 1, 0.3 + r * ease(q2)); m.material.opacity = 0.9 * (1 - q2) * (1 - q2 * 0.3);
+    }, { add: true });
+  }
+  /* Warnkreis für Juris Kugel: äußerer Ring steht, innerer läuft zu, Schatten wächst */
+  target(x, y, z) {
+    const life = BALL_DELAY / 60 + 0.75, R0 = 6.4;
+    const flat = (geo, col2, fn, depth) => this.mark(geo, col2, life, (m, k, t) => { m.position.set(x, y + 0.13, z); fn(m, Math.min(1, t / life), t); }, { depth });
+    flat(DISC, 0x140c08, (m, k) => { m.position.y = y + 0.1; m.scale.set(0.8 + k * 2.6, 1, 0.8 + k * 2.6); m.material.opacity = 0.2 + 0.45 * k; });
+    flat(HAZ, 0xffb400, (m, k, t) => { m.scale.set(R0, 1, R0); m.rotation.y = t * 0.9; m.material.opacity = Math.min(1, t * 6); });
+    flat(HAZ, 0xffb400, (m, k, t) => { m.scale.set(R0, 1, R0); m.rotation.y = t * 0.9; m.material.opacity = 0.28; }, false);
+    flat(RING, 0xff3a1a, (m, k, t) => { const v = R0 * (1 - k) + 0.6; m.scale.set(v, 1, v); m.material.opacity = 0.65 + 0.35 * Math.sin(t * 24); });
+    this.mark(BEAM, 0xffa020, life, (m, k, t) => { m.position.set(x, y + 14, z); m.material.opacity = 0.16 + 0.08 * Math.sin(t * 24); }, { add: true });
+  }
+
+  /* Farbwolke: dicke undurchsichtige Klumpen, innen dazu dichter Nebel in der Wolkenfarbe */
+  smoke(id, x, y, z, ttl) {
+    this.smokeEnd(id);
+    const n = 150, m = new THREE.InstancedMesh(this.blobGeo, cloudMaterial(), n), b = [];
+    const tone = [[1, 0], [2, 0], [3, 1]][id % 3];
+    for (let i = 0; i < n; i++) {
+      // gleichmäßig über die Kugel, ein Drittel davon innen
+      const t = i + 0.5, ph = Math.acos(1 - 2 * t / n), th = 2.39996 * t, inner = i % 4 === 0, big = i % 3 === 1, rr = SMOKE.radius * (inner ? 0.42 : big ? 0.72 : 0.84);
+      b.push([Math.sin(ph) * Math.cos(th) * rr, Math.cos(ph) * rr, Math.sin(ph) * Math.sin(th) * rr, SMOKE.radius * (inner || big ? 0.27 + Math.random() * 0.06 : 0.13 + Math.random() * 0.1), Math.random() * 6.28]);
+      // Farbverlauf in Schlieren statt einzelner bunter Kugeln
+      const k = 0.5 + 0.5 * Math.sin(ph * 2.6 + Math.sin(th) * 1.3 + id);
+      m.setColorAt(i, c.set(PAINT[tone[0]]).lerp(col.set(PAINT[tone[1]]), k * k * 0.85).lerp(col.set(0xffffff), 0.12 + Math.random() * 0.12));
+    }
+    m.frustumCulled = false; m.castShadow = true;
+    this.view.scene.add(m);
+    this.clouds.set(id, { m, b, x, y, z, t: 0, ttl, r: 0, color: new THREE.Color(PAINT[tone[0]]).multiplyScalar(0.8) });
+  }
+  smokeEnd(id) {
+    const s0 = this.clouds.get(id);
+    if (!s0) return;
+    this.view.scene.remove(s0.m); s0.m.material.dispose(); s0.m.dispose(); this.clouds.delete(id);
+  }
+  stepClouds(dt) {
+    const cam = this.view.camera.position, fog = this.view.scene.fog;
+    let inside = 0, col2 = null;
+    for (const [id, s0] of this.clouds) {
+      s0.t += dt;
+      const left = s0.ttl - s0.t;
+      if (left <= 0) { this.smokeEnd(id); continue; }
+      const k = Math.min(1, 1 - Math.pow(1 - Math.min(1, s0.t / 0.45), 3)) * Math.min(1, left / 0.9);
+      s0.r = SMOKE.radius * k;
+      if (Math.random() < dt * 26) {
+        const a = Math.random() * 6.283, h = Math.random() * 1.5 - 0.4, rr = s0.r * 0.9, ch = Math.cos(h);
+        c.copy(s0.color).lerp(col.set(0xffffff), 0.3);
+        this.puff(s0.x + Math.cos(a) * ch * rr, s0.y + Math.sin(h) * rr, s0.z + Math.sin(a) * ch * rr, Math.cos(a) * 0.7, 0.35, Math.sin(a) * 0.7, 2.2, 1.3, c.r, c.g, c.b);
+      }
+      const spread = 0.35 + 0.65 * k;
+      s0.b.forEach((q0, i) => {
+        const w = s0.t * 0.8 + q0[4], z0 = Math.max(0.001, q0[3] * k * (1 + 0.1 * Math.sin(w * 1.7)));
+        m4.compose(p.set(s0.x + q0[0] * spread + Math.sin(w) * 0.2, s0.y + q0[1] * spread + Math.cos(w * 0.8) * 0.16, s0.z + q0[2] * spread + Math.cos(w) * 0.2), q.setFromEuler(e.set(w * 0.3, w * 0.24, 0)), s.set(z0, z0, z0));
+        s0.m.setMatrixAt(i, m4);
+      });
+      s0.m.instanceMatrix.needsUpdate = true;
+      const d = Math.hypot(cam.x - s0.x, cam.y - s0.y, cam.z - s0.z), v = Math.min(1, Math.max(0, (s0.r * 1.02 - d) / 0.8));
+      if (v > inside) { inside = v; col2 = s0.color; }
+    }
+    this.fogIn += (inside - this.fogIn) * Math.min(1, dt * 18);
+    if (this.fogIn < 0.004) { if (this.fogOn) { this.fogOn = false; fog.color.copy(this.fogColor); fog.density = this.fogDensity; } return; }
+    this.fogOn = true;
+    if (col2) this.fogTint = col2;
+    fog.color.copy(this.fogColor).lerp(this.fogTint, Math.min(1, this.fogIn * 1.5)); fog.density = this.fogDensity + this.fogIn * this.fogIn * 1.05;
+  }
+
+  rope(id, ax, ay, az, bx, by, bz) {
+    let r = this.ropes.get(id);
+    if (!r) {
+      r = new THREE.Group(); r.add(new THREE.Mesh(this.ropeGeo, this.ropeMat), new THREE.Mesh(this.hookGeo, this.projMat));
+      r.children[0].castShadow = true; this.view.scene.add(r); this.ropes.set(id, r);
+    }
+    s.set(bx - ax, by - ay, bz - az); const l = s.length() || 0.01;
+    r.quaternion.setFromUnitVectors(Z, s.multiplyScalar(1 / l));
+    r.position.set(ax, ay, az); r.children[0].position.z = l / 2; r.children[0].scale.z = l; r.children[1].position.z = l - 0.15;
+  }
+  ropeEnd(id) { const r = this.ropes.get(id); if (r) { this.view.scene.remove(r); this.ropes.delete(id); } }
+
   clear() {
     this.cd.fill(0); this.pd.fill(0); this.pb.fill(0); this.td.fill(0);
     for (const id of [...this.proj.keys()]) this.removeProjectile(id);
+    for (const k of this.marks) { this.view.scene.remove(k.m); k.m.material.dispose(); }
+    this.marks.length = 0; this.fogIn = 0;
+    for (const id of [...this.ropes.keys()]) this.ropeEnd(id);
+    for (const id of [...this.clouds.keys()]) this.smokeEnd(id);
+    this.stepClouds(0);
     for (const f of this.falls) for (const m of f.meshes) { this.view.scene.remove(m); m.geometry.dispose(); }
     this.falls.length = 0; this.shake = 0;
   }
@@ -239,6 +426,11 @@ export class Fx {
     this.flashT = Math.max(0, this.flashT - dt * 5);
     this.view.flash.intensity = this.flashT * 130;
     const w = this.view.world;
+    this.stepClouds(dt);
+    for (let i = this.marks.length - 1; i >= 0; i--) {
+      const k = this.marks[i]; k.t += dt;
+      if (k.t >= k.life) { this.view.scene.remove(k.m); k.m.material.dispose(); this.marks.splice(i, 1); } else k.fn(k.m, k.t / k.life, k.t);
+    }
     // Würfel
     const d = this.cd, im = this.cubes.instanceMatrix.array, ic = this.cubes.instanceColor.array;
     let n = 0;
@@ -300,12 +492,16 @@ export class Fx {
     this.trace.visible = active; this.trace.instanceMatrix.needsUpdate = true;
     // Rauchfahnen
     for (const m of this.proj.values()) {
-      m.userData.t += dt;
-      if (m.userData.t > 0.028) {
-        m.userData.t = 0;
-        const v = m.position;
-        if (m.userData.kind === 0) { this.puff(v.x, v.y, v.z, R(0.3), 0.2, R(0.3), 0.5, 0.75, 0.7, 0.67, 0.62); this.puff(v.x, v.y, v.z, R(0.3), 0, R(0.3), 0.36, 0.14, 1, 0.5, 0.1, 1); }
-        else this.cube(v.x, v.y + 0.16, v.z, R(0.8), 1, R(0.8), 0.03, 0.2, c.setRGB(1, 0.7, 0.2), 1);
+      const u = m.userData, v = m.position;
+      u.t += dt; u.age += dt;
+      if (u.kind === 3) m.children[0].visible = (u.age * (1.5 + u.age * 2.6)) % 1 < 0.5; // blinkt immer schneller
+      if (u.t > 0.028) {
+        u.t = 0;
+        if (u.kind === 0) { this.puff(v.x, v.y, v.z, R(0.3), 0.2, R(0.3), 0.5, 0.75, 0.7, 0.67, 0.62); this.puff(v.x, v.y, v.z, R(0.3), 0, R(0.3), 0.36, 0.14, 1, 0.5, 0.1, 1); }
+        else if (u.kind === 1) this.cube(v.x, v.y + 0.16, v.z, R(0.8), 1, R(0.8), 0.03, 0.2, c.setRGB(1, 0.7, 0.2), 1);
+        else if (u.kind === 2) this.cube(v.x, v.y, v.z, R(1.6), R(1.4), R(1.6), 0.03, 0.22, c.setRGB(1, 0.8, 0.4), 1);
+        else if (u.kind === 4) this.puff(v.x + R(1), v.y + 1, v.z + R(1), R(0.4), 0.4, R(0.4), 1.6, 0.6, 0.62, 0.6, 0.57);
+        else if (u.kind === 5) this.puff(v.x, v.y + 0.3, v.z, R(0.2), 0.2, R(0.2), 0.4, 0.4, 0.8, 0.77, 0.72);
       }
     }
     // Einstürzende Teile

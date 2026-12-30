@@ -1,9 +1,9 @@
-/* Binäres Protokoll. Ein Eingabepaket hat 19 Bytes, ein Gegner im Snapshot 12. */
+/* Binäres Protokoll. Ein Eingabepaket hat 19 Bytes, ein Gegner im Snapshot 13. */
 
 export const C = { INPUT: 1, PING: 2, RESPAWN: 3, BOTS: 4 };
-export const S = { WELCOME: 10, WORLD: 11, SNAP: 12, EVENTS: 13, PONG: 14, KILLCAM: 15 };
-export const EV = { SHOT: 1, CARVE: 2, PROJ: 3, PROJ_END: 4, HIT: 5, KILL: 6, DMG: 7, SPAWN: 8 };
-export const ENT_BYTES = 12;
+export const S = { WELCOME: 10, WORLD: 11, SNAP: 12, EVENTS: 13, PONG: 14, KILLCAM: 15, BODIES: 16, BODYFULL: 17 };
+export const EV = { SHOT: 1, CARVE: 2, PROJ: 3, PROJ_END: 4, HIT: 5, KILL: 6, DMG: 7, SPAWN: 8, SPLIT: 9, BAKE: 10, ABIL: 11, BUILD: 12, REVEAL: 13, PMOVE: 14 };
+export const ENT_BYTES = 13;
 export const INPUT_BYTES = 19;
 
 const TAU = Math.PI * 2;
@@ -65,30 +65,38 @@ export function readInput(r) {
   return i;
 }
 
-export const ENTF = { CROUCH: 4, GROUND: 8, FIRE: 16, SLIDE: 32, SAFE: 64 };
+export const ENTF = { SHIELD: 1, HOOK: 2, CROUCH: 4, GROUND: 8, FIRE: 16, SLIDE: 32, SAFE: 64 };
 export function writeEnt(w, e) {
   const p = e.p;
   w.u16(e.id).vec(p.x, p.y, p.z).ang(e.yaw).i8(Math.round(e.pitch * 80))
-    .u8(p.cur | (p.crouch ? 4 : 0) | (p.ground ? 8 : 0) | (e.firing > 0 ? 16 : 0) | (p.slideT > 0 ? 32 : 0) | (e.protect > 0 ? 64 : 0));
+    .u8((p.shield > 0 ? 1 : 0) | (p.hookT > 0 ? 2 : 0) | (p.crouch ? 4 : 0) | (p.ground ? 8 : 0) | (e.firing > 0 ? 16 : 0) | (p.slideT > 0 ? 32 : 0) | (e.protect > 0 ? 64 : 0)).u8(p.cur);
 }
 export function readEnt(r) {
-  const id = r.u16(), x = r.pos(), y = r.pos(), z = r.pos(), yaw = r.ang(), pitch = r.i8() / 80, fl = r.u8();
-  return { id, x, y, z, yaw, pitch, fl };
+  const id = r.u16(), x = r.pos(), y = r.pos(), z = r.pos(), yaw = r.ang(), pitch = r.i8() / 80, fl = r.u8(), w = r.u8();
+  return { id, x, y, z, yaw, pitch, fl, w };
 }
 
 export function writeSelf(w, e) {
   const p = e.p;
   w.f32(p.x).f32(p.y).f32(p.z).f32(p.vx).f32(p.vy).f32(p.vz)
     .u8((p.ground ? 1 : 0) | (p.crouch ? 2 : 0) | (p.crouchHeld ? 4 : 0) | (e.alive ? 8 : 0))
-    .u8(p.slideT).u8(p.slideCd).u8(p.cur).u8(p.ammo[0]).u8(p.ammo[1]).u8(p.ammo[2]).u8(p.ammo[3])
-    .u8(p.cool).u8(p.reloadT).u16(p.nadeCd).u8(Math.max(0, Math.ceil(e.hp)));
+    .u8(p.slideT).u8(p.slideCd).u8(p.slot);
+  for (let i = 0; i < 4; i++) w.u8(p.loadout[i]).u8(p.ammo[i]);
+  w.u8(p.cool).u8(p.reloadT).u16(p.nadeCd).u8(Math.max(0, Math.ceil(e.hp)))
+    .u8(p.char).u16(p.abCd).u8(p.ult).u16(p.haste).u8(Math.ceil(p.shield)).u8(p.hookT);
+  if (p.hookT) w.f32(p.hx).f32(p.hy).f32(p.hz);
 }
 export function readSelf(r) {
   const s = { x: r.f32(), y: r.f32(), z: r.f32(), vx: r.f32(), vy: r.f32(), vz: r.f32() };
   const f = r.u8();
   s.ground = !!(f & 1); s.crouch = !!(f & 2); s.crouchHeld = !!(f & 4);
   const alive = !!(f & 8);
-  s.slideT = r.u8(); s.slideCd = r.u8(); s.cur = r.u8(); s.ammo = [r.u8(), r.u8(), r.u8(), r.u8()];
+  s.slideT = r.u8(); s.slideCd = r.u8(); s.slot = r.u8(); s.loadout = []; s.ammo = [];
+  for (let i = 0; i < 4; i++) { s.loadout.push(r.u8()); s.ammo.push(r.u8()); }
+  s.cur = s.loadout[s.slot];
   s.cool = r.u8(); s.reloadT = r.u8(); s.nadeCd = r.u16();
-  return { state: s, alive, hp: r.u8() };
+  const hp = r.u8();
+  s.char = r.u8(); s.abCd = r.u16(); s.ult = r.u8(); s.haste = r.u16(); s.shield = r.u8(); s.hookT = r.u8();
+  if (s.hookT) { s.hx = r.f32(); s.hy = r.f32(); s.hz = r.f32(); }
+  return { state: s, alive, hp };
 }

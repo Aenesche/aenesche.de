@@ -1,11 +1,12 @@
 /* Menü, HUD und Dialoge. Reines DOM, kennt weder Netz noch 3D. */
-import { WEAPONS } from '../shared/const.js';
+import { WEAPONS, CHARS, CAUSE, COAT } from '../shared/const.js';
+import { Locker, coin } from './locker.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const KEY = 'bruchbude.settings';
 const DEFAULTS = { sens: 1, fov: 85, volume: 0.45, quality: 'auto', invertY: false, touchFire: true };
-const CAUSES = [...WEAPONS.map((w) => w.name), 'Granate', 'Trümmer'];
+const CAUSES = Object.assign(WEAPONS.map((w) => w.name), { [CAUSE.NADE]: 'Granate', [CAUSE.CRUSH]: 'Trümmer', [CAUSE.ABILITY]: 'Fähigkeit' });
 const de = (n, d = 0) => (Number.isFinite(n) ? n.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }) : '–');
 const ram = (mb) => (mb >= 1024 ? de(mb / 1024, 1) + ' GB' : de(mb) + ' MB');
 
@@ -23,6 +24,7 @@ export class UI {
       const saved = JSON.parse(localStorage.getItem(KEY)) || {};
       for (const k in DEFAULTS) if (typeof saved[k] === typeof DEFAULTS[k]) this.settings[k] = saved[k];
     } catch { /* kaputte Einstellungen ignorieren */ }
+    this.sfx = null;
     this.build();
   }
 
@@ -45,23 +47,47 @@ export class UI {
     $('b-stats').onclick = () => this.toggleStats();
     $('sv-edit').querySelector('form').onsubmit = (e) => { e.preventDefault(); this.saveUrl(); };
 
-    WEAPONS.forEach((w, i) => {
+    for (let i = 0; i < 4; i++) {
       const b = el('button'); b.dataset.w = i;
-      b.append(el('kbd', '', i + 1), document.createTextNode(w.name));
+      b.append(el('kbd', '', i + 1), document.createTextNode(''));
       $('weapons').append(b);
+    }
+    CHARS.forEach((c, i) => {
+      const b = el('button'); b.append(el('kbd', '', i + 1), document.createTextNode(c.name)); b.onclick = () => this.pickChar(i);
+      $('pick').append(b);
     });
+    const kit = el('button', '', 'Waffen'); kit.prepend(el('kbd', '', 'B')); kit.onclick = () => this.onKit?.(); $('pick').append(kit, el('small', '', 'Gilt ab dem nächsten Leben'));
+    $('b-kit').onclick = () => this.openKit();
     this.wbtn = [...$('weapons').children];
-    this.dirs = Array.from({ length: 6 }, () => { const i = el('i'); $('dmgdirs').append(i); return i; });
-    this.dirN = 0;
+    this.dirs = Array.from({ length: 6 }, () => { const i = el('i'); $('dmgdirs').append(i); return { e: i, id: 0, t: -1e9, ms: 1, x: 0, z: 0, dmg: 0, on: false }; });
 
     const keys = matchMedia('(pointer: coarse)').matches
-      ? [['Links ziehen', 'Laufen'], ['Rechts ziehen', 'Umsehen'], ['Fadenkreuz-Knopf', 'Schießen, beim Halten weiter zielen'], ['Pfeil runter', 'Ducken, im Lauf rutschen'], ['Waffenname', 'Waffe wechseln']]
-      : [['WASD', 'Laufen'], ['Leertaste', 'Springen, halten zum Weiterhüpfen'], ['Shift / C', 'Ducken, im Lauf rutschen'], ['Maus links', 'Schießen'], ['Maus rechts', 'Zielen'], ['1-4 / Mausrad', 'Waffe wechseln'], ['R', 'Nachladen'], ['G / Q', 'Granate'], ['Tab', 'Punktestand'], ['F2', 'Server-Anzeige']];
+      ? [['Links ziehen', 'Laufen'], ['Rechts ziehen', 'Umsehen'], ['Fadenkreuz-Knopf', 'Schießen, beim Halten weiter zielen'], ['Pfeil runter', 'Ducken, im Lauf rutschen'], ['Waffenname', 'Waffe wechseln'], ['E und X', 'Fähigkeit und Ultimate']]
+      : [['WASD', 'Laufen'], ['Leertaste', 'Springen, halten zum Weiterhüpfen'], ['Shift / C', 'Ducken, im Lauf rutschen'], ['Maus links', 'Schießen'], ['Maus rechts', 'Zielen'], ['1-4 / Mausrad', 'Waffe wechseln'], ['E', 'Fähigkeit deiner Figur'], ['X / F', 'Ultimate, wenn die Punkte reichen'], ['R', 'Nachladen'], ['G / Q', 'Granate'], ['B', 'Figur und Waffen ändern'], ['Tab', 'Punktestand'], ['F2', 'Server-Anzeige']];
     for (const [k, v] of keys) $('keys').append(el('dt', '', k), el('dd', '', v));
 
     this.buildSettings();
+    this.locker = new Locker(this); this.drawPick();
     this.tab('server');
     this.setUser(null); this.setServer({ state: 'checking' }); this.setTop([]);
+  }
+
+  // ── Figur, Ausrüstung, Münzen ──
+  setAccount(a) { this.locker.setAccount(a); this.drawPick(); }
+  openKit() { this.locker.open('gear', true); }
+  pickChar(i) { if (i !== this.locker.look.char) this.locker.equip({ char: i }); }
+  drawPick() { if (this.locker) [...$('pick').querySelectorAll('button')].forEach((b, i) => b.classList.toggle('on', i === this.locker.look.char)); }
+  coins(total, add, why) {
+    const l = this.locker;
+    if (l.acc) { l.acc.coins = total; l.coins(); }
+    if (!add) return;
+    this.sfx?.coins?.();
+    const box = $('coinpop'), now = performance.now();
+    // schnelle Folgen zusammenzählen
+    if (this.cp && this.cp.why === (why || '') && now - this.cp.t < 1500 && this.cp.e.isConnected) { this.cp.n += add; clearTimeout(this.cp.k); }
+    else { this.cp = { n: add, why: why || '', e: el('div') }; box.prepend(this.cp.e); while (box.children.length > 3) box.lastChild.remove(); }
+    const c = this.cp; c.t = now; c.e.replaceChildren(coin('+' + de(c.n)), ...(why ? [' ' + why] : []));
+    c.k = setTimeout(() => c.e.remove(), 2400);
   }
 
   tab(name) {
@@ -103,10 +129,11 @@ export class UI {
   menu(show) {
     $('menu').hidden = !show;
     if (show) { $('settings').parentNode !== document.querySelector('[data-pane=set]') && document.querySelector('[data-pane=set]').append($('settings')); this.hud(false); this.pause(false); this.score([], false); }
+    this.locker.close(); this.locker.stage();
   }
 
   setUser(u) {
-    this.user = u;
+    this.user = u; if (this.locker?.tab) this.locker.draw();
     const w = $('who'); w.replaceChildren();
     if (u) w.append('Eingeloggt als ', el('b', '', u.name));
     else {
@@ -126,6 +153,7 @@ export class UI {
       checking: 'Server wird gesucht …',
       online: 'Server läuft',
       offline: 'Der Server antwortet nicht. Laptop aus oder Tunnel zu?',
+      old: 'Der Server läuft noch mit der alten Version. Er braucht ein Update.',
     }[sv.state];
     if (sv.state === 'offline') { const b = el('button', '', 'Nochmal prüfen'); b.onclick = () => this.h.saveServer?.(sv.url || ''); line.append(b); }
     if (sv.state === 'online') {
@@ -154,7 +182,7 @@ export class UI {
       b.setAttribute('aria-disabled', String(!on));
       b.classList.toggle('lead', on && m === 'live');
       const n = a.find((x) => x.mode === m)?.humans || 0;
-      em.textContent = !on ? { none: 'kein Server', checking: 'suche …', offline: 'offline' }[sv.state]
+      em.textContent = !on ? { none: 'kein Server', checking: 'suche …', offline: 'offline', old: 'braucht Update' }[sv.state]
         : !this.user ? 'mit Login' : n ? `${n} online` : 'gerade leer';
     }
   }
@@ -189,7 +217,7 @@ export class UI {
   }
   pause(show) {
     $('pause').hidden = !show;
-    if (show) $('pauseset').append($('settings'));
+    if (show) $('pauseset').append($('settings')); else if (this.locker.kit) this.locker.close();
   }
 
   /* ── HUD ── */
@@ -202,16 +230,38 @@ export class UI {
       $('life').classList.toggle('low', hp <= 35);
       $('hurt').style.opacity = s.alive === false ? 0 : hp < 45 ? (45 - hp) / 60 : 0;
     });
-    this.put('w', s.weapon, (w) => { this.wbtn.forEach((b, i) => b.classList.toggle('on', i === w)); });
-    this.put('ammo', s.ammo * 1000 + s.mag, () => {
-      const a = $('ammonum'); a.firstChild.textContent = s.ammo; a.lastChild.textContent = s.mag;
-      $('ammo').classList.toggle('low', s.ammo <= s.mag * 0.2);
+    this.put('sh', Math.round((s.shield || 0) / COAT.shield * 50), (v) => { $('shield').firstChild.style.transform = `scaleX(${Math.min(1, v / 50)})`; $('shield').classList.toggle('on', v > 0); });
+    this.put('haste', !!s.haste, (v) => $('life').classList.toggle('haste', v));
+    if (s.loadout) this.put('lo', s.loadout.join(), () => { this.wbtn.forEach((b, i) => { b.lastChild.textContent = WEAPONS[s.loadout[i]].name; }); });
+    this.put('w', s.slot, (w) => { this.wbtn.forEach((b, i) => b.classList.toggle('on', i === w)); });
+    const ammo = s.ammo[s.slot];
+    this.put('ammo', ammo * 1000 + s.mag, () => {
+      const a = $('ammonum'); a.firstChild.textContent = ammo; a.lastChild.textContent = s.mag;
+      $('ammo').classList.toggle('low', ammo <= s.mag * 0.2);
     });
+    for (const [i, n] of (s.loadout ? s.ammo.entries() : [])) this.put('em' + i, n === 0, (v) => this.wbtn[i].classList.toggle('empty', v));
+    if (s.char !== undefined) {
+      const c = CHARS[s.char];
+      this.put('ch', s.char, () => {
+        for (const [k, a] of [['e', c.e], ['x', c.x]]) $('sk-' + k).querySelector('span').textContent = a.name;
+        document.querySelector('[data-t=ability]').setAttribute('aria-label', c.e.name); document.querySelector('[data-t=ult]').setAttribute('aria-label', c.x.name);
+      });
+      const eOk = s.abCd >= 1, uMax = s.ultMax || c.x.cost, u = Math.min(uMax, s.ult), xOk = u >= uMax;
+      this.skill('e', s.abCd, eOk, eOk ? 'bereit' : Math.max(1, Math.ceil(s.abSec)) + ' s');
+      this.skill('x', u / uMax, xOk, xOk ? 'bereit' : `${Math.floor(u)}/${uMax}`);
+    }
     this.put('rel', Math.round((s.reload || 0) * 50), (v) => { $('reload').firstChild.style.transform = `scaleX(${v / 50})`; });
     this.put('nade', Math.round(s.nade * 50), (v) => {
       $('nade').querySelector('i').style.transform = `scaleX(${v / 50})`; $('nade').classList.toggle('ready', v === 50);
       document.querySelector('[data-t=nade]').style.opacity = v === 50 ? 1 : 0.45;
     });
+  }
+
+  skill(k, part, ok, text) {
+    const t = document.querySelector(k === 'e' ? '[data-t=ability]' : '[data-t=ult]'), d = $('sk-' + k);
+    this.put('sp' + k, Math.round(Math.max(0, Math.min(1, part)) * 60), (v) => { d.firstElementChild.style.transform = `scaleX(${v / 60})`; t.firstElementChild.style.transform = `scaleY(${v / 60})`; });
+    this.put('so' + k, ok, (v) => { d.classList.toggle('ready', v); t.classList.toggle('ready', v); });
+    this.put('st' + k, text, () => { d.lastElementChild.textContent = text; t.lastElementChild.textContent = ok ? k.toUpperCase() : text.replace(' s', ''); });
   }
 
   crosshair(c) {
@@ -240,17 +290,31 @@ export class UI {
     e.animate([{ transform: `translate(${x}px,0)`, opacity: 1 }, { transform: `translate(${x + 8}px,-16px)`, opacity: 1, offset: 0.6 }, { transform: `translate(${x + 12}px,-34px)`, opacity: 0 }], { duration: 850, easing: 'ease-out' }).onfinish = () => e.remove();
   }
 
-  damageFrom(angle, dmg) {
-    const i = this.dirs[this.dirN++ % this.dirs.length];
-    i.style.transform = `rotate(${angle}rad)`;
-    i.getAnimations().forEach((a) => a.cancel());
-    i.animate([{ opacity: Math.min(1, 0.55 + dmg / 60) }, { opacity: 0 }], { duration: 1100, easing: 'ease-in' });
+  /* Merkt sich den Ort des Schützen. aimHurt() dreht die Pfeile in jedem Bild nach,
+     deshalb zeigen sie auch beim Umdrehen und Laufen weiter auf ihn. */
+  hurtFrom(id, x, z, dmg) {
+    const now = performance.now();
+    let d = this.dirs.find((q) => q.id === id && now - q.t < q.ms);
+    if (!d) d = this.dirs.reduce((a, q) => (q.t < a.t ? q : a));
+    const sum = d.id === id && now - d.t < d.ms ? d.dmg * 0.6 + dmg : dmg;
+    Object.assign(d, { id, x, z, t: now, dmg: sum, ms: 2600 });
+    d.e.style.setProperty('--k', Math.min(1.5, 0.85 + sum / 70));
+  }
+  aimHurt(yaw, x, z) {
+    const now = performance.now();
+    for (const d of this.dirs) {
+      const f = (now - d.t) / d.ms, on = f < 1 && !this.dead;
+      if (!on) { if (d.on) { d.on = false; d.e.style.opacity = 0; } continue; }
+      d.on = true;
+      d.e.style.opacity = f < 0.55 ? 1 : (1 - f) / 0.45;
+      d.e.style.transform = `rotate(${yaw - Math.atan2(-(d.x - x), -(d.z - z))}rad)`;
+    }
   }
 
   feed(k) {
     const f = $('feed'), d = el('div', [k.head ? 'head' : '', k.mine || ''].join(' ').trim());
     const own = !k.killer || k.killer === k.victim;
-    if (own) d.append(k.victim, el('span', '', k.cause === 5 ? 'von Trümmern begraben' : 'selbst erledigt'));
+    if (own) d.append(k.victim, el('span', '', k.cause === CAUSE.CRUSH ? 'von Trümmern begraben' : 'selbst erledigt'));
     else d.append(k.killer, el('span', '', CAUSES[k.cause] + (k.head ? ', Kopf' : '')), k.victim);
     // eigene Meldungen nie von Botgefechten verdrängen lassen
     f.prepend(d);
@@ -284,11 +348,12 @@ export class UI {
   }
 
   death(d) {
+    if (d && !this.dead) this.deadAt = performance.now();
     this.dead = !!d;
     this.put('death', !!d, (v) => { $('death').hidden = !v; if (v) $('hurt').style.opacity = 0; });
     if (!d) return;
     const own = !d.killer;
-    this.put('dk', d.killer + '|' + d.cause, () => { $('death').querySelector('strong').textContent = own ? (d.cause === 5 ? 'Von Trümmern begraben' : 'Selbst erledigt') : `Erledigt von ${d.killer}`; });
+    this.put('dk', d.killer + '|' + d.cause, () => { $('death').querySelector('strong').textContent = own ? (d.cause === CAUSE.CRUSH ? 'Von Trümmern begraben' : 'Selbst erledigt') : `Erledigt von ${d.killer}`; });
     const cause = own ? '' : (CAUSES[d.cause] || '') + ', ';
     this.put('ds', cause + Math.ceil(d.seconds), () => {
       const s = Math.max(0, Math.ceil(d.seconds));

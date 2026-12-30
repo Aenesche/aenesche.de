@@ -1,9 +1,9 @@
 /* Tastatur, Maus und Touch. sample() liefert den Zustand für einen Tick. */
-import { BTN, WEAPONS } from '../shared/const.js';
+import { BTN } from '../shared/const.js';
 
-const KEYS = { Space: BTN.JUMP, ShiftLeft: BTN.CROUCH, ShiftRight: BTN.CROUCH, KeyC: BTN.CROUCH, ControlLeft: BTN.CROUCH, KeyR: BTN.RELOAD, KeyG: BTN.NADE, KeyQ: BTN.NADE };
+const KEYS = { Space: BTN.JUMP, ShiftLeft: BTN.CROUCH, ShiftRight: BTN.CROUCH, KeyC: BTN.CROUCH, ControlLeft: BTN.CROUCH, KeyR: BTN.RELOAD, KeyG: BTN.NADE, KeyQ: BTN.NADE, KeyE: BTN.ABILITY, KeyX: BTN.ULT, KeyF: BTN.ULT };
 const MOVE = { KeyW: 'u', ArrowUp: 'u', KeyS: 'd', ArrowDown: 'd', KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r' };
-const TBTN = { fire: BTN.FIRE, jump: BTN.JUMP, crouch: BTN.CROUCH, reload: BTN.RELOAD, nade: BTN.NADE };
+const TBTN = { fire: BTN.FIRE, jump: BTN.JUMP, crouch: BTN.CROUCH, reload: BTN.RELOAD, nade: BTN.NADE, ability: BTN.ABILITY, ult: BTN.ULT };
 const $ = (id) => document.getElementById(id);
 
 export class Input {
@@ -19,6 +19,7 @@ export class Input {
     this.touch = false; this.setTouch(matchMedia('(pointer: coarse)').matches);
     this.unlockAt = 0; this.wheelAt = 0;
     this.bindKeys(); this.bindMouse(); this.bindTouch();
+    ui.onKit = () => this.openKit();
   }
 
   setTouch(v) {
@@ -88,7 +89,7 @@ export class Input {
   bindKeys() {
     addEventListener('keydown', (e) => {
       if (!this.on || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) {
-        if (e.code === 'Escape' && !e.repeat && this.escFree()) this.onEscape?.();
+        if (e.code === 'Escape' && !e.repeat && this.escFree()) { if (this.ui.locker.tab) this.ui.locker.close(); else this.onEscape?.(); }
         return;
       }
       if (e.metaKey || e.altKey) return;
@@ -98,6 +99,9 @@ export class Input {
       if (c === 'Escape') { if (this.escFree()) this.onEscape?.(); return; }
       if (c === 'Tab') { this.onTab?.(true); return; }
       if (c === 'F2') { this.onStatsKey?.(); return; }
+      // kurz warten, damit ein Waffenwechsel im Moment des Todes nicht die Figur tauscht
+      if (this.ui.dead && /^Digit[1-5]$/.test(c)) { if (performance.now() - this.ui.deadAt > 900) this.ui.pickChar?.(+c[5] - 1); return; }
+      if (c === 'KeyB') { this.openKit(); return; }
       if (/^Digit[1-4]$/.test(c)) { this.weapon = +c[5] - 1; return; }
       this.keys.add(c);
       if (KEYS[c]) this.press(KEYS[c]);
@@ -110,6 +114,8 @@ export class Input {
     // Strg+W beim Rutschen soll nicht einfach den Tab schließen
     addEventListener('beforeunload', (e) => { if (this.on && this.keys.has('ControlLeft')) e.preventDefault(); });
   }
+  /* Pause plus Ausrüstung in einem Griff */
+  openKit() { if (!this.on) return; this.onEscape?.(); this.ui.openKit(); }
   escFree() { return !this.locked && performance.now() - this.unlockAt > 300; }
 
   bindMouse() {
@@ -132,7 +138,7 @@ export class Input {
     addEventListener('wheel', (e) => {
       if (!this.on) return;
       const t = performance.now(); if (t - this.wheelAt < 90 || !e.deltaY) return;
-      this.wheelAt = t; this.weapon = (this.weapon + (e.deltaY > 0 ? 1 : WEAPONS.length - 1)) % WEAPONS.length;
+      this.wheelAt = t; this.weapon = (this.weapon + (e.deltaY > 0 ? 1 : 3)) % 4;
     }, { passive: true });
     document.addEventListener('pointerlockchange', () => {
       if (this.locked) { this.had = true; this.askedAt = -1e4; }

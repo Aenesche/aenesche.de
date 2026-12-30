@@ -51,13 +51,18 @@
   </div>
   <div id="banner"><strong></strong><span></span></div>
   <div id="bottom">
-    <div id="life"><span id="hp">100</span><div id="hpbar"><i></i></div></div>
+    <div id="life"><span id="hp">100</span><div id="shield"><i></i></div><div id="hpbar"><i></i></div></div>
     <div id="weapons"></div>
     <div id="ammo"><div id="ammonum"><b>30</b><span>30</span></div><div id="ammoname"></div><div id="reload"><i></i></div></div>
   </div>
+  <div id="skills">
+    <div id="sk-e" class="sk"><i></i><kbd>E</kbd><span></span><b></b></div>
+    <div id="sk-x" class="sk"><i></i><kbd>X</kbd><span></span><b></b></div>
+  </div>
+  <div id="coinpop"></div>
   <div id="nade"><i></i><svg viewBox="0 0 24 24"><path d="M9 3h5v3h-1.6A7.5 7.5 0 1 1 9 6.4zM15 4l4 2v4h-2V7.200l-2-1z"/></svg><kbd>G</kbd></div>
   <div id="killcam" hidden></div>
-  <div id="death" hidden><div><strong></strong><span></span></div><button id="b-respawn">Weiter</button></div>
+  <div id="death" hidden><div><strong></strong><span></span></div><button id="b-respawn">Weiter</button><div id="pick"></div></div>
   <div id="lockhint" hidden>Klick ins Bild, um weiterzuspielen</div>
   <div id="touchui">
     <div id="stick"><i></i></div>
@@ -66,6 +71,8 @@
     <button data-t="crouch" aria-label="Ducken und rutschen"><svg viewBox="0 0 24 24"><path d="M12 17L4 8h5V3h6v5h5zM4 19h16v2H4z"/></svg></button>
     <button data-t="zoom" aria-label="Zielen"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M15.5 14l6 6-1.8 1.8-6-6z"/></svg></button>
     <button data-t="reload" aria-label="Nachladen"><svg viewBox="0 0 24 24"><path d="M12 5a7 7 0 1 0 7 7" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M11 0l6 5-6 5z"/></svg></button>
+    <button data-t="ability" aria-label="Fähigkeit"><i></i><span>E</span></button>
+    <button data-t="ult" aria-label="Ultimate"><i></i><span>X</span></button>
     <button data-t="nade" aria-label="Granate"><svg viewBox="0 0 24 24"><path d="M9 3h5v3h-1.600A7.5 7.5 0 1 1 9 6.400zM15 4l4 2v4h-2V7.200l-2-1z"/></svg></button>
   </div>
 </div>
@@ -84,6 +91,7 @@
         <button data-mode="chaos"><strong>Stresstest</strong><span>Hunderte Bots, bis der Server schwitzt.</span><em></em></button>
         <button data-mode="offline"><strong>Allein üben</strong><span>Läuft im Browser, ohne Server und Login.</span><em></em></button>
       </div>
+      <div id="lockerbar"><nav id="lockernav" aria-label="Figur und Ausrüstung"></nav><span data-coins></span></div>
       <div id="who"></div>
     </section>
     <section id="infocol">
@@ -103,6 +111,7 @@
       <div data-pane="set"><form id="settings"></form></div>
     </section>
   </div>
+  <button id="stage" aria-label="Figur wechseln"><span id="st-label"><strong id="st-name"></strong><span id="st-job"></span></span></button>
 </main>
 
 <div id="pause" class="sheet" hidden><div>
@@ -110,8 +119,13 @@
   <p>Das Spiel läuft weiter, du stehst noch in der Arena.</p>
   <div id="chaos" hidden><span>Bots <b></b></span><div></div></div>
   <div id="pauseset"></div>
-  <div class="row"><button id="b-resume" class="go">Weiterspielen</button><button id="b-leave">Arena verlassen</button></div>
+  <div class="row"><button id="b-resume" class="go">Weiterspielen</button><button id="b-kit">Figur und Ausrüstung</button><button id="b-leave">Arena verlassen</button></div>
 </div></div>
+<section id="locker" hidden aria-label="Figur, Ausrüstung, Skins und Kisten">
+  <header><nav id="lk-tabs"><button data-lk="figur">Figur</button><button data-lk="gear">Ausrüstung</button><button data-lk="skins">Skins</button><button data-lk="boxes">Kisten</button></nav><span data-coins></span><button id="lk-close" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M5 3l7 7 7-7 2 2-7 7 7 7-2 2-7-7-7 7-2-2 7-7-7-7z"/></svg></button></header>
+  <p id="lk-note" hidden>Gilt ab dem nächsten Leben.</p>
+  <div id="lk-body"></div>
+</section>
 <div id="connect" class="sheet" hidden><div><p></p><i></i><button id="b-cancel">Abbrechen</button></div></div>
 <div id="error" class="sheet" hidden><div><h2></h2><p></p><div class="row"><button id="b-error" class="go">Zur Startseite</button></div></div></div>
 <div id="turn">Dreh dein Gerät quer, dann ist Platz für Stick und Knöpfe.</div>

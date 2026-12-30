@@ -32,6 +32,7 @@ parentPort.on('message', (m) => {
   if (m.t === 'in') arena.message(m.id, m.data);
   else if (m.t === 'join') { arena.join(m.id, m.user); flush(); }
   else if (m.t === 'leave') arena.leave(m.id);
+  else if (m.t === 'look') arena.look(m.id, m.look);
   else if (m.t === 'json') { arena.broadcastJson(m.obj); flush(); }
 });
 
