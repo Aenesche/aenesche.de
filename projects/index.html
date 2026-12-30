@@ -102,7 +102,35 @@
             font-size: 12px;
             color: var(--text-muted);
             letter-spacing: 1px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
         }
+
+        /* ── Sortierung ── */
+        .sort {
+            display: flex;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+
+        .sort button {
+            font: inherit;
+            letter-spacing: 0.5px;
+            min-height: 40px;
+            padding: 0 14px;
+            background: none;
+            border: none;
+            color: var(--text-muted);
+            cursor: pointer;
+            transition: color 0.2s ease, background 0.2s ease;
+        }
+
+        .sort button:hover { color: var(--text); }
+        .sort button:focus-visible { outline: 2px solid var(--accent-warm); outline-offset: -2px; }
+        .sort button[aria-pressed="true"] { background: var(--surface-hover); color: var(--accent-warm); }
 
         /* ── Grid ── */
         .grid {
@@ -671,12 +699,16 @@
 
     
     <div class="project-count">
-        <span id="count"></span> Projekte
+        <span><span id="count"></span> Projekte</span>
+        <div class="sort" role="group" aria-label="Projekte sortieren">
+            <button type="button" data-sort="new" aria-pressed="true">Neueste</button>
+            <button type="button" data-sort="popular" aria-pressed="false" title="Aufrufe der letzten 7 Tage">Beliebteste</button>
+        </div>
     </div>
 
     <div class="grid" id="projectGrid">
 
-        <a class="card" href="/updatedgame/index.html" data-auth="1">
+        <a class="card" href="/updatedgame/index.html" data-date="2026-07-16" data-auth="1">
             <span class="card-lock">🔒</span>
             <div class="card-thumb">
                 <span class="placeholder">🛸</span>
@@ -695,7 +727,7 @@
         </a>
 
         <!-- ── Spin The Wheel ── -->
-        <a class="card" href="/SpinThewheel/index.html">
+        <a class="card" href="/SpinThewheel/index.html" data-date="2026-04-03">
             <div class="card-thumb">
                 <!-- Thumbnail: ersetze mit <img src="..."> oder lass den Placeholder -->
                 <img src="/projects/SpinThewheel/Bild_2026-04-02_235244035.png">
@@ -714,7 +746,7 @@
         
              
 
-        <a class="card" href="/projects/abitur/index.html">
+        <a class="card" href="/projects/abitur/index.html" data-date="2026-04-03">
             <div class="card-thumb">
                 <img src="/projects/abitur/photo_5379747259421424555_c.jpg" alt="Abitur">
             </div>
@@ -730,7 +762,7 @@
             </div>
         </a>
 
-        <a class="card" href="/projects/gambling/index.html">
+        <a class="card" href="/projects/gambling/index.html" data-date="2026-04-03">
             <div class="card-thumb">
                 <img src="/projects/gambling/slot_machine_thumbnail.svg" alt="Gambling">
             </div>
@@ -746,7 +778,7 @@
             </div>
         </a>
 
-        <a class="card" href="/drinkmaster/index.html">
+        <a class="card" href="/drinkmaster/index.html" data-date="2026-04-03">
             <div class="card-thumb">
                 <img src="/drinkmaster/Bild_2026-04-03_002350957.png" alt="DrinkMasterr">
             </div>
@@ -761,7 +793,7 @@
                 </div>
             </div>
         </a>
-        <a class="card" href="/projects/revolutionsZeitstrahl/index.html">
+        <a class="card" href="/projects/revolutionsZeitstrahl/index.html" data-date="2026-04-07">
             <div class="card-thumb">
                 <img src="/projects/revolutionsZeitstrahl/Bild_2026-04-07_114654722.png" alt="Revolutionn">
             </div>
@@ -777,7 +809,7 @@
             </div>
         </a>
         
-        <a class="card" href="/projects/KingsandQueens/index.html">
+        <a class="card" href="/projects/KingsandQueens/index.html" data-date="2026-05-11">
             <div class="card-thumb">
                 <img src="/projects/KingsandQueens/Screenshot From 2026-05-11 10-30-11.png" alt="Holländisches-Trinkspiel-Logo">
             </div>
@@ -793,7 +825,7 @@
             </div>
         </a>
 
-        <a class="card" href="/projects/ProcratinationRun/index.html">
+        <a class="card" href="/projects/ProcratinationRun/index.html" data-date="2026-04-28">
             <div class="card-thumb">
                 <img src="/projects/ProcratinationRun/Bild_2026-04-28_001209701.png" alt="ProcrRunn">
             </div>
@@ -809,7 +841,7 @@
             </div>
         </a>
 
-        <a class="card" href="/projects/spanischAbi/index.html">
+        <a class="card" href="/projects/spanischAbi/index.html" data-date="2026-06-16">
             <div class="card-thumb">
                 <img src="/projects/spanischAbi/spanisch-thumbnail.png" alt="Esnanolll">            
             </div>
@@ -825,7 +857,7 @@
             </div>
         </a>
 
-        <a class="card" href="/projects/flip7/index.html">
+        <a class="card" href="/projects/flip7/index.html" data-date="2026-07-12">
             <div class="card-thumb">
                 <img src="/projects/flip7/flip67img.png" alt="Flip7Img">
             </div>
@@ -842,7 +874,7 @@
         </a>
 
         <!-- ── Place ── -->
-        <a class="card" href="/projects/place/index.html" data-auth="1">
+        <a class="card" href="/projects/place/index.html" data-date="2026-10-11" data-auth="1">
             <span class="card-lock">🔒</span>
             <div class="card-thumb">
                 <img src="/projects/place/thumb.svg" alt="Place" style="image-rendering: pixelated;">
@@ -861,7 +893,7 @@
         </a>
 
         <!-- ── Tour Rating ── -->
-        <a class="card" href="/projects/tourrating/index.html" data-auth="1">
+        <a class="card" href="/projects/tourrating/index.html" data-date="2026-10-27" data-auth="1">
             <span class="card-lock">🔒</span>
             <div class="card-thumb">
                 <img src="/projects/tourrating/thumb.svg" alt="Tour Rating">
@@ -880,7 +912,7 @@
         </a>
 
                 <!-- ── Suffkalender ── -->
-        <a class="card" href="/projects/suffkalender/index.html" data-auth="1">
+        <a class="card" href="/projects/suffkalender/index.html" data-date="2026-07-18" data-auth="1">
             <span class="card-lock">🔒</span>
             <div class="card-thumb">
                 <img src="/projects/suffkalender/thumb.png" alt="Suffkalender">
@@ -898,7 +930,7 @@
             </div>
         </a>
 
-        <a class="card" href="/projects/weedle/index.html" data-auth="1">
+        <a class="card" href="/projects/weedle/index.html" data-date="2026-07-19" data-auth="1">
     <span class="card-lock">🔒</span>
     <div class="card-thumb weedle-thumb">
         <div class="weedle-char">
@@ -925,7 +957,7 @@
     </div>
 </a>
                 <!-- ── Kino ── -->
-        <a class="card" href="/projects/kino/index.html" data-auth="1">
+        <a class="card" href="/projects/kino/index.html" data-date="2026-08-25" data-auth="1">
             <span class="card-lock">🔒</span>
             <div class="card-thumb">
                 <img src="/projects/kino/thumbnail.svg" alt="Kino">
@@ -945,7 +977,7 @@
         
 
         <!-- ── Bruchbude (Shooter) ── -->
-        <a class="card" href="/projects/shooter/index.html" data-auth="1">
+        <a class="card" href="/projects/shooter/index.html" data-date="2026-12-29" data-auth="1">
             <span class="card-lock">🔒</span>
             <div class="card-thumb">
                 <img src="/projects/shooter/thumbnail.jpg" alt="Bruchbude">
@@ -965,7 +997,7 @@
         </a>
 
         <!-- ── Stage Planner ── -->
-        <a class="card" href="/projects/buehnenbild/index.html">
+        <a class="card" href="/projects/buehnenbild/index.html" data-date="2026-12-06">
             <div class="card-thumb">
                 <img src="/projects/buehnenbild/thumbnail.jpg" alt="Stage Planner">
             </div>
@@ -983,7 +1015,7 @@
         </a>
 
         <!-- ── Schluckwürfel ── -->
-        <a class="card" href="/projects/schluckwuerfel/index.html">
+        <a class="card" href="/projects/schluckwuerfel/index.html" data-date="2026-12-14">
             <div class="card-thumb">
                 <img src="/projects/schluckwuerfel/thumbnail.jpg" alt="Schluckwürfel">
             </div>
@@ -1001,7 +1033,7 @@
         </a>
 
         <!-- ── Build and Destroy ── -->
-        <a class="card" href="/projects/build-and-destroy/index.html">
+        <a class="card" href="/projects/build-and-destroy/index.html" data-date="2026-12-19">
             <div class="card-thumb bnd-thumb">
                 <svg class="bnd-scene" viewBox="42 40 258 161.25" preserveAspectRatio="xMidYMid slice" aria-label="Katapult schießt auf eine Burg">
                     <defs>
@@ -1097,8 +1129,11 @@
              NEUES PROJEKT TEMPLATE — kopieren & anpassen:
              (Login-Pflicht? Einfach data-auth="1" ans <a>
              und <span class="card-lock">🔒</span> ergänzen)
+             data-date = Veröffentlichung, für "Neueste".
+             Für "Beliebteste" im <head> der Projektseite:
+             <script src="/js/visit.js" defer></script>
 
-        <a class="card" href="/PFAD/index.html">
+        <a class="card" href="/PFAD/index.html" data-date="JJJJ-MM-TT">
             <div class="card-thumb">
                 <span class="placeholder">🔧</span>
             </div>
@@ -1127,6 +1162,45 @@
         // Auto-update project count
         document.getElementById('count').textContent =
             document.querySelectorAll('.card').length.toString().padStart(2, '0');
+
+        /* ══════════════ Sortierung ══════════════
+           Neueste: data-date der Karte. Beliebteste: Punkte der letzten
+           7 Tage aus Supabase (gezählt von /js/visit.js), bei Gleichstand
+           das neuere Projekt zuerst.                                      */
+        const grid = document.getElementById('projectGrid');
+        const sortBtns = document.querySelectorAll('.sort button');
+        const SORT_KEY = 'ae.projectSort';
+        let sortMode = 'new';
+        let points = null;
+
+        function sortCards() {
+            const pts = (card) => (points && points[card.getAttribute('href').replace(/\/index\.html$/, '')]) || 0;
+            [...grid.querySelectorAll('.card')]
+                .sort((a, b) =>
+                    (sortMode === 'popular' ? pts(b) - pts(a) : 0) ||
+                    (b.dataset.date || '').localeCompare(a.dataset.date || ''))
+                .forEach(card => grid.appendChild(card));
+        }
+
+        async function setSort(mode) {
+            sortMode = mode;
+            sortBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sort === mode)));
+            if (mode === 'popular' && !points) {
+                const { data } = await sbClient.rpc('project_popularity');
+                if (data) points = Object.fromEntries(data.map(r => [r.project, r.points]));
+            }
+            sortCards();
+        }
+
+        sortBtns.forEach(b => b.addEventListener('click', () => {
+            try { localStorage.setItem(SORT_KEY, b.dataset.sort); } catch (e) { /* egal */ }
+            setSort(b.dataset.sort);
+        }));
+
+        sortCards();
+        let savedSort = null;
+        try { savedSort = localStorage.getItem(SORT_KEY); } catch (e) { /* egal */ }
+        if (savedSort === 'popular') setSort('popular');
 
         /* ══════════════ Globales Login ══════════════ */
         const modal    = document.getElementById('loginModal');
