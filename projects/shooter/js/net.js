@@ -4,10 +4,10 @@ import { PROTO_VERSION } from '../shared/const.js';
 
 export class Net {
   /* on: { binary(Uint8Array), json(obj), close(info|null) } */
-  constructor(on) { this.on = on; this.bytesIn = 0; this.error = null; this.w = new Writer(64); }
+  constructor(on) { this.on = on; this.bytesIn = 0; this.error = null; this.last = performance.now(); this.w = new Writer(64); }
 
   online(base, token, mode) {
-    this.local = false;
+    this.local = false; this.last = performance.now();
     const ws = this.ws = new WebSocket(base.replace(/^http/, 'ws').replace(/\/+$/, '') + '/ws');
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => ws.send(JSON.stringify({ t: 'join', v: PROTO_VERSION, token, mode }));
@@ -22,7 +22,7 @@ export class Net {
     w.postMessage({ t: 'start', name, bots, look });
   }
   recv(d) {
-    this.bytesIn += d.length;
+    this.bytesIn += d.length; this.last = performance.now();
     if (typeof d !== 'string') { this.on.binary(d); return; }
     const m = JSON.parse(d);
     if (m.t === 'error') { this.error = m; return; }
@@ -34,6 +34,11 @@ export class Net {
     else if (this.ws && this.ws.readyState === 1) this.ws.send(bytes);
   }
   msg(type, fill) { this.w.o = 0; this.w.u8(type); if (fill) fill(this.w); this.send(this.w.done()); }
+  /* So lange kam nichts mehr an, in ms */
+  silence() { return this.local ? 0 : performance.now() - this.last; }
+  /* Verbindung aufgeben, ohne auf den Abschied der toten Leitung zu warten */
+  drop() { this.close(); this.on.close(null); }
+  ack(tick) { if (!this.local) this.msg(C.ACK, (w) => w.u32(tick)); }
   ping() { this.msg(C.PING, (w) => w.u32(performance.now() >>> 0)); }
   close() {
     const ws = this.ws; this.ws = null;

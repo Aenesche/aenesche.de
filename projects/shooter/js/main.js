@@ -125,14 +125,14 @@ async function checkServer(show) {
   const url = serverUrl;
   if (show) ui.setServer({ state: 'checking', url });
   try {
-    const t0 = performance.now();
-    const r = await fetch(url + '/status', { signal: AbortSignal.timeout(6000), cache: 'no-store' });
-    const info = await r.json();
+    const ask = async () => (await fetch(url + '/status', { signal: AbortSignal.timeout(6000), cache: 'no-store' })).json();
+    await ask();                        // baut die Verbindung auf, erst die zweite Anfrage misst die Leitung
+    const t1 = performance.now(), info = await ask();
     if (url !== serverUrl) return;
     const was = serverOk, fits = info.version === PROTO_VERSION;
     serverOk = !!info.ok && fits;
     if (serverOk && !was) loadAccount();
-    ui.setServer({ state: serverOk ? 'online' : fits ? 'offline' : 'old', url, info, ping: Math.round(performance.now() - t0) });
+    ui.setServer({ state: serverOk ? 'online' : fits ? 'offline' : 'old', url, info, ping: Math.round(performance.now() - t1) });
     if (show) fetch(url + '/top', { signal: AbortSignal.timeout(6000) }).then((x) => x.json()).then((x) => ui.setTop(Array.isArray(x) ? x : x.top || [])).catch(() => {});
   } catch { if (url === serverUrl) { serverOk = false; ui.setServer({ state: 'offline', url }); } }
 }
@@ -251,6 +251,17 @@ function onBinary(b) {
   }
 }
 
+/* Kommt nichts mehr an, steht das Spiel still, statt blind weiterzulaufen und danach zurückzuspringen */
+let snaps = 0, hung = 0, gaps = [];
+function lineHung(now) {
+  const ms = net ? net.silence() : 0;
+  if (ms > 8000) { hung = 0; gaps.push(now); ui.hang(false); net.drop(); return true; }
+  if (ms > 700) { if (hung++ > 1) ui.hang(true); return hung > 1; }
+  if (hung) { if (hung > 1) gaps.push(now); hung = 0; ui.hang(false); }
+  while (gaps.length && now - gaps[0] > 60000) gaps.shift();
+  return false;
+}
+
 /* Serveruhr: das schnellste Paket gibt den Takt vor, langsam nachgebend */
 function clock(t) {
   const o = t - (performance.now() / 1000) * TICK;
@@ -264,6 +275,7 @@ const viewTick = () => serverTick() - DELAY;
 function snap(r) {
   const T = r.u32(), ack = r.u32(), s = readSelf(r);
   clock(T);
+  if (++snaps % 8 === 0 && net) net.ack(T);
   hp = s.hp;
   if (s.alive !== alive) { if (s.alive) spawned(s.state); alive = s.alive; }
   while (pending.length && pending[0].seq <= ack) pending.shift();
@@ -563,9 +575,12 @@ function frame(now) {
   const dt = Math.min(0.1, Math.max(0.0001, (now - lastT) / 1000)); lastT = now;
   frames++; secT += dt;
   if (secT >= 1) { fps = frames / secT; frames = 0; if (net) { kbIn = net.bytesIn / 1024 / secT; net.bytesIn = 0; if (state === 'play') net.ping(); } secT = 0; }
+  // Kommt beim Verbinden 12 s lang nichts, neu versuchen statt ewig warten
+  if (state === 'connecting' && net && net.silence() > 12000) net.drop();
   if (state !== 'play' || !world) { menuFrame(dt, now); return; }
 
   acc = Math.min(acc + dt, 0.2);
+  if (lineHung(now)) { acc = 0; if (!net) return; }
   while (acc >= DT) { acc -= DT; step(); }
   const a = acc / DT;
   const list = interpolate(dt);
@@ -633,7 +648,7 @@ function hudFrame(now, dt, w, speed, cx, cy, cz) {
     scoreT = 0.5;
     ui.score(ranking().slice(0, 40).map((r) => ({ name: r.name, k: r.k, d: r.d, bot: r.bot, me: r.id === myId })), true);
   }
-  if (lastStats) { ui.stats(lastStats, { ping: Math.round(ping), kbIn, fps, local: mode === 'offline' }); lastStats = null; }
+  if (lastStats) { ui.stats(lastStats, { ping: Math.round(ping), gaps: gaps.length, kbIn, fps, local: mode === 'offline' }); lastStats = null; }
 }
 
 /* Hinter dem Menü: langsame Runde um ein frisch gebautes Viertel */

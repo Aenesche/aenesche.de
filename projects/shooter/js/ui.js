@@ -322,6 +322,7 @@ export class UI {
     setTimeout(() => { d.style.opacity = 0; setTimeout(() => d.remove(), 400); }, k.mine ? 6500 : 4200);
   }
 
+  hang(on) { $('hang').hidden = !on; }
   banner(text, sub, ms = 2500) {
     const b = $('banner'); clearTimeout(this.bt);
     b.firstChild.textContent = text || ''; b.lastChild.textContent = sub || '';
@@ -379,6 +380,7 @@ export class UI {
       ['rein/s', de(o.inMsgs)], ['raus/s', de(o.outMsgs)], ['Ping', n.local ? '0 ms' : de(n.ping) + ' ms'], ['FPS', de(n.fps)],
       ['Senden', de(o.outKB) + ' kB/s'], ['Zu dir', de(n.kbIn) + ' kB/s'],
     ];
+    if (!n.local) rows.push(['Leitung hing', de(n.gaps) + ' mal/min', 1], ['Server hing', Number.isFinite(o.hang) ? `längstens ${de(o.hang)} ms` : '–', 1]);
     if (Number.isFinite(o.rssMB)) rows.push(['RAM', ram(o.rssMB) + (o.ramTotalMB ? ' von ' + ram(o.ramTotalMB) : ''), 1]);
     if (Number.isFinite(o.load)) rows.push(['Last', `${de(o.load, 1)} bei ${o.cores} Kernen`, 1]);
     $('st-list').replaceChildren(...rows.map(([k, v, w]) => { const d = el('div', w ? 'wide' : ''); d.append(el('dt', '', k), el('dd', '', v)); return d; }));

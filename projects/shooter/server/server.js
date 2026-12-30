@@ -2,9 +2,11 @@
    an die Arena-Threads weiter. Gespielt wird in arena-worker.js. */
 import http from 'node:http';
 import os from 'node:os';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { Worker } from 'node:worker_threads';
 import { WebSocketServer } from 'ws';
 import { PROTO_VERSION } from '../shared/const.js';
+import { C, S } from '../shared/proto.js';
 import { verify, DEV_AUTH } from './auth.js';
 import { Stats } from './stats.js';
 import { Economy } from './economy.js';
@@ -43,7 +45,14 @@ function getArena(mode) {
   arenas.set(mode, a);
   worker.on('message', (m) => {
     if (m.t === 'out') {
-      for (let i = 0; i < m.out.length; i += 3) deliver(m.out[i], m.out[i + 1], m.out[i + 2]);
+      // Alles aus einem Tick in möglichst wenigen Paketen, das schont WLAN und Tunnel
+      const socks = new Set();
+      for (let i = 0; i < m.out.length; i += 3) {
+        const s = conns.get(m.out[i])?.ws._socket;
+        if (s && !socks.has(s)) { socks.add(s); s.cork(); }
+        deliver(m.out[i], m.out[i + 1], m.out[i + 2]);
+      }
+      for (const s of socks) s.uncork();
     } else if (m.t === 'stat') { stats.add(m.s); earn(a, m.s); }
     else if (m.t === 'perf') a.perf = m;
   });
@@ -84,16 +93,26 @@ function deliver(id, data, droppable) {
   if (!c || c.ws.readyState !== 1) return;
   const backlog = c.ws.bufferedAmount;
   if (backlog > 8e6) { c.ws.terminate(); return; }
-  if (droppable && backlog > 200e3) return;
+  if (droppable && backlog > 64e3) return;
+  // Hängt die Leitung, stauen sich sonst veraltete Bilder im Tunnel. Dann nur noch 3 pro Sekunde.
+  if (droppable && c.ack !== null && (data[0] === S.SNAP || data[0] === S.BODIES)) {
+    const tick = new DataView(data.buffer, data.byteOffset).getUint32(1, true);
+    if (tick - c.ack > 90) { if (tick !== c.probe && tick - c.probe < 20) return; c.probe = tick; }
+  }
   c.ws.send(data);
   count.outMsgs++; count.outBytes += data.length;
 }
+
+/* Längster Aussetzer des Servers in der letzten Minute, in ms */
+const delay = monitorEventLoopDelay({ resolution: 10 }), hangs = [];
+delay.enable();
+setInterval(() => { hangs.push(delay.max / 1e6 - 10); delay.reset(); if (hangs.length > 30) hangs.shift(); }, 2000).unref();
 
 /* ---------- HTTP ---------- */
 const round = (v) => Math.round(v * 10) / 10;
 const machine = () => ({
   rssMB: Math.round(process.memoryUsage.rss() / 1048576), ramTotalMB: Math.round(os.totalmem() / 1048576),
-  cores: os.cpus().length, load: Math.round(os.loadavg()[0] * 100) / 100,
+  hang: Math.round(Math.max(0, ...hangs)), cores: os.cpus().length, load: Math.round(os.loadavg()[0] * 100) / 100,
 });
 function status() {
   const list = [...arenas.values()].map((a) => ({
@@ -113,7 +132,7 @@ function page() {
   return `<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="5">
 <title>${esc(s.name)} - Server</title><style>body{background:#0c0c0f;color:#ececf1;font:16px/1.5 system-ui;max-width:640px;margin:48px auto;padding:0 20px}
 h1{margin:0 0 4px}p{color:#9a9aa6}table{border-collapse:collapse;width:100%;margin:24px 0}td,th{text-align:left;padding:8px;border-bottom:1px solid #2a2a32}a{color:#ffc83d}</style>
-<h1>${esc(s.name)} läuft</h1><p>Seit ${Math.floor(s.uptime / 3600)} h ${Math.floor(s.uptime / 60) % 60} min. ${s.rssMB} von ${s.ramTotalMB} MB RAM, ${s.cores} Kerne, Last ${s.load}, ${s.msgsPerSec} Nachrichten/s, ${s.kbPerSec} KB/s.</p>
+<h1>${esc(s.name)} läuft</h1><p>Seit ${Math.floor(s.uptime / 3600)} h ${Math.floor(s.uptime / 60) % 60} min. ${s.rssMB} von ${s.ramTotalMB} MB RAM, ${s.cores} Kerne, Last ${s.load}, längster Aussetzer in der letzten Minute ${s.hang} ms, ${s.msgsPerSec} Nachrichten/s, ${s.kbPerSec} KB/s.</p>
 <table><tr><th>Arena<th>Spieler<th>Bots<th>Tick<th>Spitze</tr>${rows}</table><a href="https://aenesche.de/projects/shooter/">Zum Spiel</a></html>`;
 }
 /* ---------- Konto: /me, /open, /equip ---------- */
@@ -233,8 +252,11 @@ function detach(c) {
   if (!a.conns.size) a.emptySince = Date.now();
 }
 
+/* Nach einem Hänger der Leitung kommt alles Aufgestaute auf einmal an. Das ist kein
+   Angriff: Überzähliges fällt weg, erst bei Dauerfeuer ist Schluss. */
+const BURST = 1500;
 function onConnect(ws) {
-  const c = { id: nextId++, ws, arena: null, uid: null, state: 'new', budget: 300, last: Date.now(), alive: true, failed: false };
+  const c = { id: nextId++, ws, arena: null, uid: null, state: 'new', budget: BURST, dropped: 0, ack: null, probe: 0, last: Date.now(), alive: true, failed: false };
   conns.set(c.id, c);
   ws.conn = c;
   c.timer = setTimeout(() => fail(c, 'auth', 'Keine Anmeldung erhalten.'), 10000);
@@ -244,10 +266,13 @@ function onConnect(ws) {
   ws.on('message', (data, binary) => {
     if (c.failed) return;
     const now = Date.now();
-    c.budget = Math.min(300, c.budget + (now - c.last) * 0.15); c.last = now;
-    if (--c.budget < 0) return fail(c, 'busy', 'Zu viele Nachrichten.');
+    c.budget = Math.min(BURST, c.budget + (now - c.last) * 0.15); c.last = now;
+    if (c.budget < 1) { if (++c.dropped > 5000) fail(c, 'busy', 'Zu viele Nachrichten.'); return; }
+    c.budget--;
+    if (c.budget > BURST / 2) c.dropped = 0;
     count.inMsgs++;
     if (binary) {
+      if (data[0] === C.ACK) { if (data.length === 5) c.ack = data.readUInt32LE(1); return; }
       if (c.arena) c.arena.worker.postMessage({ t: 'in', id: c.id, data: new Uint8Array(data) });
       return;
     }
