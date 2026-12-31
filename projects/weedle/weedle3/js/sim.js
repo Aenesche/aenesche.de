@@ -499,6 +499,8 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
     }
     else sim.money = startMoney(0);
     setup();
+    // Bis Version 3 waren die Preise andere: Geld höchstens bis zum nächsten Kauf mitnehmen, Einkommen neu messen
+    if (save?.v < 4) { sim.money = Math.min(sim.money, ...sim.levels.map((_, i) => sim.levelCost(i))); sim.rate = 0; }
     if (!sim.levels[0]) sim.money = Math.max(sim.money, FIRST_PRICE);   // die erste Pflanze ist immer drin
     if (save?.seen) {
         const seconds = Math.min(clock() - save.seen, (OFFLINE.hours + (sim.vault.lamp || 0)) * 3600);
