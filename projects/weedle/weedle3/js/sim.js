@@ -32,8 +32,7 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
 
     // ---------- Werte ----------
     function refresh() {
-        const m = { profit: 1, walk: 1, guests: 2, workers: 1, station: sim.eco.stations.map(() => ({ profit: 1, speed: 1 })), team: 1, own: {} };
-        if (sim.shop > 0 || sim.loop) m.guests = Math.min(3, sim.def.slots);
+        const m = { profit: 1, walk: 1, guests: sim.shop ? 1 : 2, workers: 1, station: sim.eco.stations.map(() => ({ profit: 1, speed: 1 })), team: 1, own: {} };
         for (const u of sim.eco.upgrades) {
             if (!sim.bought.includes(u.id)) continue;
             if (u.type === 'worker') m.workers++;
@@ -395,19 +394,22 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
             }
             sim.machines[j.station][j.machine] = false;
             const gold = random() < (own.gold || 0);
-            w.carry = { station: j.station, product: sim.eco.stations[j.station].product, count: j.count, gold };
+            // Der Wert steht mit der Ernte fest, spätere Verbesserungen ändern ihn nicht mehr
+            const value = sim.profit(j.station) * j.count * (gold ? GOLD_VALUE : 1);
+            w.carry = {
+                station: j.station, product: sim.eco.stations[j.station].product, count: j.count, gold,
+                value, money: value * (sim.boostLeft() > 0 ? sim.boostPower() : 1),
+            };
             w.state = 'carry';
             emit('harvest', { station: j.station, machine: j.machine, gold, player: w.player });
         } else if (w.state === 'carry') {
             if (!go(w, gx, gy, speed, dt)) return;
-            const base = sim.profit(j.station) * j.count * (w.carry.gold ? GOLD_VALUE : 1);
-            const boosted = base * (sim.boostLeft() > 0 ? sim.boostPower() : 1);
-            earn(boosted);
-            sim.rate += base / 60;
+            earn(w.carry.money);
+            sim.rate += w.carry.value / 60;
             const o = j.guest.order;
             o.left -= j.count; o.promised -= j.count;
             sim.stats.served += j.count;
-            emit('pay', { x: gx, y: COUNTER_Y, money: boosted, gold: w.carry.gold });
+            emit('pay', { x: gx, y: COUNTER_Y, money: w.carry.money, gold: w.carry.gold });
             if (o.left <= 0) {
                 const g = j.guest;
                 g.state = 'leave'; g.slot = -1;
@@ -472,6 +474,10 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
     if (save && typeof save === 'object') {
         // Bis Version 1 galt eine andere Economy: Laden behalten, darin neu anfangen
         if (save.v < 2) save = { ...save, levels: [], bought: [], rate: 0, money: startMoney(num(save.vault?.pig)) };
+        // Bis Version 2 waren zwei weitere Kunden von Anfang an dabei
+        if (save.v === 2 && save.shop > 0 && Array.isArray(save.bought)) {
+            save = { ...save, bought: ['guest_0', 'guest_1', ...save.bought.map((id) => String(id).replace(/^guest_(\d)$/, (_, n) => `guest_${+n + 2}`))] };
+        }
         sim.loop = Math.floor(num(save.loop));
         sim.shop = Math.min(SHOPS.length - 1, Math.floor(num(save.shop)));
         sim.money = num(save.money); sim.gems = Math.floor(num(save.gems));

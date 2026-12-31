@@ -4,7 +4,7 @@ import { fmt } from './format.js';
 
 export const SAVE_KEY = 'weedle3.save';
 export const SETTINGS_KEY = 'weedle3.settings';
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 // ---------- Sorten ----------
 export const PRODUCTS = {
@@ -95,7 +95,8 @@ export function economy(index, loop = 0) {
     const end = (n - 1) * OFFSET + maxLevel(index);
     const spread = (list, u) => list.forEach((f) => add(f * end, 5, u));
     spread([0.16, 0.38, 0.58, 0.76, 0.88].slice(0, Math.min(5, 1 + Math.ceil(n * 0.8))), { type: 'worker' });
-    spread([0.24, 0.48, 0.68, 0.82].slice(0, def.slots - 2 + (index ? 1 : 0)), { type: 'guest' });
+    // Ab dem zweiten Laden kommt anfangs nur ein Kunde, jeder weitere ist eine Verbesserung
+    if (index) spread([0.05, 0.13, 0.24, 0.38, 0.52, 0.68, 0.82].slice(0, def.slots + 1), { type: 'guest' });
     if (index) spread(index > 2 ? [0.32, 0.64] : [0.32], { type: 'walk', value: 1.25 });
     stations.forEach((s, i) => {
         const at = (level, size, u) => { if (level < maxLevel(index)) add(i * OFFSET + level, size * s.time / TIMES[0], { ...u, station: i }); };
@@ -110,7 +111,7 @@ export function economy(index, loop = 0) {
 // Namen der Verbesserungen, je Laden der Reihe nach
 export const UPGRADE_NAMES = {
     worker: ['Aushilfe', 'Praktikum', 'Cousin Paco', 'Stammkraft', 'Profigärtner'],
-    guest:  ['Flyer', 'Neonschild', 'Mundpropaganda', 'Radiospot'],
+    guest:  ['Flyer', 'Neonschild', 'Mundpropaganda', 'Aufkleber', 'Radiospot', 'Stammkunden', 'Plakatwand'],
     walk:   ['Turnschuhe', 'Rollschuhe'],
     speed:  ['Gute Schere', 'Wachstumslampe'],
     profit: ['Frische Erde', 'Bio-Dünger', 'Hübsche Gläser'],

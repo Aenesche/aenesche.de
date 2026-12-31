@@ -207,7 +207,7 @@ export function createView(canvas, firstSim) {
         f.arms = w.carry ? 'carry' : make ? 'work' : 'swing';
         crowd.draw(f, w.x, w.y, w.dir, w.moving && !work, dt);
         if (w.carry) {
-            f.carry = w.carry;
+            if (f.carry !== w.carry) { f.carry = w.carry; f.price = fmt(w.carry.money); }
             const n = w.carry.count, rx = Math.cos(f.yaw) * 0.22, rz = -Math.sin(f.yaw) * 0.22, s = 1.3 * pop(clamp(f.reach * 1.2));
             for (let k = 0; k < n; k++) { const d = n > 1 ? (k ? 1 : -1) : 0; stations.jar(w.carry.product, f.hand.x + rx * d, f.hand.y, f.hand.z + rz * d, s, f.yaw, w.carry.gold); }
         } else if (f.carry) {       // gerade übergeben
@@ -290,6 +290,12 @@ export function createView(canvas, firstSim) {
             if (w.state !== 'work' || !w.job || w.dur < 0.3) continue;
             const p = proj(w.x, HEAD + 0.2, w.y);
             overlay.pie(p.x, p.y - unit * 0.12, Math.max(17, unit * 0.46), clamp(w.t / w.dur));
+        }
+        for (const w of sim.workers) {      // Wert der Ware über dem Kopf
+            const f = w.carry && figures.get(w);
+            if (!f || !f.price) continue;
+            const top = proj(w.x, HEAD + 0.35, w.y).y, p = proj(f.hand.x, f.hand.y + 0.62, f.hand.z);
+            overlay.price(p.x, Math.min(top, p.y), f.price, Math.max(16, unit * 0.36) * pop(clamp(f.reach * 1.2)), w.carry.gold);
         }
         for (const w of sim.workers) if (w.carry && w.carry.gold) { const f = figures.get(w), p = proj(f.hand.x, f.hand.y + 0.25, f.hand.z); overlay.glow(p.x, p.y, unit * 1.7, 1, 0.8, 0.2, 0.55); overlay.image('spark', p.x + Math.sin(time * 4) * unit * 0.3, p.y - unit * 0.2, unit * 0.22, 0.6 + Math.sin(time * 9) * 0.4, time); }
         const v = sim.vip;

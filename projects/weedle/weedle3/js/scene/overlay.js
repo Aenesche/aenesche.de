@@ -138,6 +138,12 @@ export class Overlay {
             x += w;
         }
     }
+    // Münze mit Betrag, mittig um x
+    price(x, y, text, size, gold = false, alpha = 1, icon = 'coin') {
+        const left = x - (this.textWidth(text, size) + size * 0.95) / 2;
+        this.image(icon, left + size * 0.42, y, size * 0.95, alpha);
+        this.text(text, left + size * 0.92, y, size, alpha, gold);
+    }
     bubble(x, y, size, product, count, gold = false) {
         this.image(gold ? 'goldbubble' : 'bubble', x, y, size);
         const cx = x + size * 0.023, cy = y - size * 0.03;
@@ -186,9 +192,7 @@ export class Overlay {
             if (l.t > 1.15) continue;
             this.labels[k++] = l;
             const s = proj(l.x, l.y + l.t * 0.75, l.z), size = Math.max(17, unit * 0.36) * l.size * pop(clamp(l.t * 6)), a = clamp((1.15 - l.t) * 3.5);
-            const w = this.textWidth(l.text, size), x = s.x - (w + size * 0.95) / 2;
-            this.image(l.icon, x + size * 0.42, s.y, size * 0.95, a);
-            this.text(l.text, x + size * 0.92, s.y, size, a, l.gold);
+            this.price(s.x, s.y, l.text, size, l.gold, a, l.icon);
         }
         this.labels.length = k;
     }
