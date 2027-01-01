@@ -145,8 +145,9 @@ export const ORDER_TIME = 0.45;
 export const ORDER_MAX = 3;
 export const SMOKE = { chance: 0.3, max: 3, time: [12, 22] };   // manche bleiben draußen noch kurz stehen
 
-// Was bestellt wird: Was schon jemand haben will oder zuletzt dran war, kommt seltener nochmal
-export const ORDER = { same: 3, last: 0.4, popular: 6 };
+// Was bestellt wird: Was schon jemand haben will oder zuletzt dran war, kommt seltener nochmal.
+// popular: Anteil der Bestellungen für die beliebte Sorte
+export const ORDER = { same: 3, last: 0.4, popular: 0.75 };
 // Sorten auf Zeit beliebt oder ausverkauft machen. time und danach rest in Sekunden
 export const SKILLS = {
     popular: { name: 'Beliebte Sorte', text: 'Wird viel öfter bestellt', time: 180, rest: 420 },

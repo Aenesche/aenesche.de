@@ -51,8 +51,8 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
             if (ITEM[id].stat === 'team') m.team += value;
             else m.own[ITEM[id].stat] = (m.own[ITEM[id].stat] || 0) + value;
         }
-        m.gear = gear;
-        m.profit = (1 + gear / 100) * (1 + (sim.vault.can || 0) * 0.2);
+        m.gear = gear;          // gilt nur für das, was die eigene Figur erntet
+        m.profit = 1 + (sim.vault.can || 0) * 0.2;
         sim.mods = m;
     }
 
@@ -62,7 +62,7 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
     sim.has = (feature) => sim.loop > 0 || sim.shop >= FEATURES[feature];
     sim.maxLevel = () => maxLevel(sim.shop);
 
-    // Ertrag je Ware ohne Boost
+    // Normaler Ertrag je Ware, ohne Boost und ohne Kleidung
     sim.profit = (i, level = sim.levels[i]) => {
         const st = sim.eco.stations[i];
         return st.profit * levelProfit(level) * sim.mods.station[i].profit * sim.mods.profit;
@@ -351,9 +351,10 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
     // Halb zufällig, damit nicht alle dasselbe wollen
     function pickStation(guest) {
         const popular = sim.skillOn('popular'), soldout = sim.skillOn('soldout');
-        const open = openStations().filter((i, _, all) => i !== soldout || all.length < 2);
+        if (sim.levels[popular] && random() < ORDER.popular) return lastOrder = popular;
+        const open = openStations().filter((i, _, all) => i !== popular && (i !== soldout || all.length < 2));
+        if (!open.length) return lastOrder = popular;
         const weight = open.map((i) => {
-            if (i === popular) return ORDER.popular;
             const same = sim.guests.filter((g) => g !== guest && g.state === 'wait' && g.order.station === i).length;
             return (i === lastOrder ? ORDER.last : 1) / (1 + same * ORDER.same);
         });
@@ -469,7 +470,7 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
             sim.machines[j.station][j.machine] = false;
             const gold = random() < (own.gold || 0);
             // Der Wert steht mit der Ernte fest, spätere Verbesserungen ändern ihn nicht mehr
-            const value = sim.profit(j.station) * j.count * (gold ? GOLD_VALUE : 1);
+            const value = sim.profit(j.station) * (w.player ? 1 + sim.mods.gear / 100 : 1) * j.count * (gold ? GOLD_VALUE : 1);
             w.carry = {
                 station: j.station, product: sim.eco.stations[j.station].product, count: j.count, gold,
                 value, money: value * (sim.boostLeft() > 0 ? sim.boostPower() : 1),

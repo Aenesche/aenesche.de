@@ -19,7 +19,7 @@ export function openGear(ctx) {
     function render(changed = false) {
         const { sim } = ctx;
         portrait.src = ctx.view.portrait({ ...sim.worn });
-        bonus.textContent = `Ertrag +${sim.mods.gear} %`;
+        bonus.textContent = `Eigener Ertrag +${sim.mods.gear} %`;
         slots.replaceChildren(...Object.entries(SLOTS).map(([slot, label]) => {
             const id = sim.worn[slot];
             if (id) {
@@ -90,7 +90,7 @@ export function openItem(ctx, id, changed) {
         body.replaceChildren(
             h('div.head', hero, h('div',
                 h('span.rarity', rarity.name), h('p', SLOTS[it.slot]), h('p', `Stufe ${own.level} von ${MAX_ITEM_LEVEL}`))),
-            h('div.stat', h('b', `Ertrag +${itemProfit(it, own.level)} %`), next(0, `+${itemProfit(it, own.level + 1)} %`),
+            h('div.stat', h('b', `Eigener Ertrag +${itemProfit(it, own.level)} %`), next(0, `+${itemProfit(it, own.level + 1)} %`),
                 !worn && diff !== 0 && h(diff > 0 ? 'i.better' : 'i.worse', icon('up'), `${Math.abs(diff)} %`)),
             h('div.stat', h('b', statText(id, own.level)), next(itemStat(it, own.level), `${itemStat(it, own.level + 1)} %`)),
             h('div.bar.tall', ghost, bar, h('label', plan.max ? 'Höchste Stufe' : `${own.points} / ${need} Punkte`)),
