@@ -123,6 +123,8 @@ export class GameAudio {
             case 'move': this.run([48, 55, 60, 64, 67, 72, 76, 79], 0.09, { gain: 0.17, dur: 0.6 }); break;
             case 'click': this.tone(66, { dur: 0.05, gain: 0.1, to: 73 }); break;
             case 'open': this.tone(60, { dur: 0.09, gain: 0.09, to: 69 }); break;
+            case 'poke': this.tone(72 + Math.floor(Math.random() * 5), { dur: 0.1, gain: 0.09, to: 81 }); break;
+            case 'scare': this.tone(84, { dur: 0.22, gain: 0.12, to: 60 }); break;
             case 'close': this.tone(69, { dur: 0.09, gain: 0.08, to: 60 }); break;
             case 'error': this.tone(50, { dur: 0.16, type: 'triangle', gain: 0.14, to: 45 }); break;
         }

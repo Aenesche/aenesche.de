@@ -185,6 +185,14 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         return true;
     };
 
+    // Erschrockene Raucher verlieren ihre Kippe und gehen gleich
+    sim.scare = (id) => {
+        const g = sim.guests.find((o) => o.id === id && o.smoking);
+        if (!g) return false;
+        g.t = Math.min(g.t, 1.6);
+        return true;
+    };
+
     sim.tapTip = (id) => {
         const i = sim.tips.findIndex((t) => t.id === id);
         if (i < 0) return false;

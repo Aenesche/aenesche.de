@@ -51,7 +51,7 @@ export function createView(canvas, firstSim) {
         sky.color.set(L.sky); sky.groundColor.set(L.ground); sky.intensity = L.fill;
         sun.color.set(L.sun); sun.intensity = L.power; front.color.set(L.front ?? '#ffffff'); front.intensity = L.face ?? 0.32;
         stations.selected = null; stations.build(def, theme.bench);
-        overlay.clear(); for (const p of fumes) p.t = p.life; crateAge.clear(); tipAge.clear();
+        overlay.clear(); for (const p of fumes) p.t = p.life; crateAge.clear(); tipAge.clear(); crowd.drops.length = 0;
         crowd.dress(sim.worn); dressHelper();
         setupVehicle();
         zoom = 0.22;
@@ -251,8 +251,8 @@ export function createView(canvas, firstSim) {
     const drawGuest = (g, dt) => {
         const f = figure(g, 'guest'), smoking = g.state === 'smoke' && g.smoking, got = (g.state === 'leave' || g.state === 'smoke') && g.order;
         f.scale = edgeFade(g.x);
-        f.arms = smoking ? 'smoke' : got ? 'carry' : 'swing';
-        if (smoking) smokeBreak(f, dt);
+        f.arms = smoking ? (f.dropped ? 'shock' : 'smoke') : got ? 'carry' : 'swing';
+        if (smoking && !f.dropped) smokeBreak(f, dt);
         // Wartende wippen ungeduldig, wer dran ist schaut zum Tresen
         crowd.draw(f, g.x, g.y, g.dir, g.moving, dt);
         if (got && f.scale > 0.05) stations.jar(sim.eco.stations[g.order.station].product, f.hand.x, f.hand.y, f.hand.z, (smoking ? 0.85 : 1.05) * f.scale, f.yaw);
@@ -265,7 +265,7 @@ export function createView(canvas, firstSim) {
     function floating(dt) {
         overlay.begin(size.w, size.h);
         for (const l of lamps) { const p = proj(l.x, l.y, l.z), k = 0.5 + Math.sin(time * 2.4 * l.speed + l.x * 2.1) * 0.5; overlay.glow(p.x, p.y, unit * l.size * (0.92 + k * 0.12), l.c.r, l.c.g, l.c.b, 0.1 + k * 0.22); }
-        for (const g of sim.guests) if (g.smoking) { const f = figures.get(g); if (!f) continue; const p = proj(f.tip.x, f.tip.y, f.tip.z); overlay.glow(p.x, p.y, unit * (0.3 + f.ember * 0.5), 1, 0.5, 0.12, 0.35 + f.ember * 0.65); }
+        for (const g of sim.guests) if (g.smoking) { const f = figures.get(g); if (!f || f.dropped) continue; const p = proj(f.tip.x, f.tip.y, f.tip.z); overlay.glow(p.x, p.y, unit * (0.3 + f.ember * 0.5), 1, 0.5, 0.12, 0.35 + f.ember * 0.65); }
         drawFumes(dt);
         for (let i = 0; i < def.stations.length; i++) {
             const open = sim.levels[i] > 0, next = i === stations.next;
@@ -382,10 +382,23 @@ export function createView(canvas, firstSim) {
             if (d < bestD) { bestD = d; best = { type: 'station', index: i }; }
         }
         if (best) return best;
-        const person = { type: 'person' };
-        for (const g of sim.guests) test(person, g.x, 0.6, g.y, unit * 0.5);
-        for (const w of sim.workers) test(person, w.x, 0.6, w.y, unit * 0.5);
+        for (const g of sim.guests) test({ type: 'person', who: 'guest', person: g }, g.x, 0.6, g.y, unit * 0.5);
+        for (const w of sim.workers) test({ type: 'person', who: w.player ? 'player' : w.helper ? 'helper' : 'staff', person: w }, w.x, 0.6, w.y, unit * 0.5);
         return best;
+    }
+
+    // Figur angetippt: Raucher erschrecken, alle anderen hüpfen, drehen sich oder wackeln. Gibt die Art zurück
+    const TRICKS = ['hop', 'spin', 'wiggle'];
+    function poke(o) {
+        const f = figures.get(o);
+        if (!f) return null;
+        const trick = o.smoking && !f.dropped ? 'scare' : TRICKS[Math.floor(Math.random() * TRICKS.length)];
+        if (!crowd.poke(f, trick)) return null;
+        if (trick === 'scare') {
+            overlay.float(f.x, 1.5, f.z, 'alarm', 0.7);
+            for (let i = 0; i < 5; i++) fume(f.mouth.x, f.mouth.y, f.mouth.z, (Math.random() - 0.5) * 1.4, 0.5 + Math.random() * 0.4, 0.2, 0.4, 1.2);
+        }
+        return trick;
     }
 
     const client = (x, y, z) => { const p = proj(x, y, z); return { x: p.x + size.left, y: p.y + size.top }; };
@@ -410,6 +423,7 @@ export function createView(canvas, firstSim) {
             for (const w of sim.workers) drawWorker(w, dt);
             for (const g of sim.guests) drawGuest(g, dt);
             if (sim.vip) { const f = figure(sim.vip, 'vip'); f.scale = edgeFade(sim.vip.x) * 1.12; crowd.draw(f, sim.vip.x, sim.vip.y, sim.vip.dir, sim.vip.moving, dt); }
+            crowd.drawDrops(dt);
             stations.update(sim, dt, time);
             stations.end(); crowd.end();
             extras(dt); traffic(dt); drawSmoke(dt);
@@ -421,7 +435,7 @@ export function createView(canvas, firstSim) {
             if (sim.def !== def) build();
             for (const e of events) on[e.type]?.(e);
         },
-        pick,
+        pick, poke,
         anchor(i) { const s = sim.layout[i]?.sign; if (!s) return { x: 0, y: 0 }; const p = client(s.x, BENCH_TOP, s.y); p.y -= unit * 0.42; return p; },
         project: (x, y, height = 0) => client(x, height, y),
         select(i) { stations.selected = i; if (i != null) stations.kick(i); },

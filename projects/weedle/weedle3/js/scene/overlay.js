@@ -120,6 +120,10 @@ export class Overlay {
         c.fillStyle = '#ef4a4a'; c.beginPath(); c.arc(700, 464, 34, 0, 7); c.fill();
         c.fillStyle = '#fff'; c.fillRect(680, 458, 40, 12);
         this.cells.stop = [660 / W, 1 - 424 / H, 740 / W, 1 - 504 / H];
+        // Ausrufezeichen für den Schreck
+        c.strokeStyle = INK; c.lineCap = 'round'; c.beginPath(); c.moveTo(800, 436); c.lineTo(800, 468); c.moveTo(800, 490); c.lineTo(800, 490.1); c.lineWidth = 22; c.stroke();
+        c.lineWidth = 12; c.strokeStyle = '#ffd23a'; c.stroke();
+        this.cells.alarm = [760 / W, 1 - 424 / H, 840 / W, 1 - 504 / H];
         this.cells.puff = [x / W, 1 - y / H, (x + 80) / W, 1 - (y + 80) / H];
     }
 

@@ -67,9 +67,17 @@ export function createUI({ sim, view, audio, settings, cloud, onReset, onSave })
         else if (hit?.type === 'vip') ctx.sim.tapVip();
         else if (hit?.type === 'tip') ctx.sim.tapTip(hit.id);
         else if (hit?.type === 'station') ctx.card.open(hit.index);
-        else if (hit?.type === 'person' && ctx.card.index === null) ctx.open('gear');
+        else if (hit?.type === 'person' && ctx.card.index === null) tapPerson(hit);
         else ctx.card.close();
     });
+    // Eigene Figur: Kleidung. Helfer: sein Fenster. Alle anderen reagieren nur
+    function tapPerson({ who, person }) {
+        if (who === 'player' && ctx.sim.has('gear')) { ctx.open('gear'); return; }
+        if (who === 'helper') { ctx.open('helper'); return; }
+        const trick = view.poke(person);
+        if (trick === 'scare') ctx.sim.scare(person.id);
+        if (trick) audio.play(trick === 'scare' ? 'scare' : 'poke');
+    }
     let hover = null;
     stage.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') hover = e; });
 

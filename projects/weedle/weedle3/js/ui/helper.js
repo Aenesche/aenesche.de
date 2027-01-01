@@ -7,6 +7,8 @@ const CHECK_EVERY = 300;        // Sekunden
 const SHOWN = 4;                // Auswahl je Fenster
 const hash = (s) => [...s].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 999983, 7);
 
+const wornIds = (worn) => Object.fromEntries(Object.entries(worn || {}).filter(([slot, o]) => Object.hasOwn(ITEM, o?.id) && ITEM[o.id].slot === slot).map(([slot, o]) => [slot, o.id]));
+
 // Was die Teile zusammen bringen, ohne die Team-Werte, die bei Helfern nicht gelten
 function perks(worn) {
     const sum = {};
@@ -18,12 +20,12 @@ function perks(worn) {
 }
 
 export function openHelper(ctx) {
-    const list = h('div.list'), state = h('div.helperstate'), note = h('p.hint');
+    const list = h('div.list'), about = h('div.helperabout'), status = h('span'), state = h('div.helperstate', about, status), note = h('p.hint');
+    let shown = null;
     const login = h('a.btn.sm', { href: LOGIN_URL }, 'Anmelden');
     const mail = h('button.btn.wide', { onclick: () => { ctx.audio.play('click'); openInbox(ctx); } });
 
     const row = (who) => {
-        const worn = Object.fromEntries(Object.entries(who.worn || {}).filter(([slot, o]) => Object.hasOwn(ITEM, o?.id) && ITEM[o.id].slot === slot).map(([slot, o]) => [slot, o.id]));
         const text = perks(who.worn);
         const btn = h('button.btn.sm', { onclick: () => {
             if (ctx.sim.helperWait() > 0) { ctx.audio.play('error'); nope(btn); return; }
@@ -31,7 +33,7 @@ export function openHelper(ctx) {
             if (who.id) ctx.cloud.call('weedle3_invite', { p_helper: who.id });
             if (ctx.sim.invite(who)) popup.close(true);
         } }, 'Einladen');
-        return h('div.row', h('div.pics.face', h('img', { src: ctx.view.portrait(worn, who.look) })),
+        return h('div.row', h('div.pics.face', h('img', { src: ctx.view.portrait(wornIds(who.worn), who.look) })),
             h('div.text', h('b', who.name), h('small', text.length ? text.join(', ') : 'Hilft ohne Extras')), btn);
     };
     const fill = (players) => list.replaceChildren(...[...players.map((p) => ({ ...p, name: String(p.name), look: hash(String(p.id)) })), ...NEIGHBOURS].slice(0, SHOWN).map(row));
@@ -41,7 +43,13 @@ export function openHelper(ctx) {
         update() {
             const { sim, cloud, inbox } = ctx, left = sim.helperLeft(), wait = sim.helperWait();
             show(list, !wait); show(state, wait > 0);
-            setText(state, left > 0 ? `${sim.helper.name} hilft noch ${clock(left)}` : `Nächster Helfer in ${clock(wait)}`);
+            if (left > 0 && shown !== sim.helper) {
+                shown = sim.helper;
+                const bonus = perks(shown.worn);
+                about.replaceChildren(h('img', { src: ctx.view.portrait(wornIds(shown.worn), shown.look) }), h('b', shown.name), h('small', bonus.length ? bonus.join(', ') : 'Hilft ohne Extras'));
+            }
+            show(about, left > 0);
+            setText(status, left > 0 ? `Hilft noch ${clock(left)}` : `Nächster Helfer in ${clock(wait)}`);
             show(mail, inbox.invites.length > 0);
             setText(mail, `${inbox.invites.length === 1 ? 'Eine Einladung' : `${inbox.invites.length} Einladungen`} für dich`);
             const out = cloud.status === 'out';

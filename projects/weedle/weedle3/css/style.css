@@ -150,6 +150,9 @@ img { display: block; pointer-events: none; object-fit: contain; }
 .face { border-radius: .5rem; background: radial-gradient(#d6f1cd, #9fd68d); overflow: hidden; }
 .face img { object-fit: cover; object-position: 50% 10%; }
 .helperstate { padding: 1.6rem 1rem; border-radius: .55rem; background: var(--row); text-align: center; font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.helperabout { display: grid; justify-items: center; gap: .2rem; padding-bottom: .7rem; }
+.helperabout img { height: 10rem; border-radius: .6rem; background: radial-gradient(#d6f1cd, #9fd68d); }
+.helperabout small { font-size: .84rem; color: var(--soft); }
 .daily { display: block; text-align: center; padding: .7rem 0 .2rem; font-size: .9rem; }
 
 /* ---------- Karte am Beet ---------- */
