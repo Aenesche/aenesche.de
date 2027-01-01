@@ -4,7 +4,7 @@ import { fmt } from './format.js';
 
 export const SAVE_KEY = 'weedle3.save';
 export const SETTINGS_KEY = 'weedle3.settings';
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 
 // ---------- Sorten ----------
 export const PRODUCTS = {
@@ -68,7 +68,14 @@ const FIRST_PRICE = 5;                              // erste Pflanze, zugleich d
 const SECOND_PRICE = 100;                           // zweite Pflanze
 const TIMES = [3, 5, 8, 12, 17, 23];                // Pflegezeit nach Reihenfolge der Beete
 const STAR_PROFIT = 20;                             // Ertrag steigt je Stern etwa auf das 20-fache, genau wie der Abstand der Beete
-const BOOSTS = [5, 5, 5, 10];                       // gleichen aus, dass spätere Sterne von selbst weniger bringen
+// Ertrag-Verbesserungen nach Sternen im Laden, je Muster ein Eintrag pro Stern. Jede Reihe ergibt insgesamt
+// etwa dasselbe (x5 je Stern, beim letzten x10), damit die Beete gleich viel wert bleiben.
+const BOOSTS = {
+    2: [[[2, 3]], [[5]], [[3, 2]]],
+    3: [[[5], [2, 3]], [[2, 3], [5]], [[3], [2, 5]]],
+    4: [[[5], [2, 3], [5]], [[2, 3], [3], [10]], [[3, 2], [5], [2, 3]], [[3], [5], [10]]],
+    5: [[[5], [2, 3], [5], [10]], [[2, 3], [5], [3], [20]], [[3], [2, 5], [2, 3], [10]], [[5], [3], [5], [20]]],
+};
 
 const nice = (n) => { const e = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 1); return Math.round(n / e) * e; };
 
@@ -111,7 +118,10 @@ export function economy(index, loop = 0) {
     if (index) spread(index > 2 ? [0.32, 0.64] : [0.32], { type: 'walk', value: 1.25 });
     stations.forEach((s, i) => {
         const at = (stars, size, u) => { if (stars < def.stars) add(i + stars, size, { ...u, station: i }); };
-        BOOSTS.forEach((value, k) => at(k + 1.35, 5, { type: 'profit', value }));
+        const pattern = BOOSTS[def.stars][(index + i) % BOOSTS[def.stars].length];
+        pattern.forEach((values, stage) => values.forEach((value, k) => {
+            at(stage + (values.length > 1 ? [1.2, 1.6][k] : 1.35), value > 5 ? 8 : value < 5 ? 4 : 5, { type: 'profit', value, stage });
+        }));
         at(1.6, 5, { type: 'speed', value: 1.4 });
         at(3.6, 6, { type: 'speed', value: 1.4 });
     });
@@ -125,7 +135,7 @@ export const UPGRADE_NAMES = {
     guest:  ['Flyer', 'Neonschild', 'Mundpropaganda', 'Aufkleber', 'Radiospot', 'Stammkunden', 'Plakatwand'],
     walk:   ['Turnschuhe', 'Rollschuhe'],
     speed:  ['Gute Schere', 'Wachstumslampe'],
-    profit: ['Frische Erde', 'Bio-Dünger', 'Hübsche Gläser', 'Goldetikett'],
+    profit: ['Frische Erde', 'Bio-Dünger', 'Hübsche Gläser', 'Goldetikett', 'Handverlesen', 'Geheimrezept'],
 };
 
 // ---------- Bewegung und Kundschaft ----------

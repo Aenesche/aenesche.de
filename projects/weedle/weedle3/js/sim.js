@@ -551,7 +551,15 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         sim.shop = Math.min(SHOPS.length - 1, Math.floor(num(save.shop)));
         sim.money = num(save.money); sim.gems = Math.floor(num(save.gems));
         sim.levels = Array.isArray(save.levels) ? save.levels : [];
-        const known = economy(sim.shop, sim.loop).upgrades.map((u) => u.id);
+        const { upgrades } = economy(sim.shop, sim.loop), known = upgrades.map((u) => u.id);
+        // Bis Version 5 gab es je Stern genau eine Ertrag-Verbesserung, jetzt teils zwei kleinere
+        if (save.v < 6 && Array.isArray(save.bought)) {
+            const split = (id) => {
+                const [, station, stage] = /^profit(\d)_(\d)$/.exec(id) || [];
+                return stage ? upgrades.filter((u) => u.type === 'profit' && u.station === +station && u.stage === +stage).map((u) => u.id) : id;
+            };
+            save = { ...save, bought: save.bought.flatMap(split) };
+        }
         sim.bought = Array.isArray(save.bought) ? known.filter((id) => save.bought.includes(id)) : [];
         for (const v of VAULT) if (num(save.vault?.[v.id])) sim.vault[v.id] = Math.min(v.max, Math.floor(save.vault[v.id]));
         for (const it of ITEMS) {
