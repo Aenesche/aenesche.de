@@ -35,7 +35,7 @@ export class Economy {
     if (raw === null) return;
     try {
       for (const [uid, u] of Object.entries(JSON.parse(raw))) {
-        this.users.set(uid, { coins: Math.max(0, Math.floor(Number(u.coins) || 0)), items: new Set(u.items || []), look: u.look || null, opened: u.opened || 0 });
+        this.users.set(uid, { coins: Math.max(0, Math.floor(Number(u.coins) || 0)), items: new Set(u.items || []), look: u.look || null, opened: u.opened || 0, free: u.free || 0, gifts: new Set(u.gifts || []) });
       }
     } catch (e) {
       const keep = `${this.file}.kaputt-${Date.now()}`;
@@ -47,7 +47,7 @@ export class Economy {
 
   get(uid) {
     let u = this.users.get(uid);
-    if (!u) this.users.set(uid, u = { coins: START_COINS, items: new Set(), look: null, opened: 0 });
+    if (!u) this.users.set(uid, u = { coins: START_COINS, items: new Set(), look: null, opened: 0, free: 0, gifts: new Set() });
     return u;
   }
 
@@ -57,7 +57,7 @@ export class Economy {
   }
   view(uid) {
     const u = this.get(uid);
-    return { coins: u.coins, items: [...u.items], look: this.look(uid), opened: u.opened };
+    return { coins: u.coins, items: [...u.items], look: this.look(uid), opened: u.opened, free: u.free };
   }
   equip(uid, look) {
     this.get(uid).look = look;
@@ -67,15 +67,24 @@ export class Economy {
     return clean;
   }
 
+  /* Gratis-Kisten aus anderen Spielen. Jede Reward-Kennung zählt nur einmal, liefert die neuen */
+  gift(uid, list) {
+    const u = this.get(uid), fresh = list.filter((r) => r.kind === 'box' && !u.gifts.has(r.id));
+    for (const r of fresh) { u.gifts.add(r.id); u.free += r.amount; }
+    if (fresh.length) this.save();
+    return fresh;
+  }
+
   /* Ohne await, dadurch können parallele Anfragen nichts doppelt ausgeben. null = zu wenig Münzen */
   open(uid, boxId) {
     const box = BOXES.find((b) => b.id === boxId), u = this.get(uid);
-    if (!box || u.coins < box.price) return null;
-    u.coins -= box.price; u.opened++;
+    if (!box || (!u.free && u.coins < box.price)) return null;
+    if (u.free) u.free--; else u.coins -= box.price;
+    u.opened++;
     const { item, rarity } = roll(boxId), dup = u.items.has(item), refund = dup ? RARITY[rarity].refund : 0;
     u.items.add(item); u.coins += refund;
     this.later(1000);
-    return { item, rarity, dup, refund, coins: u.coins };
+    return { item, rarity, dup, refund, coins: u.coins, free: u.free };
   }
 
   /* Belohnung für eine Meldung der Arena, liefert { add, why } */
@@ -100,7 +109,7 @@ export class Economy {
     try {
       mkdirSync(this.dir, { recursive: true });
       const tmp = this.file + '.tmp';
-      writeFileSync(tmp, JSON.stringify(Object.fromEntries([...this.users].map(([uid, u]) => [uid, { ...u, items: [...u.items] }]))));
+      writeFileSync(tmp, JSON.stringify(Object.fromEntries([...this.users].map(([uid, u]) => [uid, { ...u, items: [...u.items], gifts: [...u.gifts] }]))));
       renameSync(tmp, this.file);
     } catch (e) { console.error('Konten nicht gespeichert:', e.message); this.later(30000); }
   }

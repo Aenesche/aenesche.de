@@ -12,6 +12,7 @@ import { openGear } from './ui/gear.js';
 import { openBoxes, createOpening } from './ui/boxes.js';
 import { openSkills } from './ui/skills.js';
 import { openHelper, createInbox } from './ui/helper.js';
+import { createGifts } from './ui/gifts.js';
 import { openSettings, openOffline, askCloud } from './ui/settings.js';
 
 const WINDOWS = { upgrades: openUpgrades, move: openMove, vault: openVault, gear: openGear, boxes: openBoxes, skills: openSkills, helper: openHelper, settings: openSettings };
@@ -25,6 +26,7 @@ export function createUI({ sim, view, audio, settings, cloud, onReset, onSave })
     ctx.img = (kind, id) => h('img', { src: view.icon(kind, id) });
     ctx.popups = createPopups(root, ctx);
     ctx.inbox = createInbox(ctx);
+    const gifts = createGifts(ctx);
     ctx.hud = createHud(root, ctx);
     ctx.card = createStationCard(root, ctx);
     const guide = createGuide(root, ctx);
@@ -128,6 +130,7 @@ export function createUI({ sim, view, audio, settings, cloud, onReset, onSave })
             ctx.card.update(dt);
             guide.update();
             ctx.inbox.update(dt);
+            gifts.update(dt);
             if ((slow -= dt) <= 0) {
                 slow = 0.12;
                 ctx.popups.update();

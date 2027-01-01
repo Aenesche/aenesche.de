@@ -10,48 +10,49 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Sora:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./css/style.css?v=5">
+<link rel="stylesheet" href="./css/style.css?v=6">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="/js/auth-global.js"></script>
+<script src="/js/rewards.js"></script>
 <!-- ?v= bei jedem Update überall hochzählen, sonst mischt der Browser alte und neue Dateien -->
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-  "./config.js": "./config.js?v=5",
-  "./js/actors.js": "./js/actors.js?v=5",
-  "./js/audio.js": "./js/audio.js?v=5",
-  "./js/bodies-view.js": "./js/bodies-view.js?v=5",
-  "./js/dom.js": "./js/dom.js?v=5",
-  "./js/fx.js": "./js/fx.js?v=5",
-  "./js/hud.js": "./js/hud.js?v=5",
-  "./js/icons.js": "./js/icons.js?v=5",
-  "./js/input.js": "./js/input.js?v=5",
-  "./js/items.js": "./js/items.js?v=5",
-  "./js/keys.js": "./js/keys.js?v=5",
-  "./js/locker.js": "./js/locker.js?v=5",
-  "./js/mesher.js": "./js/mesher.js?v=5",
-  "./js/net.js": "./js/net.js?v=5",
-  "./js/playpage.js": "./js/playpage.js?v=5",
-  "./js/preview.js": "./js/preview.js?v=5",
-  "./js/settings.js": "./js/settings.js?v=5",
-  "./js/skinlook.js": "./js/skinlook.js?v=5",
-  "./js/touchlayout.js": "./js/touchlayout.js?v=5",
-  "./js/ui.js": "./js/ui.js?v=5",
-  "./js/view.js": "./js/view.js?v=5",
-  "./js/viewmodel.js": "./js/viewmodel.js?v=5",
-  "./js/wardrobe.js": "./js/wardrobe.js?v=5",
-  "./shared/arena.js": "./shared/arena.js?v=5",
-  "./shared/bodies.js": "./shared/bodies.js?v=5",
-  "./shared/bots.js": "./shared/bots.js?v=5",
-  "./shared/const.js": "./shared/const.js?v=5",
-  "./shared/mapgen.js": "./shared/mapgen.js?v=5",
-  "./shared/modes.js": "./shared/modes.js?v=5",
-  "./shared/physics.js": "./shared/physics.js?v=5",
-  "./shared/proto.js": "./shared/proto.js?v=5",
-  "./shared/skins.js": "./shared/skins.js?v=5",
-  "./shared/statics.js": "./shared/statics.js?v=5",
-  "./shared/world.js": "./shared/world.js?v=5"
+  "./config.js": "./config.js?v=6",
+  "./js/actors.js": "./js/actors.js?v=6",
+  "./js/audio.js": "./js/audio.js?v=6",
+  "./js/bodies-view.js": "./js/bodies-view.js?v=6",
+  "./js/dom.js": "./js/dom.js?v=6",
+  "./js/fx.js": "./js/fx.js?v=6",
+  "./js/hud.js": "./js/hud.js?v=6",
+  "./js/icons.js": "./js/icons.js?v=6",
+  "./js/input.js": "./js/input.js?v=6",
+  "./js/items.js": "./js/items.js?v=6",
+  "./js/keys.js": "./js/keys.js?v=6",
+  "./js/locker.js": "./js/locker.js?v=6",
+  "./js/mesher.js": "./js/mesher.js?v=6",
+  "./js/net.js": "./js/net.js?v=6",
+  "./js/playpage.js": "./js/playpage.js?v=6",
+  "./js/preview.js": "./js/preview.js?v=6",
+  "./js/settings.js": "./js/settings.js?v=6",
+  "./js/skinlook.js": "./js/skinlook.js?v=6",
+  "./js/touchlayout.js": "./js/touchlayout.js?v=6",
+  "./js/ui.js": "./js/ui.js?v=6",
+  "./js/view.js": "./js/view.js?v=6",
+  "./js/viewmodel.js": "./js/viewmodel.js?v=6",
+  "./js/wardrobe.js": "./js/wardrobe.js?v=6",
+  "./shared/arena.js": "./shared/arena.js?v=6",
+  "./shared/bodies.js": "./shared/bodies.js?v=6",
+  "./shared/bots.js": "./shared/bots.js?v=6",
+  "./shared/const.js": "./shared/const.js?v=6",
+  "./shared/mapgen.js": "./shared/mapgen.js?v=6",
+  "./shared/modes.js": "./shared/modes.js?v=6",
+  "./shared/physics.js": "./shared/physics.js?v=6",
+  "./shared/proto.js": "./shared/proto.js?v=6",
+  "./shared/skins.js": "./shared/skins.js?v=6",
+  "./shared/statics.js": "./shared/statics.js?v=6",
+  "./shared/world.js": "./shared/world.js?v=6"
 } }
 </script>
 <script src="/js/visit.js" defer></script>
@@ -172,12 +173,18 @@
   </details>
   <div class="row"><button id="b-svclose" class="go">Fertig</button><button id="b-svcheck">Nochmal prüfen</button></div>
 </div></div>
+<div id="gift" class="sheet" role="dialog" aria-modal="true" aria-labelledby="gift-title" hidden><div>
+  <h2 id="gift-title"></h2>
+  <p id="gift-intro"></p>
+  <ul id="gift-list"></ul>
+  <div class="row"><button id="b-giftopen" class="go">Kiste öffnen</button><button id="b-gift"></button></div>
+</div></div>
 <div id="guide" class="sheet" role="dialog" aria-label="Steuerung" hidden></div>
 <div id="connect" class="sheet" hidden><div><p></p><i></i><button id="b-cancel">Abbrechen</button></div></div>
 <div id="error" class="sheet" hidden><div><h2></h2><p></p><div class="row"><button id="b-error" class="go">Zur Startseite</button></div></div></div>
 <div id="editor" hidden><p>Zieh die Knöpfe dahin, wo deine Daumen sind.</p><div><button id="ed-reset">Zurücksetzen</button><button id="ed-done" class="go">Fertig</button></div></div>
 <div id="turn">Dreh dein Gerät quer, dann ist Platz für Stick und Knöpfe.</div>
 
-<script type="module" src="./js/main.js?v=5"></script>
+<script type="module" src="./js/main.js?v=6"></script>
 </body>
 </html>

@@ -17,7 +17,7 @@ export class Net {
   }
   offline(o) {
     this.local = true;
-    const w = this.worker = new Worker(new URL('./offline-worker.js?v=5', import.meta.url), { type: 'module' });
+    const w = this.worker = new Worker(new URL('./offline-worker.js?v=6', import.meta.url), { type: 'module' });
     w.onmessage = (e) => this.recv(e.data);
     w.onerror = () => { this.close(); this.on.close({ code: 'local', msg: 'Die Übungsarena konnte nicht starten.' }); };
     w.postMessage({ t: 'start', ...o });

@@ -35,6 +35,7 @@ const ui = new UI({
   setBots: (n) => net && net.msg(C.BOTS, (w) => w.u16(n)),
   settings: applySettings,
 });
+const rewards = window.aeRewards?.create('bruchbude', () => auth().client);
 const quality = (q) => (q === 'auto' || !q ? (coarse ? 'low' : 'high') : q);
 const view = new View(canvas, { quality: quality(ui.settings.quality) });
 const actors = new Actors(view), fx = new Fx(view), vm = new ViewModel(view), tags = new Tags(view), items = new Items(view);
@@ -101,11 +102,26 @@ async function loadAccount() {
     try {
       const a = await api('/me');
       account = a; look = cleanLook(a.look);
-      ui.setAccount({ coins: a.coins, items: a.items, look, online: true });
+      ui.setAccount({ coins: a.coins, items: a.items, free: a.free || 0, look, online: true });
+      loadGifts(a);
       return;
     } catch { /* unten ohne Konto weiter */ }
   }
   account = null; ui.setAccount({ coins: 0, items: [], look, online: false });
+}
+/* Rewards aus und für andere Spiele. Gezeigt wird nur im Menü, nie mitten im Gefecht.
+   Ein älterer Server kennt weder kills noch /gifts, dann passiert hier nichts. */
+let giftsBusy = false;
+async function loadGifts({ kills, heads }) {
+  if (!rewards || kills === undefined || giftsBusy) return;
+  giftsBusy = true;
+  try {
+    if (rewards.due({ kills, heads })) ui.gift(await rewards.check({ kills, heads }), true);
+    const r = await api('/gifts', {});
+    if (account) { account.free = r.free; ui.freeBoxes(r.free); }
+    ui.gift(r.gifts, false);
+  } catch { /* beim nächsten Mal */ }
+  giftsBusy = false;
 }
 function equip(l) {
   look = l;
@@ -122,7 +138,7 @@ function sendLook() {
 }
 async function openBox(box) {
   const r = await api('/open', { box });
-  if (account) { account.coins = r.coins; if (!r.dup) account.items.push(r.item); }
+  if (account) { account.coins = r.coins; account.free = r.free || 0; if (!r.dup) account.items.push(r.item); }
   return r;
 }
 

@@ -14,4 +14,6 @@ function bootGame(){
   setInterval(saveToServer, 10000); 
 
   document.getElementById("btnNewWorld").addEventListener("click", enterNewWorld);
+
+  startRewards();
 }

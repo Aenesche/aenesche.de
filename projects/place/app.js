@@ -367,12 +367,13 @@
   const btn = $('placeBtn');
   const label = $('placeLabel');
   let cooldownEnd = 0;
+  let bonus = 0;           // Gratis-Pixel, überspringen die Wartezeit
   let placing = false;
 
   function remaining() { return Math.max(0, Math.ceil((cooldownEnd - Date.now()) / 1000)); }
 
   function updateButton() {
-    const r = remaining();
+    const r = bonus > 0 ? 0 : remaining();
     btn.classList.toggle('cooling', r > 0);
     btn.style.setProperty('--p', r > 0 ? (100 - (r / COOLDOWN) * 100) + '%' : '0%');
     const ready = live && userId;
@@ -382,7 +383,7 @@
     else if (placing) label.textContent = 'Setze…';
     else if (!sel) label.textContent = 'Feld wählen';
     else if (color === null) label.textContent = 'Farbe wählen';
-    else label.textContent = 'Pixel setzen';
+    else label.textContent = bonus > 0 ? `Gratis-Pixel setzen (${bonus})` : 'Pixel setzen';
     btn.disabled = !ready || r > 0 || placing || !sel || color === null;
   }
   setInterval(updateButton, 250);
@@ -391,9 +392,10 @@
     if (btn.disabled || !sel || color === null) return;
     const { x, y } = sel, c = color;
     const prev = pixels[y * SIZE + x];
+    const before = cooldownEnd;
     placing = true;
     setPixel(x, y, c);              // optimistisch
-    cooldownEnd = Date.now() + COOLDOWN * 1000;
+    if (!remaining()) cooldownEnd = Date.now() + COOLDOWN * 1000;
     updateButton();
 
     const { data, error } = await db.rpc('place_pixel', { p_x: x, p_y: y, p_color: c });
@@ -402,14 +404,17 @@
       setPixel(x, y, prev);
       if (data && !data.ok) {
         cooldownEnd = Date.now() + data.wait * 1000;
+        bonus = data.bonus || 0;
         toast(`Noch ${data.wait}s warten`);
       } else {
-        cooldownEnd = 0;
+        cooldownEnd = before;
         toast(error && error.message === 'not_authenticated' ? 'Bitte neu einloggen' : 'Hat nicht geklappt – nochmal versuchen');
       }
     } else {
       cooldownEnd = Date.now() + data.wait * 1000;
+      bonus = data.bonus || 0;
       $('myTotal').textContent = data.total;
+      if (gifts.due({ pixels: data.total })) gifts.check().then(showEarned);
       if (navigator.vibrate) navigator.vibrate(12);
       loadInfo();
     }
@@ -418,6 +423,7 @@
   btn.addEventListener('click', place);
 
   document.addEventListener('keydown', (e) => {
+    if (!$('gift').hidden) { if (e.key === 'Escape') closeGift(); return; }
     if (e.key === 'Enter') place();
     else if (e.key === 'Escape') select(null);
     else if (e.key === '+' || e.key === '=') zoomAt(W / 2, H / 2, 1.6);
@@ -513,8 +519,81 @@
     const { data } = await db.rpc('place_status');
     if (!data) return;
     cooldownEnd = Date.now() + data.wait * 1000;
+    bonus = data.bonus || 0;
     $('myTotal').textContent = data.total;
     updateButton();
+  }
+
+  // ---------- Rewards aus und für andere Spiele (js/rewards.js) ----------
+  const gifts = aeRewards.create('place', () => db);
+  const giftQueue = [];
+  let giftFocus = null;
+  // 8x8-Bildchen, Ziffern und Buchstaben sind Palettenfarben (hex)
+  const GIFT_ART = {
+    pixels: ['.55..66.', '.55..66.', '........', '.88..aa.', '.88..aa.', '........', '.cc..ee.', '.cc..ee.'],
+    gems: ['........', '..bbbb..', '.b0bbbb.', 'bbbbbbbc', '.bbbbcc.', '..bbcc..', '...bc...', '........'],
+    box: ['........', '.777777.', '76666667', '76688667', '77788777', '76666667', '76666667', '77777777'],
+    part: ['22....22', '.2....2.', '..2332..', '..3bb3..', '..3bb3..', '..2332..', '.2....2.', '22....22'],
+  };
+  function giftArt(kind) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 8;
+    const g = c.getContext('2d');
+    GIFT_ART[kind].forEach((row, y) => [...row].forEach((ch, x) => {
+      if (ch === '.') return;
+      g.fillStyle = PALETTE[parseInt(ch, 16)];
+      g.fillRect(x, y, 1, 1);
+    }));
+    return c;
+  }
+  function giftRow(r, earned) {
+    const { what, why, from, to } = aeRewards.text;
+    const li = document.createElement('li'), t = document.createElement('div');
+    const b = document.createElement('b'), s = document.createElement('small');
+    b.textContent = what(r);
+    s.textContent = earned ? `wartet in ${to(r).name}` : `${from(r).name}: ${why(r)}`;
+    t.append(b, s);
+    li.append(giftArt(r.kind), t);
+    if (earned) {
+      const a = document.createElement('a');
+      a.href = to(r).url; a.textContent = 'Hin';
+      a.setAttribute('aria-label', 'Zu ' + to(r).name);
+      li.append(a);
+    }
+    return li;
+  }
+  function nextGift() {
+    const g = giftQueue[0];
+    if (!g) return;
+    $('giftTitle').textContent = g.title;
+    $('giftIntro').textContent = g.intro;
+    $('giftOk').textContent = g.ok;
+    $('giftList').replaceChildren(...g.list.map((r) => giftRow(r, g.earned)));
+    $('gift').hidden = false;
+    giftFocus = document.activeElement;
+    $('giftOk').focus();
+  }
+  function queueGift(g) {
+    if (giftQueue.push(g) === 1) nextGift();
+  }
+  function closeGift() {
+    if ($('gift').hidden) return;
+    $('gift').hidden = true;
+    if (giftFocus && giftFocus.focus) giftFocus.focus();
+    giftQueue.shift();
+    nextGift();
+  }
+  $('giftOk').addEventListener('click', closeGift);
+
+  function showEarned(list) {
+    if (list.length) queueGift({ earned: true, title: 'Fund im Canvas', intro: aeRewards.text.intro(list), list, ok: 'Weiter malen' });
+  }
+  async function loadGifts() {
+    showEarned(await gifts.check());
+    const list = await gifts.claim();
+    if (!list.length) return;
+    await loadStatus();
+    queueGift({ title: 'Post für dich', intro: 'Aus deinen anderen Spielen. Gratis-Pixel haben keine Wartezeit.', list, ok: 'Los geht’s' });
   }
 
   async function initAuth() {
@@ -525,6 +604,7 @@
     userId = session.user.id;
     updateButton();
     loadStatus();
+    loadGifts();
 
     const channel = db.channel('place', { config: { presence: { key: userId } } });
     channel
@@ -545,7 +625,7 @@
     if (document.hidden) { hiddenAt = Date.now(); return; }
     if (hiddenAt && Date.now() - hiddenAt > 20000) {
       loadSnapshot();
-      if (userId) loadStatus();
+      if (userId) { loadStatus(); loadGifts(); }
     }
   });
 
