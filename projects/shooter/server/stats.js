@@ -24,13 +24,16 @@ export class Stats {
     }
   }
 
-  add({ uid, name, k = 0, d = 0, s = 0 }) {
+  add({ uid, name, k = 0, h = 0, d = 0, s = 0 }) {
     if (!uid) return;
     const u = this.users.get(uid) || { name, k: 0, d: 0, w: 0 };
-    u.name = name; u.k += k; u.d += d; u.w += s;
+    u.name = name; u.k += k; u.h = (u.h || 0) + h; u.d += d; u.w += s;
     this.users.set(uid, u);
     if (!this.timer) this.timer = setTimeout(() => this.save(), 10000).unref();
   }
+
+  /* Für die Rewards in anderen Spielen */
+  of(uid) { const u = this.users.get(uid); return { kills: u?.k || 0, heads: u?.h || 0 }; }
 
   top(n = 20) {
     return [...this.users.values()].sort((a, b) => b.k - a.k || a.d - b.d).slice(0, n)

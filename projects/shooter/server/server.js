@@ -8,7 +8,7 @@ import { Worker } from 'node:worker_threads';
 import { WebSocketServer } from 'ws';
 import { PROTO_VERSION } from '../shared/const.js';
 import { C, S } from '../shared/proto.js';
-import { verify, DEV_AUTH } from './auth.js';
+import { verify, rewards, DEV_AUTH } from './auth.js';
 import { Stats } from './stats.js';
 import { Economy } from './economy.js';
 import { BOXES } from '../shared/skins.js';
@@ -157,8 +157,8 @@ h1{margin:0 0 4px}p{color:#9a9aa6}table{border-collapse:collapse;width:100%;marg
 <h1>${esc(s.name)} läuft</h1><p>Seit ${Math.floor(s.uptime / 3600)} h ${Math.floor(s.uptime / 60) % 60} min. ${s.rssMB} von ${s.ramTotalMB} MB RAM, ${s.cores} Kerne, Last ${s.load}, längster Aussetzer in der letzten Minute ${s.hang} ms, ${s.msgsPerSec} Nachrichten/s, ${s.kbPerSec} KB/s.</p>
 <table><tr><th>Raum<th>Spieler<th>Bots<th>Tick<th>Spitze</tr>${rows}</table><a href="https://aenesche.de/projects/shooter/">Zum Spiel</a></html>`;
 }
-/* ---------- Konto: /me, /open, /equip ---------- */
-const API = { '/me': 'GET', '/open': 'POST', '/equip': 'POST' };
+/* ---------- Konto: /me, /open, /equip, /gifts ---------- */
+const API = { '/me': 'GET', '/open': 'POST', '/equip': 'POST', '/gifts': 'POST' };
 const apiHits = new Map();
 setInterval(() => apiHits.clear(), 60000).unref();
 const tooMany = (key, max) => { const n = (apiHits.get(key) || 0) + 1; apiHits.set(key, n); return n > max; };
@@ -186,8 +186,9 @@ async function api(path, req, res) {
   if (req.method !== API[path]) return err(405, 'method', 'Falsche Anfrage.');
   const busy = () => err(429, 'busy', 'Etwas langsamer bitte. Versuch es in einer Minute nochmal.');
   if (tooMany('ip:' + clientIp(req), 240)) return busy();
+  const token = (/^Bearer (\S+)$/i.exec(req.headers.authorization || '') || [])[1];
   let user;
-  try { user = await verify((/^Bearer (\S+)$/i.exec(req.headers.authorization || '') || [])[1]); } catch (e) {
+  try { user = await verify(token); } catch (e) {
     console.error('Konto, Login nicht prüfbar:', e.message);
     return err(503, 'auth_down', 'Das Login konnte gerade nicht geprüft werden.');
   }
@@ -195,9 +196,20 @@ async function api(path, req, res) {
   if (BANNED.has(user.uid)) return err(403, 'banned', 'Dieser Account ist gesperrt.');
   if (tooMany('uid:' + user.uid, 90)) return busy();
   if (!economy.ok) return err(503, 'store', 'Die Konten sind gerade nicht verfügbar.');
-  if (path === '/me') return send(200, { name: user.name, ...economy.view(user.uid) });
+  if (path === '/me') return send(200, { name: user.name, ...economy.view(user.uid), ...stats.of(user.uid) });
   let body;
   try { body = await readBody(req); } catch { return err(400, 'bad', 'Die Anfrage war unlesbar.'); }
+  if (path === '/gifts') {
+    // Erst gutschreiben und sichern, dann als abgeholt melden. Geht das Melden schief, zählt es beim nächsten Mal nicht doppelt.
+    let list, fresh;
+    try { list = await rewards('rewards_pending', token); } catch (e) {
+      console.error('Rewards nicht abrufbar:', e.message);
+      return err(503, 'gifts', 'Die Geschenke sind gerade nicht erreichbar.');
+    }
+    fresh = economy.gift(user.uid, list);
+    if (list.length) await rewards('rewards_claim', token, { p_ids: list.map((r) => r.id) }).catch((e) => console.error('Rewards nicht gemeldet:', e.message));
+    return send(200, { gifts: fresh, free: economy.view(user.uid).free });
+  }
   if (path === '/open') {
     if (!BOXES.some((b) => b.id === body?.box)) return err(400, 'bad', 'Diese Kiste gibt es nicht.');
     const r = economy.open(user.uid, body.box);

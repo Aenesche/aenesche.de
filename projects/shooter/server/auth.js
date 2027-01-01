@@ -23,6 +23,18 @@ const get = (path, token) => fetch(URL_ + path, {
   headers: { apikey: KEY, Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(6000),
 });
 
+/* Rewards aus den anderen Spielen, immer im Namen des Spielers (supabase: rewards_pending, rewards_claim) */
+export async function rewards(fn, token, args) {
+  if (DEV_AUTH && token.startsWith('dev:')) return [];
+  const res = await fetch(`${URL_}/rest/v1/rpc/${fn}`, {
+    method: 'POST', headers: { apikey: KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_game: 'bruchbude', ...args }), signal: AbortSignal.timeout(6000),
+  });
+  if (!res.ok) throw new Error('Supabase HTTP ' + res.status);
+  const list = await res.json();
+  return Array.isArray(list) ? list : [];
+}
+
 /* null = Login ungültig. Wirft, wenn Supabase nicht erreichbar ist. */
 export async function verify(token) {
   if (typeof token !== 'string' || !token || token.length > 3500) return null;

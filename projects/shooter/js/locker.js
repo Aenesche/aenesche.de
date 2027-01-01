@@ -11,7 +11,7 @@ const de = (n, d = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: d })
 const hex = (c) => '#' + (c ?? 0x555a63).toString(16).padStart(6, '0');
 const NUT = '<svg class="nut" viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd" d="M5.500 2h9L19 10l-4.500 8h-9L1 10zM10 6.200a3.800 3.800 0 1 0 0 7.600 3.800 3.800 0 0 0 0-7.600z"/></svg>';
 export const coin = (text) => { const s = el('span', 'coin'); s.innerHTML = NUT; s.append(text); return s; };
-const BOXART = {
+export const BOXART = {
   werkzeug: '<svg viewBox="0 0 160 100"><path d="M52 30V14h56v16h-9v-7H61v7z" fill="#8d949c"/><path d="M12 30h136v18H12z" fill="#d3402f"/><path d="M18 48h124v40H18z" fill="#a82d20"/><path d="M34 42h16v16H34zM110 42h16v16h-16z" fill="#d9dde0"/><path d="M18 78h124v10H18z" fill="#7c1f16"/></svg>',
   spind: '<svg viewBox="0 0 160 100"><path d="M36 4h88v90H36z" fill="#3d6d86"/><path d="M41 9h37v80H41zM82 9h37v80H82z" fill="#5c92ad"/><path d="M48 16h23v3H48zM48 23h23v3H48zM48 30h23v3H48zM89 16h23v3H89zM89 23h23v3H89zM89 30h23v3H89z" fill="#2c5166"/><path d="M71 48h4v12h-4zM86 48h4v12h-4z" fill="#ffc21a"/><path d="M42 94h8v4h-8zM110 94h8v4h-8z" fill="#22323c"/></svg>',
 };
@@ -179,11 +179,11 @@ export class Locker {
 
   // ---------- Kisten ----------
   boxes() {
-    const c = this.online ? this.acc.coins : 0, total = RARITY.reduce((s, r) => s + r.weight, 0);
+    const c = this.online ? this.acc.coins : 0, free = this.online ? this.acc.free || 0 : 0, total = RARITY.reduce((s, r) => s + r.weight, 0);
     const cards = el('div', 'boxes', ...BOXES.map((b) => {
       const art = el('div', 'art'); art.innerHTML = BOXART[b.id];
-      const miss = b.price - c, o = btn('buy', () => this.openBox(b), this.online && miss > 0 ? `Dir fehlen ${de(miss)}` : 'Öffnen', coin(de(b.price)));
-      o.disabled = !this.online || miss > 0;
+      const miss = b.price - c, o = btn('buy', () => this.openBox(b), free ? 'Gratis öffnen' : this.online && miss > 0 ? `Dir fehlen ${de(miss)}` : 'Öffnen', free ? el('span', '', `noch ${free}`) : coin(de(b.price)));
+      o.disabled = !this.online || (!free && miss > 0);
       return el('div', 'box', art, el('h3', '', b.name), el('p', '', b.info), o);
     }));
     const odds = el('table', 'odds'); odds.innerHTML = '<caption>Chancen, für beide Kisten gleich</caption><thead><tr><th>Seltenheit</th><th>Chance</th><th>Doppelt gibt</th></tr></thead>';
@@ -207,7 +207,7 @@ export class Locker {
       body.replaceChildren(el('div', 'reveal', el('h3', '', 'Die Kiste klemmt'), el('p', '', err?.message || 'Der Server hat nicht geantwortet.'), el('div', 'row', btn('', () => this.show('boxes'), 'Zurück'))));
       return;
     }
-    if (this.acc) { this.acc.coins = res.coins; if (!this.acc.items.includes(res.item)) this.acc.items = [...this.acc.items, res.item]; }
+    if (this.acc) { this.acc.coins = res.coins; this.acc.free = res.free || 0; if (!this.acc.items.includes(res.item)) this.acc.items = [...this.acc.items, res.item]; }
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) await this.reel(box, res.item);
     this.busy = false; document.body.classList.remove('busy');
     this.ui.sfx?.open?.(it.rar);
@@ -255,7 +255,7 @@ export class Locker {
   reveal(box, res, it) {
     const r = RARITY[it.rar], o = it.type === 'outfit', pv = el('div', 'pv');
     const wear = btn('go', () => { this.equip(o ? { outfit: it.index } : { skins: this.look.skins.map((s, k) => (k === it.weapon ? it.index : s)) }); wear.textContent = 'Angelegt'; wear.disabled = true; }, 'Anlegen');
-    const again = btn('', () => this.openBox(box), 'Noch eine ', coin(de(box.price))); again.disabled = res.coins < box.price;
+    const again = btn('', () => this.openBox(box), 'Noch eine ', res.free ? 'gratis' : coin(de(box.price))); again.disabled = !res.free && res.coins < box.price;
     const d = el('div', 'reveal', pv, el('div', 'rtext', el('em', '', r.name), el('h2', '', it.name),
       el('p', '', res.dup ? `Hast du schon. Dafür gibt es ${de(res.refund)} Münzen zurück.` : o ? 'Neues Outfit für alle fünf Figuren.' : `Neue Lackierung für: ${WEAPONS[it.weapon].name}.`),
       el('div', 'row', wear, again, btn('', () => this.show('boxes'), 'Fertig'))));

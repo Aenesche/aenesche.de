@@ -1,7 +1,7 @@
 /* Menü und Dialoge. Reines DOM, kennt weder Netz noch 3D. Die Anzeige im Spiel steht in hud.js.
    Aufbau: fünf Bereiche in der Leiste (PAGES), oben immer Server, Münzen und Name. */
 import { Hud } from './hud.js';
-import { Locker, coin } from './locker.js';
+import { Locker, coin, BOXART } from './locker.js';
 import { PlayPage } from './playpage.js';
 import { buildSettings, loadSettings, showGuide } from './settings.js';
 import { icon } from './icons.js';
@@ -11,13 +11,19 @@ const PAGES = [['play', 'Spielen', 'play'], ['kit', 'Figur & Waffen', 'kit'], ['
 const SHORT = { kit: 'Figur', skins: 'Skins', top: 'Liste', set: 'Optionen' };
 const SUBS = { kit: [['figur', 'Figur'], ['gear', 'Waffen']], skins: [['boxes', 'Kisten'], ['skins', 'Sammlung']], set: [['ctrl', 'Steuerung'], ['view', 'Bild & Ton']] };
 
+const GIFTART = {
+  pixels: '<svg viewBox="0 0 160 100"><path d="M36 6h40v40H36z" fill="#d3402f"/><path d="M84 6h40v40H84z" fill="#ffc21a"/><path d="M36 54h40v40H36z" fill="#5c92ad"/><path d="M84 54h40v40H84z" fill="#5fb36a"/></svg>',
+  gems: '<svg viewBox="0 0 160 100"><path d="M52 10h56l24 28-52 56-52-56z" fill="#17b8b0"/><path d="M52 10l10 28H28zM108 10l24 28H98z" fill="#6fe0d8"/><path d="M62 38h36L80 94z" fill="#0e8d87"/></svg>',
+  part: '<svg viewBox="0 0 160 100"><path d="M42 16l76 68M118 16L42 84" stroke="#8d949c" stroke-width="9"/><path d="M62 32h36v36H62z" fill="#3a3d45"/><path d="M72 42h16v16H72z" fill="#ffc21a"/><path d="M18 12h48v7H18zM94 12h48v7H94zM18 81h48v7H18zM94 81h48v7H94z" fill="#d9dde0"/></svg>',
+};
+
 export class UI extends Hud {
   constructor(handlers) {
     super();
     this.h = handlers;
     this.c = {};            // zuletzt gezeichnete Werte
     this.dead = false; this.hasTarget = false; this.loadout = null;
-    this.user = null; this.server = { state: 'checking' };
+    this.user = null; this.server = { state: 'checking' }; this.gifts = [];
     this.hist = [];
     this.settings = loadSettings();
     this.sfx = null; this.page = 'play'; this.kitMode = false; this.sub = { kit: 'figur', skins: 'boxes', set: 'ctrl' };
@@ -39,6 +45,7 @@ export class UI extends Hud {
     $('svdot').onclick = () => { $('server').hidden = false; $('b-svclose').focus(); };
     $('b-svclose').onclick = () => { $('server').hidden = true; };
     $('server').onclick = (e) => { if (e.target === $('server')) $('server').hidden = true; };
+    $('b-gift').onclick = () => this.closeGift();
     $('b-svcheck').onclick = () => h.saveServer?.(this.server.url || '');
     $('b-chaos').onclick = () => { $('server').hidden = true; if (!this.user) h.login?.(); else h.play?.({ mode: 'chaos', offline: false }); };
     $('sv-edit').querySelector('form').onsubmit = (e) => { e.preventDefault(); this.saveUrl(); };
@@ -70,6 +77,7 @@ export class UI extends Hud {
   }
   /* Eine Ebene zurück. false = hier war nichts zu schließen. */
   back() {
+    if (!$('gift').hidden) { this.closeGift(); return true; }
     for (const id of ['guide', 'server']) if (!$(id).hidden) { if (id === 'guide') store.set('bruchbude.guide', 1); $(id).hidden = true; return true; }
     if (!$('editor').hidden) { $('ed-done').click(); return true; }
     if (this.locker.busy) return true;
@@ -85,12 +93,35 @@ export class UI extends Hud {
   menu(show) {
     this.kitMode = false; $('menu').classList.remove('kit'); $('kitnote').hidden = true;
     $('menu').hidden = !show;
-    if (show) { this.hud(false); this.pause(false); this.score([], false); document.body.classList.remove('matchend'); this.go(this.page === 'custom' ? 'custom' : 'play'); }
+    if (show) { this.hud(false); this.pause(false); this.score([], false); document.body.classList.remove('matchend'); this.go(this.page === 'custom' ? 'custom' : 'play'); this.nextGift(); }
     else { $('server').hidden = $('guide').hidden = true; this.locker.hide(); }
   }
 
   // ── Figur, Ausrüstung, Münzen ──
   setAccount(a) { this.locker.setAccount(a); this.drawPick(); }
+  freeBoxes(n) { const l = this.locker; if (l.acc) { l.acc.free = n; if (l.tab === 'boxes' && !l.busy) l.draw(); } }
+
+  // ── Rewards aus und für andere Spiele ──
+  gift(list, earned) { if (list && list.length) { this.gifts.push({ list, earned }); this.nextGift(); } }
+  nextGift() {
+    const g = this.gifts[0];
+    if (!g || $('menu').hidden || this.kitMode || !$('gift').hidden) return;
+    const t = window.aeRewards.text;
+    $('gift-title').textContent = g.earned ? 'Fundstück auf der Baustelle' : 'Lieferung für dich';
+    $('gift-intro').textContent = g.earned ? t.intro(g.list) : 'Kommt aus einem anderen Spiel. Jede Gratis-Kiste öffnet, was du willst: Werkzeug oder Spind.';
+    $('gift-list').replaceChildren(...g.list.map((r) => {
+      const art = el('span', 'gart'); art.innerHTML = r.kind === 'box' ? BOXART.werkzeug : GIFTART[r.kind];
+      const row = el('li', '', art, el('div', '', el('strong', '', t.what(r)), el('small', '', g.earned ? `wartet in ${t.to(r).name}` : `${t.from(r).name}: ${t.why(r)}`)));
+      if (g.earned) { const a = el('a', '', 'Hin'); a.href = t.to(r).url; a.setAttribute('aria-label', 'Zu ' + t.to(r).name); row.append(a); }
+      return row;
+    }));
+    const open = $('b-giftopen'); open.hidden = g.earned;
+    open.onclick = () => { this.closeGift(); this.go('skins', 'boxes'); };
+    $('b-gift').textContent = g.earned ? 'Weiter' : 'Später'; $('b-gift').classList.toggle('go', g.earned);
+    $('gift').hidden = false; (g.earned ? $('b-gift') : open).focus();
+    this.sfx?.coins?.();
+  }
+  closeGift() { $('gift').hidden = true; this.gifts.shift(); this.nextGift(); }
   pickChar(i) { if (i !== this.locker.look.char) this.locker.equip({ char: i }); }
   drawPick() { if (this.locker) [...$('pick').querySelectorAll('button')].forEach((b, i) => b.classList.toggle('on', i === this.locker.look.char)); }
   coins(total, add, why) {

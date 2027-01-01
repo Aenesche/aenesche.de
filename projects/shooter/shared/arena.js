@@ -886,7 +886,7 @@ export class Arena {
         if (this.teams) { this.score[from.team]++; this.dirtyMatch = true; }
         if (this.rules.goal && (this.teams ? this.score[from.team] : from.k) >= this.rules.goal) this.finish = true;
       }
-      if (!from.bot) this.onStat({ uid: from.uid, name: from.name, k: 1, d: 0, s: 0, bot: v.bot });
+      if (!from.bot) this.onStat({ uid: from.uid, name: from.name, k: 1, h: head ? 1 : 0, d: 0, s: 0, bot: v.bot });
     }
     if (this.rounds) this.dirtyMatch = true;
     if (!v.bot && counts) this.onStat({ uid: v.uid, name: v.name, k: 0, d: 1, s: 0 });

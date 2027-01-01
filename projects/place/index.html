@@ -7,7 +7,7 @@
 <title>Place — aenesche.de</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 <script src="/js/visit.js" defer></script>
 </head>
 <body>
@@ -45,9 +45,18 @@
 </footer>
 
 <div class="toast" id="toast"></div>
+<div class="gift" id="gift" role="dialog" aria-modal="true" aria-labelledby="giftTitle" hidden>
+  <div class="gift-card">
+    <h2 id="giftTitle"></h2>
+    <p id="giftIntro"></p>
+    <ul id="giftList"></ul>
+    <button class="place-btn" id="giftOk"></button>
+  </div>
+</div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="/js/auth-global.js"></script>
-<script src="app.js"></script>
+<script src="/js/rewards.js"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>
