@@ -106,24 +106,26 @@ export class Crowd {
         this.cap = pool(gearModel('cap'), 12); this.vip = pool(VIP_HAT, 1);
         this.chill = pool(CHILL, 4, { cast: false }); this.joint = pool(JOINT, 4, { cast: false }); this.ember = pool(EMBER, 4, { cast: false });
         this.pools = [this.head, this.eyes, this.body, this.sleeve, this.hand, this.foot, ...this.hair, this.under, this.cap, this.vip, this.chill, this.joint, this.ember];
-        // Die Spielerfigur trägt eigene Teile
-        this.gear = {};
-        for (const slot of ['hat', 'body', 'hand']) {
-            const m = this.gear[slot] = mesh(gearModel('cap'), { receive: false });
-            m.matrixAutoUpdate = false; m.frustumCulled = false; m.visible = false;
-            scene.add(m);
+        // Die Spielerfigur und der eingeladene Helfer tragen eigene Teile
+        this.outfits = {};
+        for (const kind of ['player', 'helper']) {
+            const o = this.outfits[kind] = { gear: {}, worn: {}, sleeve: new THREE.Color() };
+            for (const slot of ['hat', 'body', 'hand']) {
+                const m = o.gear[slot] = mesh(gearModel('cap'), { receive: false });
+                m.matrixAutoUpdate = false; m.frustumCulled = false; m.visible = false;
+                scene.add(m);
+            }
         }
-        this.sleeveColor = new THREE.Color();
-        this.worn = {};
     }
 
-    dress(worn) {
-        this.worn = { hat: worn.hat || 'cap', body: worn.body || 'shirt', hand: worn.hand };
-        for (const slot of ['hat', 'body', 'hand']) if (this.worn[slot]) this.gear[slot].geometry = gearModel(this.worn[slot]);
-        this.sleeveColor.set(SLEEVE[this.worn.body]);
+    dress(worn, kind = 'player') {
+        const o = this.outfits[kind];
+        o.worn = { hat: worn.hat || 'cap', body: worn.body || 'shirt', hand: worn.hand };
+        for (const slot of ['hat', 'body', 'hand']) if (o.worn[slot]) o.gear[slot].geometry = gearModel(o.worn[slot]);
+        o.sleeve.set(SLEEVE[o.worn.body]);
     }
 
-    begin() { for (const p of this.pools) p.begin(); for (const k in this.gear) this.gear[k].visible = false; }
+    begin() { for (const p of this.pools) p.begin(); for (const o of Object.values(this.outfits)) for (const k in o.gear) o.gear[k].visible = false; }
     end() { for (const p of this.pools) p.end(); }
 
     // Führt eine Figur weich nach und zeichnet sie
@@ -148,9 +150,9 @@ export class Crowd {
         }
         at(_loc, 0, bob, 0, 0.07 * m + busy * 0.1 - rest * 0.05, 0, step * (0.075 * m + rest * 0.055));
         _root.multiply(_loc);
-        const isPlayer = f.kind === 'player';
-        if (isPlayer) this.wear('body', _root); else this.body.push(_root, f.shirt);
-        const shirt = isPlayer ? this.sleeveColor : f.shirt;
+        const outfit = this.outfits[f.kind];
+        if (outfit) this.wear(outfit, 'body', _root); else this.body.push(_root, f.shirt);
+        const shirt = outfit ? outfit.sleeve : f.shirt;
         for (const k of [-1, 1]) {
             const swing = step * k * 0.6 * m;
             let rx = lerp(swing, -1.75, f.reach) - busy * (1.15 + Math.sin(f.age * 13 + k) * 0.28), rz = lerp(k * 0.32, -k * 0.3, Math.max(f.reach, busy));
@@ -158,10 +160,10 @@ export class Crowd {
             at(_loc, k * 0.2, 0.41, 0.01, rx, 0, rz, 1 + (rest && k > 0 ? f.lift * 0.22 : 0));
             _part.multiplyMatrices(_root, _loc);
             this.sleeve.push(_part, shirt); this.hand.push(_part, f.skin);
-            if (isPlayer && k > 0 && this.worn.hand && f.arms !== 'carry') {
+            if (outfit && k > 0 && outfit.worn.hand && f.arms !== 'carry') {
                 at(_loc, 0, -0.185, 0.03, Math.PI / 2 + (busy ? 0.35 : -0.35), 0, 0, 1);
                 _part.multiply(_loc);
-                this.wear('hand', _part);
+                this.wear(outfit, 'hand', _part);
             }
         }
         if (rest) {
@@ -180,13 +182,13 @@ export class Crowd {
         if (f.kind === 'guest') this.hair[f.style].push(_part, f.hair);
         else if (f.kind === 'vip') { this.vip.push(_part, SHOE); this.under.push(_part, f.hair); }
         else {
-            this.under.push(_part, isPlayer ? PLAYER_HAIR : f.hair);
-            if (isPlayer) this.wear('hat', _part); else this.cap.push(_part, SHOE);
+            this.under.push(_part, f.kind === 'player' ? PLAYER_HAIR : f.hair);
+            if (outfit) this.wear(outfit, 'hat', _part); else this.cap.push(_part, SHOE);
         }
         if (rest) f.hand.set(-0.27, 0.36, 0.27).applyMatrix4(_root); else f.hand.set(0, 0.47, 0.45).applyMatrix4(_root);
     }
 
-    wear(slot, matrix) { const g = this.gear[slot]; g.visible = true; g.matrix.copy(matrix); g.matrixWorldNeedsUpdate = true; }
+    wear(outfit, slot, matrix) { const g = outfit.gear[slot]; g.visible = true; g.matrix.copy(matrix); g.matrixWorldNeedsUpdate = true; }
 }
 
 // Standbild einer Figur für Symbole und Umkleide: Liste aus [Geometrie, Farbe, Matrix]

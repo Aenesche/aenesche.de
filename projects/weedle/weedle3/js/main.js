@@ -13,7 +13,7 @@ const CLOUD_WAIT = 4000;        // ms, so lange wartet der Start höchstens auf 
 
 const SOUNDS = {
     pay: 'coin', harvest: 'harvest', order: 'order', star: 'star', unlock: 'unlock', upgrade: 'upgrade', vault: 'upgrade',
-    'item-up': 'star', crate: 'crate', 'crate-open': 'crate-open', vip: 'vip', 'vip-tap': 'cash', 'tip-tap': 'cash',
+    'item-up': 'star', skill: 'upgrade', helper: 'unlock', 'helper-gone': 'close', crate: 'crate', 'crate-open': 'crate-open', vip: 'vip', 'vip-tap': 'cash', 'tip-tap': 'cash',
     boost: 'boost', move: 'move', wear: 'click',
 };
 
@@ -25,7 +25,7 @@ const cloud = createCloud({
     applySave: (save) => replaceSim(save),
     ask: (...args) => ui.askCloud(...args),
 });
-const ui = createUI({ sim, view, audio, settings, cloud, onReset: () => { replaceSim(null); cloud.push(); } });
+const ui = createUI({ sim, view, audio, settings, cloud, onReset: () => { replaceSim(null); cloud.push(); }, onSave: () => { save(); cloud.push(); } });
 
 function replaceSim(save) {
     sim = createSim(save);
@@ -64,7 +64,7 @@ function frame(time) {
         for (const e of events) if (SOUNDS[e.type]) audio.play(SOUNDS[e.type]);
         view.handleEvents(events);
         ui.handleEvents(events);
-        if (events.some((e) => e.type === 'move' || e.type === 'box')) save();
+        if (events.some((e) => ['move', 'box', 'helper', 'skill'].includes(e.type))) save();
         if (events.some((e) => e.type === 'move')) cloud.push();
     }
     ui.update(dt);

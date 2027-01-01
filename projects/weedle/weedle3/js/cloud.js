@@ -151,6 +151,16 @@ export function createCloud({ getSave, applySave, ask }) {
         return cloud.sync();
     }
 
+    // Ruft eine Funktion in der Datenbank auf, null ohne Login oder Verbindung
+    cloud.call = async (name, args) => {
+        if (!session) return null;
+        try {
+            const { data, error } = await window.aeAuth.client.rpc(name, args).abortSignal(AbortSignal.timeout(TIMEOUT));
+            if (error) throw error;
+            return data;
+        } catch (e) { console.warn(e); return null; }
+    };
+
     cloud.start = async () => {
         try {
             if (!window.supabase) await loadScript(SDK);

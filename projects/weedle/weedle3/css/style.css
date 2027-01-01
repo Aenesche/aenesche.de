@@ -69,8 +69,13 @@ img { display: block; pointer-events: none; object-fit: contain; }
 .hud .btn { pointer-events: auto; }
 .sq { width: 3.5rem; height: 3.5rem; padding: 0 0 .25rem; flex: none; }
 .sq > .ico { width: 2.05rem; height: 2.05rem; }
-.cart { position: absolute; left: max(.55rem, calc(50% - var(--bars) / 2 + .55rem)); top: calc(3rem + var(--st)); width: 2.9rem; height: 2.9rem; }
-.cart > .ico { width: 1.6rem; height: 1.6rem; }
+.sidebar { position: absolute; left: max(.55rem, calc(50% - var(--bars) / 2 + .55rem)); top: calc(3rem + var(--st)); display: grid; gap: .75rem; }
+.sidebar .sq { width: 2.9rem; height: 2.9rem; }
+.sidebar .sq > .ico { width: 1.6rem; height: 1.6rem; }
+.sidebar .on { --c: #f59a1c; --c2: #bf6f08; }
+.sidebar .wait { --c: #6d737c; --c2: #4c515a; }
+.sidebar small { position: absolute; left: 50%; bottom: -.5rem; transform: translateX(-50%); padding: .1rem .3rem; border-radius: .25rem; background: var(--ink); color: #fff; font-size: .72rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.nametag { position: absolute; left: 0; top: 0; padding: .12rem .4rem; border-radius: .3rem; background: #20242cd9; color: #fff; font-size: .72rem; white-space: nowrap; pointer-events: none; }
 .boost { flex: 0 1 8.4rem; height: 3.5rem; padding: 0 .3rem .3rem; flex-direction: column; gap: 0; overflow: hidden; line-height: 1.15; }
 .boost b { display: flex; align-items: center; gap: .15rem; font-size: 1.08rem; position: relative; white-space: nowrap; }
 .boost b .ico { width: 1.05rem; height: 1.05rem; }
@@ -126,6 +131,26 @@ img { display: block; pointer-events: none; object-fit: contain; }
 .bar.tall { height: 1.75rem; }
 .bar label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: .3rem; font-size: .92rem; font-weight: 900; }
 .bar label img { width: 1.2rem; height: 1.2rem; }
+
+/* ---------- Nachfrage und Helfer ---------- */
+.skillpic { display: grid; place-items: center; }
+.skillmark { display: grid; place-items: center; width: 2.9rem; height: 2.9rem; border-radius: 50%; background: #fff; }
+.skillmark.popular { color: #ff5a76; }
+.skillmark.soldout { color: var(--red); }
+.skillmark.corner { position: absolute; right: -.3rem; bottom: -.3rem; width: 1.5rem; height: 1.5rem; }
+.skillmark.corner .ico { width: 1.1rem; height: 1.1rem; }
+.skillend { display: grid; justify-items: center; gap: .25rem; width: 5.6rem; flex: none; }
+.skilltime { font-variant-numeric: tabular-nums; color: var(--soft); }
+.skilltime.on { color: #b85f00; }
+.picks { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+.pickproduct { display: grid; justify-items: center; gap: .2rem; padding: .6rem .2rem .7rem; border-radius: .55rem; background: var(--row); box-shadow: inset 0 -.2rem 0 #0002; font-size: .84rem; line-height: 1.15; }
+.pickproduct img { width: 3.6rem; height: 3.6rem; }
+.pickproduct:disabled { opacity: .4; }
+.pickproduct:active { transform: scale(.96); }
+.face { border-radius: .5rem; background: radial-gradient(#d6f1cd, #9fd68d); overflow: hidden; }
+.face img { object-fit: cover; object-position: 50% 10%; }
+.helperstate { padding: 1.6rem 1rem; border-radius: .55rem; background: var(--row); text-align: center; font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.daily { display: block; text-align: center; padding: .7rem 0 .2rem; font-size: .9rem; }
 
 /* ---------- Karte am Beet ---------- */
 .station { position: absolute; left: 0; top: 0; width: 11rem; pointer-events: none; will-change: transform; }

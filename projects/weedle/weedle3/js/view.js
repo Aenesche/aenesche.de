@@ -52,7 +52,7 @@ export function createView(canvas, firstSim) {
         sun.color.set(L.sun); sun.intensity = L.power; front.color.set(L.front ?? '#ffffff'); front.intensity = L.face ?? 0.32;
         stations.selected = null; stations.build(def, theme.bench);
         overlay.clear(); for (const p of fumes) p.t = p.life; crateAge.clear(); tipAge.clear();
-        crowd.dress(sim.worn);
+        crowd.dress(sim.worn); dressHelper();
         setupVehicle();
         zoom = 0.22;
         fit();
@@ -198,12 +198,13 @@ export function createView(canvas, firstSim) {
     // ---------- Figuren ----------
     function figure(o, kind) {
         let f = figures.get(o);
-        if (!f) { f = newFigure(kind === 'guest' ? o.look : o.id ?? 7, kind); f.yaw = o.dir; figures.set(o, f); }
+        if (!f) { f = newFigure(o.look ?? o.id ?? 7, kind); f.yaw = o.dir; figures.set(o, f); }
         return f;
     }
+    const dressHelper = () => { if (sim.helper) crowd.dress(Object.fromEntries(Object.entries(sim.helper.worn).map(([slot, o]) => [slot, o.id])), 'helper'); };
     const edgeFade = (x) => clamp(Math.min(x + 4.9, def.w + 4.9 - x) / 0.9);
     const drawWorker = (w, dt) => {
-        const f = figure(w, w.player ? 'player' : 'staff'), work = w.state === 'work', make = work && w.job && w.job.type === 'make';
+        const f = figure(w, w.player ? 'player' : w.helper ? 'helper' : 'staff'), work = w.state === 'work', make = work && w.job && w.job.type === 'make';
         f.arms = w.carry ? 'carry' : make ? 'work' : 'swing';
         crowd.draw(f, w.x, w.y, w.dir, w.moving && !work, dt);
         if (w.carry) {
@@ -274,6 +275,8 @@ export function createView(canvas, firstSim) {
                 const f = footprint(def, i, 1), p = proj((f.x0 + f.x1) / 2, 0.03, (f.z0 + f.z1) / 2);
                 overlay.image(product, p.x, p.y, unit * 0.66, 0.55);
             }
+            const mark = i === sim.skillOn('popular') ? 'heart' : i === sim.skillOn('soldout') ? 'stop' : null;
+            if (mark) { const p = proj(sign.x, BENCH_TOP, sign.y); overlay.image(mark, p.x + (wall === 'R' ? -0.3 : 0.3) * unit, p.y + unit * 0.24, Math.max(18, unit * 0.46) * (1 + Math.sin(time * 4) * 0.06)); }
             if (stations.selected !== i && sim.canLevel(i)) {
                 const p = proj(sign.x, open ? BENCH_TOP : 0, sign.y), s = Math.max(20, unit * 0.52) * (1 + Math.sin(time * 5 + i) * 0.05);
                 overlay.image('up', p.x + (wall === 'R' ? 0.36 : -0.36) * unit, p.y - unit * 0.46, s);
@@ -351,6 +354,9 @@ export function createView(canvas, firstSim) {
         'tip-tap': (e) => { tipAge.delete(e.id); overlay.burst(e.x, 0.9, e.y, GOLDS, 12, 0.8); overlay.label(e.x, 1.1, e.y, fmt(e.money), { gold: true, size: 1.15 }); },
         happy: (e) => { const g = sim.guests.find((o) => o.id === e.id); if (g) overlay.float(g.x, 1.6, g.y, 'heart', 0.42); },
         boost: () => { for (const w of sim.workers) { overlay.float(w.x, 1.25, w.y, 'spark', 0.5); overlay.burst(w.x, 0.9, w.y, GOLDS, 10, 0.8); } },
+        skill: (e) => { stations.kick(e.station); const p = middle(e.station); overlay.ringAt(p.x, 0.5, p.z); overlay.float(p.x, 1.1, p.z, e.kind === 'popular' ? 'heart' : 'stop', 0.9); },
+        helper: (e) => { dressHelper(); overlay.ringAt(e.x, 0.3, e.y); overlay.burst(e.x, 0.9, e.y, PARTY, 34, 1.15); },
+        'helper-gone': (e) => { overlay.burst(e.x, 0.8, e.y, ['#ffffff', '#dfe6ea'], 18, 0.7); },
         wear: () => { crowd.dress(sim.worn); const w = sim.workers.find((o) => o.player); if (w) overlay.burst(w.x, 0.9, w.y, PARTY, 16, 0.9); },
         'item-up': () => { const w = sim.workers.find((o) => o.player); if (w) overlay.burst(w.x, 0.9, w.y, GOLDS, 14, 0.9); },
     };
@@ -420,7 +426,7 @@ export function createView(canvas, firstSim) {
         project: (x, y, height = 0) => client(x, height, y),
         select(i) { stations.selected = i; if (i != null) stations.kick(i); },
         icon: (kind, id) => studio.icon(kind, id),
-        portrait: (worn) => studio.portrait(worn ?? {}),
+        portrait: (worn, look) => studio.portrait(worn ?? {}, look),
         stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries }),
     };
 }

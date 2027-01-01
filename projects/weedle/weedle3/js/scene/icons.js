@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { MAT, model } from './kit.js';
 import { ITEM } from '../data.js';
 import { gearModel, leaf } from './gear.js';
-import { statue } from './people.js';
+import { statue, newFigure } from './people.js';
 import { productModel, greenModel, budModel, POT, SOIL, POT_Y } from './plants.js';
 
 const INK = '#20242c';
@@ -137,10 +137,12 @@ export class Studio {
         return this.cache.get(key);
     }
 
-    portrait(worn = {}) {
-        const key = `portrait:${worn.hat},${worn.body},${worn.hand}`;
+    // look: Hautton und Haare eines Helfers, ohne ist es die eigene Figur
+    portrait(worn = {}, look = null) {
+        const key = `portrait:${worn.hat},${worn.body},${worn.hand},${look}`;
         if (!this.cache.has(key)) {
-            const subject = { parts: statue({ hat: worn.hat || 'cap', body: worn.body || 'shirt', hand: worn.hand || null }), rx: 0.24, ry: -0.16 };
+            const f = look === null ? null : newFigure(look, 'helper'), people = f ? { skin: f.skin, hair: f.hair } : {};
+            const subject = { parts: statue({ hat: worn.hat || 'cap', body: worn.body || 'shirt', hand: worn.hand || null, ...people }), rx: 0.24, ry: -0.16 };
             this.cache.set(key, this.shoot(subject, 480, 600, 0, [-0.64, 0.64, -0.12, 1.48]).toDataURL('image/png'));
         }
         return this.cache.get(key);

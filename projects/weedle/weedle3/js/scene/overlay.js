@@ -115,6 +115,11 @@ export class Overlay {
             c.fill();
         };
         blob(37, 9, 0, 0, 'rgba(202,206,236,.55)', 0.2); blob(30, 8, -2, -3, 'rgba(232,234,250,.8)', 0.5); blob(19, 7, -5, -8, '#ffffff', 0.1);
+        // Hand auf Rot: ausverkauft
+        c.fillStyle = INK; c.beginPath(); c.arc(700, 464, 39, 0, 7); c.fill();
+        c.fillStyle = '#ef4a4a'; c.beginPath(); c.arc(700, 464, 34, 0, 7); c.fill();
+        c.fillStyle = '#fff'; c.fillRect(680, 458, 40, 12);
+        this.cells.stop = [660 / W, 1 - 424 / H, 740 / W, 1 - 504 / H];
         this.cells.puff = [x / W, 1 - y / H, (x + 80) / W, 1 - (y + 80) / H];
     }
 

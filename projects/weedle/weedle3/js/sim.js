@@ -1,8 +1,8 @@
 // Spiellogik ohne DOM: läuft im Browser und im Balance-Bot (Node).
 import {
-    SAVE_VERSION, SHOPS, COUNTER_Y, WALK, GUEST_WALK, ORDER_TIME, ORDER_MAX, SMOKE, FIRST_PRICE, STARS, STAR_GEMS, BOOST, VIP, TIP,
+    SAVE_VERSION, SHOPS, COUNTER_Y, WALK, GUEST_WALK, ORDER_TIME, ORDER_MAX, SMOKE, ORDER, SKILLS, HELPER, STARS, STAR_GEMS, BOOST, VIP, TIP,
     OFFLINE, VAULT, RARITIES, ITEMS, ITEM, SLOTS, BOXES, FREE_BOX_SECONDS, FEATURES, MAX_ITEM_LEVEL,
-    economy, stationLayout, slotX, levelCost, levelProfit, startMoney, starsAt, maxLevel, machinesAt, vaultCost, itemProfit, itemStat, itemPoints,
+    economy, stationLayout, slotX, levelCost, levelProfit, startMoney, baseProfit, starsAt, maxLevel, machinesAt, vaultCost, itemProfit, itemStat, itemPoints,
 } from './data.js';
 
 const CRATE_WAIT = 20;          // danach packt sich neues Personal selbst aus
@@ -20,6 +20,8 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         levels: [], bought: [],
         vault: {}, items: {}, worn: { hat: null, body: null, hand: null },
         boostUntil: 0, boostReady: 0, freeBoxAt: 0,
+        skills: { popular: { station: -1, until: 0, ready: 0 }, soldout: { station: -1, until: 0, ready: 0 } },
+        helper: null,           // {name, look, worn, until, ready}, bleibt bis zur nächsten Einladung stehen
         stats: { playTime: 0, served: 0, earned: 0, shopTime: 0 },
         rate: 0,                // gemessenes Einkommen pro Sekunde, ohne Boost
         tutorial: 0,            // Fortschritt der Einführung, gehört der Oberfläche
@@ -28,7 +30,7 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         machines: [],           // [Beet][Pflanze] -> true, wenn besetzt
         def: null, eco: null, layout: [], mods: null,
     };
-    let guestTimer = 0, vipTimer = 0, tipTimer = 0, ids = 1;
+    let guestTimer = 0, vipTimer = 0, tipTimer = 0, ids = 1, lastOrder = -1;
 
     // ---------- Werte ----------
     function refresh() {
@@ -123,6 +125,54 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         emit('boost');
         return true;
     };
+
+    // ---------- Beliebt und ausverkauft ----------
+    sim.skillLeft = (kind) => Math.max(0, sim.skills[kind].until - clock());
+    sim.skillWait = (kind) => Math.max(0, sim.skills[kind].ready - clock());
+    sim.skillOn = (kind) => (sim.skillLeft(kind) > 0 ? sim.skills[kind].station : -1);
+    const openStations = () => sim.levels.map((l, i) => (l ? i : -1)).filter((i) => i >= 0);
+    // Mindestens zwei Sorten, und nicht dieselbe beliebt und ausverkauft
+    sim.canSkill = (kind, i) => sim.has('skills') && sim.skillWait(kind) <= 0 && sim.levels[i] > 0 && openStations().length > 1
+        && sim.skillOn(kind === 'popular' ? 'soldout' : 'popular') !== i;
+    sim.useSkill = (kind, i) => {
+        if (!sim.canSkill(kind, i)) return false;
+        const { time, rest } = SKILLS[kind];
+        sim.skills[kind] = { station: i, until: clock() + time, ready: clock() + time + rest };
+        // Wer noch nicht bestellt hat, überlegt es sich neu
+        for (const g of sim.guests) if (g.state === 'wait' && !g.taken) g.order = newOrder(g);
+        emit('skill', { kind, station: i, ...sim.layout[i].center });
+        return true;
+    };
+
+    // ---------- Helfer ----------
+    sim.helperLeft = () => Math.max(0, (sim.helper?.until || 0) - clock());
+    sim.helperWait = () => Math.max(0, (sim.helper?.ready || 0) - clock());
+    // Kommt von anderen Spielern: nur übernehmen, was es gibt
+    function cleanHelper(h) {
+        const worn = {};
+        for (const s of Object.keys(SLOTS)) {
+            const it = Object.hasOwn(ITEM, h?.worn?.[s]?.id) && ITEM[h.worn[s].id];
+            if (it && it.slot === s) worn[s] = { id: it.id, level: Math.min(MAX_ITEM_LEVEL, Math.floor(num(h.worn[s].level))) };
+        }
+        return { name: String(h?.name || 'Gast').slice(0, 18), look: Math.floor(num(h?.look)) % 1e6, worn };
+    }
+    sim.invite = (h) => {
+        if (!sim.has('helper') || sim.helperWait() > 0) return false;
+        sim.helper = { ...cleanHelper(h), until: clock() + HELPER.time, ready: clock() + HELPER.time + HELPER.rest };
+        emit('helper', addHelper());
+        return true;
+    };
+    function addHelper() {
+        addWorker(sim.def.w / 2, COUNTER_Y + 2.4);
+        const w = sim.workers.at(-1);
+        w.helper = true; w.look = sim.helper.look; w.own = {};
+        // Was das ganze Team schneller macht, gilt nur beim Besitzer
+        for (const { id, level } of Object.values(sim.helper.worn)) {
+            const { stat } = ITEM[id];
+            if (stat !== 'team') w.own[stat] = (w.own[stat] || 0) + itemStat(ITEM[id], level) / 100;
+        }
+        return { x: w.x, y: w.y };
+    }
 
     sim.tapVip = () => {
         const v = sim.vip;
@@ -245,8 +295,9 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         sim.shop++;
         if (sim.shop >= SHOPS.length) { sim.shop = 0; sim.loop++; }
         sim.levels = []; sim.bought = []; sim.rate = 0; sim.stats.shopTime = 0;
+        for (const s of Object.values(sim.skills)) s.until = 0;
         setup();
-        sim.money = startMoney(sim.vault.pig || 0);
+        sim.money = startMoney(sim.vault.pig || 0, sim.shop);
         emit('move', { reward, items });
         return true;
     };
@@ -269,6 +320,7 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         guestTimer = 0; tipTimer = TIP.every; vipTimer = rnd(...VIP.every);
         refresh();
         for (let i = 0; i < sim.mods.workers; i++) addWorker(sim.def.w / 2 + (i % 3 - 1) * 0.9, COUNTER_Y + 1.6 + Math.floor(i / 3) * 0.8);
+        if (sim.helperLeft() > 0) addHelper();
     }
 
     function earn(money) {
@@ -288,9 +340,20 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
 
     // ---------- Kunden ----------
     const spots = () => [0.35, sim.def.w - 0.35, 1.15, sim.def.w - 1.15];       // Raucherplätze vor dem Laden
-    function newOrder() {
-        const open = sim.levels.map((l, i) => (l ? i : -1)).filter((i) => i >= 0);
-        return { station: open[Math.floor(random() * open.length)], left: 1 + Math.floor(random() * ORDER_MAX), promised: 0 };
+    // Halb zufällig, damit nicht alle dasselbe wollen
+    function pickStation(guest) {
+        const popular = sim.skillOn('popular'), soldout = sim.skillOn('soldout');
+        const open = openStations().filter((i, _, all) => i !== soldout || all.length < 2);
+        const weight = open.map((i) => {
+            if (i === popular) return ORDER.popular;
+            const same = sim.guests.filter((g) => g !== guest && g.state === 'wait' && g.order.station === i).length;
+            return (i === lastOrder ? ORDER.last : 1) / (1 + same * ORDER.same);
+        });
+        let r = random() * weight.reduce((a, b) => a + b, 0);
+        return lastOrder = open[weight.findIndex((w) => (r -= w) < 0)] ?? open[0];
+    }
+    function newOrder(guest) {
+        return { station: pickStation(guest), left: 1 + Math.floor(random() * ORDER_MAX), promised: 0 };
     }
 
     function tickGuests(dt) {
@@ -331,7 +394,7 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
             if (!inside) go(g, x, -3.8, GUEST_WALK, dt);
             else if (go(g, x, y, GUEST_WALK, dt)) {
                 g.dir = 0;
-                if (g.slot >= 0 && g.state === 'come' && open) { g.state = 'wait'; g.order = newOrder(); }
+                if (g.slot >= 0 && g.state === 'come' && open) { g.order = newOrder(g); g.state = 'wait'; }
             }
         }
         if (sim.guests.some((g) => g.gone)) sim.guests = sim.guests.filter((g) => !g.gone);
@@ -342,6 +405,8 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         for (let m = 0; m < machinesAt(sim.levels[i]); m++) if (!sim.machines[i][m]) return m;
         return -1;
     };
+
+    const gearOf = (w) => (w.player ? sim.mods.own : w.own || {});
 
     function findJob(w) {
         let best = null, bestD = Infinity;
@@ -355,7 +420,7 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
             if (!g.taken || g.state !== 'wait' || g.order.left - g.order.promised <= 0) continue;
             const i = g.order.station, m = freeMachine(i);
             if (m < 0) continue;
-            const own = w.player ? sim.mods.own : {};
+            const own = gearOf(w);
             const count = g.order.left - g.order.promised > 1 && random() < (own.double || 0) ? 2 : 1;
             g.order.promised += count;
             sim.machines[i][m] = true;
@@ -365,9 +430,10 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
     }
 
     function tickWorker(w, dt) {
-        const own = w.player ? sim.mods.own : {};
+        const own = gearOf(w);
         const speed = WALK * sim.mods.walk * sim.mods.team * (1 + (own.walk || 0));
         if (!w.job) {
+            if (w.helper && sim.helperLeft() <= 0) { w.gone = true; return; }     // erst fertig machen, dann gehen
             w.job = findJob(w);
             w.state = w.job ? 'walk' : 'idle';
             if (!w.job) { w.moving = false; return; }
@@ -458,6 +524,8 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         sim.rate *= Math.exp(-dt / 60);
         tickGuests(dt);
         for (const w of sim.workers) tickWorker(w, dt);
+        for (const w of sim.workers) if (w.gone) emit('helper-gone', { x: w.x, y: w.y });
+        if (sim.workers.some((w) => w.gone)) sim.workers = sim.workers.filter((w) => !w.gone);
         tickExtras(dt);
     };
     sim.drainEvents = () => events.splice(0);
@@ -468,12 +536,13 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         levels: [...sim.levels], bought: [...sim.bought], vault: { ...sim.vault },
         items: JSON.parse(JSON.stringify(sim.items)), worn: { ...sim.worn },
         boostUntil: sim.boostUntil, boostReady: sim.boostReady, freeBoxAt: sim.freeBoxAt,
+        skills: JSON.parse(JSON.stringify(sim.skills)), helper: sim.helper && JSON.parse(JSON.stringify(sim.helper)),
         stats: { ...sim.stats }, rate: sim.rate, tutorial: sim.tutorial, seen: clock(),
     });
 
     if (save && typeof save === 'object') {
         // Bis Version 1 galt eine andere Economy: Laden behalten, darin neu anfangen
-        if (save.v < 2) save = { ...save, levels: [], bought: [], rate: 0, money: startMoney(num(save.vault?.pig)) };
+        if (save.v < 2) save = { ...save, levels: [], bought: [], rate: 0, money: startMoney(num(save.vault?.pig), Math.min(SHOPS.length - 1, Math.floor(num(save.shop)))) };
         // Bis Version 2 waren zwei weitere Kunden von Anfang an dabei
         if (save.v === 2 && save.shop > 0 && Array.isArray(save.bought)) {
             save = { ...save, bought: ['guest_0', 'guest_1', ...save.bought.map((id) => String(id).replace(/^guest_(\d)$/, (_, n) => `guest_${+n + 2}`))] };
@@ -494,14 +563,23 @@ export function createSim(save = null, { random = Math.random, clock = now } = {
         sim.boostUntil = Math.min(num(save.boostUntil), clock() + BOOST.time);
         sim.boostReady = Math.min(num(save.boostReady), clock() + BOOST.ready);
         sim.freeBoxAt = Math.min(num(save.freeBoxAt), clock() + FREE_BOX_SECONDS);
+        for (const k of Object.keys(SKILLS)) {
+            const s = save.skills?.[k], { time, rest } = SKILLS[k];
+            if (s) sim.skills[k] = { station: Math.floor(num(s.station)), until: Math.min(num(s.until), clock() + time), ready: Math.min(num(s.ready), clock() + time + rest) };
+        }
+        if (save.helper) {
+            sim.helper = { ...cleanHelper(save.helper), until: Math.min(num(save.helper.until), clock() + HELPER.time), ready: Math.min(num(save.helper.ready), clock() + HELPER.time + HELPER.rest) };
+        }
         for (const k of Object.keys(sim.stats)) sim.stats[k] = num(save.stats?.[k]);
         sim.rate = num(save.rate); sim.tutorial = num(save.tutorial);
     }
-    else sim.money = startMoney(0);
+    else sim.money = startMoney(0, 0);
     setup();
     // Bis Version 3 waren die Preise andere: Geld höchstens bis zum nächsten Kauf mitnehmen, Einkommen neu messen
     if (save?.v < 4) { sim.money = Math.min(sim.money, ...sim.levels.map((_, i) => sim.levelCost(i))); sim.rate = 0; }
-    if (!sim.levels[0]) sim.money = Math.max(sim.money, FIRST_PRICE);   // die erste Pflanze ist immer drin
+    // Bis Version 4 war der Ertrag in jedem Laden gleich: Geld im selben Verhältnis mitnehmen
+    else if (save?.v === 4) { sim.money *= baseProfit(sim.shop); sim.rate *= baseProfit(sim.shop); }
+    if (!sim.levels[0]) sim.money = Math.max(sim.money, startMoney(0, sim.shop));   // die erste Pflanze ist immer drin
     if (save?.seen) {
         const seconds = Math.min(clock() - save.seen, (OFFLINE.hours + (sim.vault.lamp || 0)) * 3600);
         if (seconds > OFFLINE.min && sim.rate > 0) {

@@ -4,7 +4,7 @@ import { fmt } from './format.js';
 
 export const SAVE_KEY = 'weedle3.save';
 export const SETTINGS_KEY = 'weedle3.settings';
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 // ---------- Sorten ----------
 export const PRODUCTS = {
@@ -59,9 +59,12 @@ export const slotX = (shopDef, i) => shopDef.w / 2 + (i - (shopDef.slots - 1) / 
 // Alle Beete eines Ladens liegen auf derselben Kurve, jedes weitere genau einen Stern versetzt:
 // Beet 1 kurz vor seinem ersten Stern kostet so viel wie das Freischalten von Beet 2.
 // Von da an kosten beide gleich viel und bringen pro Sekunde Pflege etwa gleich viel.
+// Die erste Pflanze bringt im ersten Laden 1, im zweiten 2 und so weiter. Alle anderen Zahlen
+// des Ladens verschieben sich mit, damit das Tempo bleibt.
+export const baseProfit = (index) => index + 1;
 export const STARS = [10, 25, 50, 75, 100];         // Stufen, an denen sich der Ertrag verdoppelt
 export const STAR_GEMS = [1, 1, 1, 2, 2];
-export const FIRST_PRICE = 5;                       // erste Pflanze, zugleich das Startgeld
+const FIRST_PRICE = 5;                              // erste Pflanze, zugleich das Startgeld
 const SECOND_PRICE = 100;                           // zweite Pflanze
 const TIMES = [3, 5, 8, 12, 17, 23];                // Pflegezeit nach Reihenfolge der Beete
 const STAR_PROFIT = 20;                             // Ertrag steigt je Stern etwa auf das 20-fache, genau wie der Abstand der Beete
@@ -82,18 +85,19 @@ export const levelCost = (st, level) => Math.ceil(st.cost(level));
 
 export function economy(index, loop = 0) {
     const def = SHOPS[index], { growth } = def, n = def.stations.length;
+    const base = baseProfit(index);
     const hard = 3 ** loop;                         // jede weitere Runde ist teurer
     // Preis einer Stufe an der Stelle x der gemeinsamen Kurve, x in Sternen
     const price = (x) => {
         const late = Math.max(0, x - 1);            // bis zum ersten Stern ist jeder Laden gleich
-        return hard * 3 * (SECOND_PRICE / 3) ** Math.min(1, x) * growth ** late * def.wait ** (1 - Math.exp(-late / 1.2));
+        return hard * base * 3 * (SECOND_PRICE / 3) ** Math.min(1, x) * growth ** late * def.wait ** (1 - Math.exp(-late / 1.2));
     };
 
     const stations = def.stations.map(([product], i) => ({
         product, time: TIMES[i],
         cost: (level) => price(i + starPos(level)),
-        profit: STAR_PROFIT ** i * TIMES[i] / TIMES[0],
-        unlock: i ? nice(price(i)) : FIRST_PRICE,
+        profit: base * STAR_PROFIT ** i * TIMES[i] / TIMES[0],
+        unlock: i ? nice(price(i)) : startMoney(0, index),
     }));
 
     const upgrades = [];
@@ -131,6 +135,25 @@ export const ORDER_TIME = 0.45;
 export const ORDER_MAX = 3;
 export const SMOKE = { chance: 0.3, max: 3, time: [12, 22] };   // manche bleiben draußen noch kurz stehen
 
+// Was bestellt wird: Was schon jemand haben will oder zuletzt dran war, kommt seltener nochmal
+export const ORDER = { same: 3, last: 0.4, popular: 6 };
+// Sorten auf Zeit beliebt oder ausverkauft machen. time und danach rest in Sekunden
+export const SKILLS = {
+    popular: { name: 'Beliebte Sorte', text: 'Wird viel öfter bestellt', time: 180, rest: 420 },
+    soldout: { name: 'Ausverkauft', text: 'Wird gerade nicht bestellt', time: 120, rest: 420 },
+};
+
+// ---------- Helfer: Figuren anderer Spieler ----------
+// gems und daily (Einladungen am Tag) gelten für den Eingeladenen, das Tageslimit prüft der Server
+export const HELPER = { time: 480, rest: 1800, gems: 5, daily: 5 };
+// Springen ein, wenn es zu wenige andere Spieler gibt
+export const NEIGHBOURS = [
+    { name: 'Oma Hilde',   look: 31, worn: { hat: 'straw', body: 'dungaree', hand: 'trowel' } },
+    { name: 'DJ Nebel',    look: 12, worn: { hat: 'bucket', body: 'track', hand: 'spray' } },
+    { name: 'Gärtner Urs', look: 8,  worn: { hat: 'beanie', body: 'raincoat', hand: 'rake' } },
+    { name: 'Tío Nando',   look: 5,  worn: { hat: 'sombrero', body: 'hawaii', hand: 'can' } },
+].map((n) => ({ ...n, worn: Object.fromEntries(Object.entries(n.worn).map(([slot, id]) => [slot, { id, level: 0 }])) }));
+
 // ---------- Boost, VIP, Trinkgeld, Offline ----------
 export const BOOST = { power: 2, time: 300, ready: 900 };    // 5 min an, 15 min nach Start wieder bereit
 export const VIP = { every: [150, 240], stay: 25, seconds: 60, gemChance: 0.2 };
@@ -138,10 +161,10 @@ export const TIP = { every: 50, seconds: 5 };
 export const OFFLINE = { min: 60, hours: 2, share: 0.5 };
 
 // ---------- Tresor: dauerhaft, kostet Edelsteine ----------
-export const startMoney = (level) => Math.round(FIRST_PRICE * 3 ** level);
+export const startMoney = (level, index) => FIRST_PRICE * baseProfit(index) * 3 ** level;
 export const VAULT = [
     { id: 'can',   name: 'Goldene Gießkanne', text: (n) => `Alle Erträge +${n * 20} %`, max: 10, cost: 4 },
-    { id: 'pig',   name: 'Sparschwein',       text: (n) => `Startgeld in neuen Läden: ${fmt(startMoney(n))}`, max: 10, cost: 3 },
+    { id: 'pig',   name: 'Sparschwein',       text: (n) => `Startgeld in neuen Läden x${fmt(3 ** n)}`, max: 10, cost: 3 },
     { id: 'speaker', name: 'Musikbox',        text: (n) => `Boost x${(2 + n * 0.2).toFixed(1).replace('.', ',')}`, max: 10, cost: 3 },
     { id: 'jar',   name: 'Trinkgeldglas',     text: (n) => (n ? `Trinkgeld zum Antippen: Stufe ${n}` : 'Kunden lassen Trinkgeld liegen'), max: 10, cost: 2 },
     { id: 'lamp',  name: 'Nachtlampe',        text: (n) => `Läuft bis zu ${2 + n} Std. ohne dich`, max: 6, cost: 5 },
@@ -208,4 +231,4 @@ export const BOXES = {
 export const FREE_BOX_SECONDS = 4 * 3600;
 
 // Was ab welchem Laden (Index) auftaucht. Bewusst nacheinander, damit es übersichtlich bleibt.
-export const FEATURES = { vault: 1, gear: 2 };
+export const FEATURES = { vault: 1, skills: 1, gear: 2, helper: 2 };

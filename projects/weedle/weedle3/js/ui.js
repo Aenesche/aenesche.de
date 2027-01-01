@@ -10,18 +10,21 @@ import { openMove, createCurtain } from './ui/move.js';
 import { openVault } from './ui/vault.js';
 import { openGear } from './ui/gear.js';
 import { openBoxes, createOpening } from './ui/boxes.js';
+import { openSkills } from './ui/skills.js';
+import { openHelper, createInbox } from './ui/helper.js';
 import { openSettings, openOffline, askCloud } from './ui/settings.js';
 
-const WINDOWS = { upgrades: openUpgrades, move: openMove, vault: openVault, gear: openGear, boxes: openBoxes, settings: openSettings };
-const KEYS = { u: 'upgrades', h: 'move', t: 'vault', k: 'gear', p: 'boxes' };
-const FEATURE = { vault: 'vault', gear: 'gear', boxes: 'gear' };
+const WINDOWS = { upgrades: openUpgrades, move: openMove, vault: openVault, gear: openGear, boxes: openBoxes, skills: openSkills, helper: openHelper, settings: openSettings };
+const KEYS = { u: 'upgrades', h: 'move', t: 'vault', k: 'gear', p: 'boxes', s: 'skills', g: 'helper' };
+const FEATURE = { vault: 'vault', gear: 'gear', boxes: 'gear', skills: 'skills', helper: 'helper' };
 
-export function createUI({ sim, view, audio, settings, cloud, onReset }) {
+export function createUI({ sim, view, audio, settings, cloud, onReset, onSave }) {
     const root = document.getElementById('ui'), stage = document.getElementById('stage');
-    const ctx = { sim, view, audio, settings, cloud, onReset };
+    const ctx = { sim, view, audio, settings, cloud, onReset, onSave };
 
     ctx.img = (kind, id) => h('img', { src: view.icon(kind, id) });
     ctx.popups = createPopups(root, ctx);
+    ctx.inbox = createInbox(ctx);
     ctx.hud = createHud(root, ctx);
     ctx.card = createStationCard(root, ctx);
     const guide = createGuide(root, ctx);
@@ -116,6 +119,7 @@ export function createUI({ sim, view, audio, settings, cloud, onReset }) {
             ctx.hud.update(dt);
             ctx.card.update(dt);
             guide.update();
+            ctx.inbox.update(dt);
             if ((slow -= dt) <= 0) {
                 slow = 0.12;
                 ctx.popups.update();
